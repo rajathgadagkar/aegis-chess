@@ -365,7 +365,6 @@
   const evalFill = document.getElementById("evalFill");
   const evalText = document.getElementById("evalText");
   const hintBtn = document.getElementById("hintBtn");
-  const analyzeJumpBtn = document.getElementById("analyzeJumpBtn");
 
   const boardEl = document.getElementById("board");
   const boardStage = document.getElementById("boardStage");
@@ -395,7 +394,6 @@
     playEvalToggleRow.classList.toggle("hidden", activeTab === "analysis");
     playControls.classList.toggle("hidden", activeTab === "analysis");
     analysisControls.classList.toggle("hidden", activeTab !== "analysis");
-    analyzeJumpBtn.textContent = activeTab === "analysis" ? "Play From Here" : "Analyze";
     tabPlay.classList.toggle("active", activeTab === "play");
     tabAnalysis.classList.toggle("active", activeTab === "analysis");
     tabPlay.setAttribute("aria-selected", activeTab === "play");
@@ -840,7 +838,6 @@
   // ---- Event Listeners ----
   tabPlay.addEventListener("click", () => switchTab("play"));
   tabAnalysis.addEventListener("click", () => switchTab("analysis"));
-  analyzeJumpBtn.addEventListener("click", () => switchTab(activeTab === "analysis" ? "play" : "analysis"));
 
   showEvalToggle.addEventListener("change", () => {
     showEvalInPlay = showEvalToggle.checked;

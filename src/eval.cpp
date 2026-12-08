@@ -141,6 +141,8 @@ constexpr int EG_PST[PIECE_TYPE_NB][64] = {
 
 constexpr int PASSED_PAWN_MG[8] = { 0, 5, 10, 22, 40, 70, 115, 0 };
 constexpr int PASSED_PAWN_EG[8] = { 0, 10, 20, 40, 75, 125, 195, 0 };
+constexpr int CONNECTED_PAWN_MG[8] = { 0, 0, 4, 8, 12, 20, 32, 0 };
+constexpr int CONNECTED_PAWN_EG[8] = { 0, 0, 3, 6, 10, 18, 30, 0 };
 constexpr int ISOLATED_PAWN_MG = 10;
 constexpr int ISOLATED_PAWN_EG = 16;
 constexpr int DOUBLED_PAWN_PENALTY = 12;
@@ -157,8 +159,18 @@ constexpr int MOBILITY_MG[PIECE_TYPE_NB] = { 0, 4, 4, 2, 1, 0 };
 constexpr int MOBILITY_EG[PIECE_TYPE_NB] = { 0, 4, 4, 3, 2, 0 };
 constexpr int TEMPO_BONUS = 12;
 
+constexpr Bitboard LIGHT_SQUARES_BB = 0x55AA55AA55AA55AAULL;
+
 inline int chebyshev_dist(int a, int b) {
     return std::max(std::abs(file_of(a) - file_of(b)), std::abs(rank_of(a) - rank_of(b)));
+}
+
+inline int center_manhattan_dist(int sq) {
+    int f = file_of(sq);
+    int r = rank_of(sq);
+    int df = std::max(3 - f, f - 4);
+    int dr = std::max(3 - r, r - 4);
+    return df + dr;
 }
 
 struct EvalMasks {
@@ -190,6 +202,20 @@ struct EvalMasks {
 
 const EvalMasks MASKS;
 
+// Thread-local Pawn Structure Hash Table (lockless, zero contention in Lazy SMP)
+constexpr size_t PAWN_TT_SIZE = 16384;
+constexpr size_t PAWN_TT_MASK = PAWN_TT_SIZE - 1;
+
+struct PawnTTEntry {
+    Key key = 0;
+    int16_t mg = 0;
+    int16_t eg = 0;
+    Bitboard passed[COLOR_NB]{};
+    Bitboard pawn_att[COLOR_NB]{};
+};
+
+thread_local PawnTTEntry PAWN_TT[PAWN_TT_SIZE];
+
 Bitboard pawn_attacks_bb(Bitboard pawns, Color c) {
     if (c == WHITE) {
         return ((pawns & ~FILE_A_BB) << 7) | ((pawns & ~FILE_H_BB) << 9);
@@ -197,21 +223,92 @@ Bitboard pawn_attacks_bb(Bitboard pawns, Color c) {
     return ((pawns & ~FILE_A_BB) >> 9) | ((pawns & ~FILE_H_BB) >> 7);
 }
 
+const PawnTTEntry& eval_pawns(const Board& board) {
+    Key pkey = board.pawn_hash();
+    PawnTTEntry& entry = PAWN_TT[pkey & PAWN_TT_MASK];
+    if (entry.key == pkey && pkey != 0) {
+        return entry;
+    }
+
+    Bitboard pawns[COLOR_NB] = {
+        board.piece_bb(WHITE, PAWN),
+        board.piece_bb(BLACK, PAWN)
+    };
+    Bitboard att[COLOR_NB] = {
+        pawn_attacks_bb(pawns[WHITE], WHITE),
+        pawn_attacks_bb(pawns[BLACK], BLACK)
+    };
+
+    int mg[COLOR_NB] = {0, 0};
+    int eg[COLOR_NB] = {0, 0};
+    Bitboard passed[COLOR_NB] = {0, 0};
+
+    for (int c = 0; c < COLOR_NB; ++c) {
+        Color color = static_cast<Color>(c);
+        Color them = ~color;
+        Bitboard phalanx = ((pawns[c] & ~FILE_A_BB) >> 1) | ((pawns[c] & ~FILE_H_BB) << 1);
+
+        Bitboard bb = pawns[c];
+        while (bb) {
+            int sq = pop_lsb(bb);
+            int idx = (color == WHITE) ? (sq ^ 56) : sq;
+            int rel_rank = (color == WHITE) ? rank_of(sq) : (7 - rank_of(sq));
+            mg[c] += MG_VALUE[PAWN] + MG_PST[PAWN][idx];
+            eg[c] += EG_VALUE[PAWN] + EG_PST[PAWN][idx];
+
+            if ((MASKS.passed_mask[c][sq] & pawns[them]) == 0) {
+                passed[c] |= sq_bb(sq);
+                mg[c] += PASSED_PAWN_MG[rel_rank];
+                eg[c] += PASSED_PAWN_EG[rel_rank];
+            }
+            if ((MASKS.adjacent_files[file_of(sq)] & pawns[c]) == 0) {
+                mg[c] -= ISOLATED_PAWN_MG;
+                eg[c] -= ISOLATED_PAWN_EG;
+            } else if ((sq_bb(sq) & (att[c] | phalanx)) != 0) {
+                mg[c] += CONNECTED_PAWN_MG[rel_rank];
+                eg[c] += CONNECTED_PAWN_EG[rel_rank];
+            }
+        }
+    }
+
+    // Doubled pawns
+    for (int f = 0; f < 8; ++f) {
+        Bitboard file_mask = FILE_A_BB << f;
+        int wp = popcount(pawns[WHITE] & file_mask);
+        int bp = popcount(pawns[BLACK] & file_mask);
+        if (wp > 1) {
+            mg[WHITE] -= DOUBLED_PAWN_PENALTY * (wp - 1);
+            eg[WHITE] -= DOUBLED_PAWN_PENALTY * (wp - 1);
+        }
+        if (bp > 1) {
+            mg[BLACK] -= DOUBLED_PAWN_PENALTY * (bp - 1);
+            eg[BLACK] -= DOUBLED_PAWN_PENALTY * (bp - 1);
+        }
+    }
+
+    entry.key = pkey;
+    entry.mg = static_cast<int16_t>(mg[WHITE] - mg[BLACK]);
+    entry.eg = static_cast<int16_t>(eg[WHITE] - eg[BLACK]);
+    entry.passed[WHITE] = passed[WHITE];
+    entry.passed[BLACK] = passed[BLACK];
+    entry.pawn_att[WHITE] = att[WHITE];
+    entry.pawn_att[BLACK] = att[BLACK];
+    return entry;
+}
+
 } // namespace
 
 int evaluate(const Board& board) {
-    int mg[COLOR_NB] = {0, 0};
-    int eg[COLOR_NB] = {0, 0};
+    const PawnTTEntry& ptt = eval_pawns(board);
+
+    int mg[COLOR_NB] = {ptt.mg, 0};
+    int eg[COLOR_NB] = {ptt.eg, 0};
     int phase = 0;
 
     Bitboard all_occ = board.all_occ();
     Bitboard pawns[COLOR_NB] = {
         board.piece_bb(WHITE, PAWN),
         board.piece_bb(BLACK, PAWN)
-    };
-    Bitboard pawn_att[COLOR_NB] = {
-        pawn_attacks_bb(pawns[WHITE], WHITE),
-        pawn_attacks_bb(pawns[BLACK], BLACK)
     };
 
     int ksq[COLOR_NB] = { board.king_sq(WHITE), board.king_sq(BLACK) };
@@ -227,34 +324,21 @@ int evaluate(const Board& board) {
         Color color = static_cast<Color>(c);
         Color them = ~color;
         Bitboard us_occ = board.color_bb(color);
-        Bitboard safe_mob_mask = ~(us_occ | pawn_att[them]);
+        Bitboard safe_mob_mask = ~(us_occ | ptt.pawn_att[them]);
         Bitboard enemy_kzone = king_zone[them];
 
-        // Pawns (PST + passed + king proximity + isolated)
-        Bitboard bb = pawns[c];
-        while (bb) {
-            int sq = pop_lsb(bb);
-            int idx = (color == WHITE) ? (sq ^ 56) : sq;
-            mg[c] += MG_VALUE[PAWN] + MG_PST[PAWN][idx];
-            eg[c] += EG_VALUE[PAWN] + EG_PST[PAWN][idx];
-
-            if ((MASKS.passed_mask[c][sq] & pawns[them]) == 0) {
-                int rel_rank = (color == WHITE) ? rank_of(sq) : (7 - rank_of(sq));
-                mg[c] += PASSED_PAWN_MG[rel_rank];
-                eg[c] += PASSED_PAWN_EG[rel_rank];
-                if (rel_rank >= 4) {
-                    // Endgame king proximity to passed pawn
-                    eg[c] += (chebyshev_dist(ksq[them], sq) * 5 - chebyshev_dist(ksq[c], sq) * 2) * (rel_rank - 3);
-                }
-            }
-            if ((MASKS.adjacent_files[file_of(sq)] & pawns[c]) == 0) {
-                mg[c] -= ISOLATED_PAWN_MG;
-                eg[c] -= ISOLATED_PAWN_EG;
+        // Endgame king proximity to passed pawns (using cached passed pawn bitboard)
+        Bitboard passed = ptt.passed[c];
+        while (passed) {
+            int sq = pop_lsb(passed);
+            int rel_rank = (color == WHITE) ? rank_of(sq) : (7 - rank_of(sq));
+            if (rel_rank >= 4) {
+                eg[c] += (chebyshev_dist(ksq[them], sq) * 5 - chebyshev_dist(ksq[c], sq) * 2) * (rel_rank - 3);
             }
         }
 
-        // Knights (PST + safe mobility + outposts + king zone pressure)
-        bb = board.piece_bb(color, KNIGHT);
+        // Knights
+        Bitboard bb = board.piece_bb(color, KNIGHT);
         while (bb) {
             int sq = pop_lsb(bb);
             int idx = (color == WHITE) ? (sq ^ 56) : sq;
@@ -274,7 +358,7 @@ int evaluate(const Board& board) {
 
             int rel_rank = (color == WHITE) ? rank_of(sq) : (7 - rank_of(sq));
             if (rel_rank >= 3 && rel_rank <= 5 &&
-                (sq_bb(sq) & pawn_att[c]) &&
+                (sq_bb(sq) & ptt.pawn_att[c]) &&
                 (MASKS.outpost_mask[c][sq] & pawns[them]) == 0) {
                 mg[c] += KNIGHT_OUTPOST_MG;
                 eg[c] += KNIGHT_OUTPOST_EG;
@@ -321,6 +405,11 @@ int evaluate(const Board& board) {
             mg[c] += mob * MOBILITY_MG[ROOK];
             eg[c] += mob * MOBILITY_EG[ROOK];
 
+            Bitboard file_mask = FILE_A_BB << file_of(sq);
+            if ((pawns[c] & file_mask) == 0) {
+                mg[c] += ((pawns[them] & file_mask) == 0) ? ROOK_OPEN_FILE_BONUS : ROOK_SEMI_OPEN_BONUS;
+            }
+
             int rel_rank = (color == WHITE) ? rank_of(sq) : (7 - rank_of(sq));
             if (rel_rank == 6) {
                 mg[c] += ROOK_ON_7TH_MG;
@@ -366,36 +455,11 @@ int evaluate(const Board& board) {
         }
     }
 
-    // Quadratic king-safety pressure (middlegame, requires >= 2 attackers)
+    // Quadratic king-safety pressure (middlegame)
     for (int c = 0; c < COLOR_NB; ++c) {
         if (king_attackers[c] >= 2) {
             int u = std::min(king_attack_units[c], 20);
             mg[c] += (u * u) / 2;
-        }
-    }
-
-    // Doubled pawns & rook open/semi-open files
-    Bitboard w_rooks = board.piece_bb(WHITE, ROOK);
-    Bitboard b_rooks = board.piece_bb(BLACK, ROOK);
-    for (int f = 0; f < 8; ++f) {
-        Bitboard file_mask = FILE_A_BB << f;
-        int wp_cnt = popcount(pawns[WHITE] & file_mask);
-        int bp_cnt = popcount(pawns[BLACK] & file_mask);
-        if (wp_cnt > 1) {
-            mg[WHITE] -= DOUBLED_PAWN_PENALTY * (wp_cnt - 1);
-            eg[WHITE] -= DOUBLED_PAWN_PENALTY * (wp_cnt - 1);
-        }
-        if (bp_cnt > 1) {
-            mg[BLACK] -= DOUBLED_PAWN_PENALTY * (bp_cnt - 1);
-            eg[BLACK] -= DOUBLED_PAWN_PENALTY * (bp_cnt - 1);
-        }
-        if (w_rooks & file_mask) {
-            if (wp_cnt == 0 && bp_cnt == 0) mg[WHITE] += ROOK_OPEN_FILE_BONUS;
-            else if (wp_cnt == 0) mg[WHITE] += ROOK_SEMI_OPEN_BONUS;
-        }
-        if (b_rooks & file_mask) {
-            if (wp_cnt == 0 && bp_cnt == 0) mg[BLACK] += ROOK_OPEN_FILE_BONUS;
-            else if (bp_cnt == 0) mg[BLACK] += ROOK_SEMI_OPEN_BONUS;
         }
     }
 
@@ -404,7 +468,27 @@ int evaluate(const Board& board) {
 
     int mg_score = mg[WHITE] - mg[BLACK];
     int eg_score = eg[WHITE] - eg[BLACK];
+
+    // Endgame mop-up bonus for clearly winning low-material endgames
+    if (phase <= 6 && std::abs(eg_score) >= 350) {
+        Color winner = (eg_score > 0) ? WHITE : BLACK;
+        Color loser = ~winner;
+        int mopup = center_manhattan_dist(ksq[loser]) * 10 + (14 - chebyshev_dist(ksq[winner], ksq[loser])) * 4;
+        eg_score += (winner == WHITE) ? mopup : -mopup;
+    }
+
     int score = (mg_score * mg_phase + eg_score * eg_phase) / MAX_PHASE;
+
+    // Opposite-colored bishop endgame drawishness scaling
+    if (phase == 2 &&
+        popcount(board.piece_bb(WHITE, BISHOP)) == 1 &&
+        popcount(board.piece_bb(BLACK, BISHOP)) == 1) {
+        bool wb_light = (board.piece_bb(WHITE, BISHOP) & LIGHT_SQUARES_BB) != 0;
+        bool bb_light = (board.piece_bb(BLACK, BISHOP) & LIGHT_SQUARES_BB) != 0;
+        if (wb_light != bb_light) {
+            score = (score * 7) / 10;
+        }
+    }
 
     return (board.side() == WHITE ? score : -score) + TEMPO_BONUS;
 }

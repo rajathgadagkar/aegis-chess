@@ -12,14 +12,15 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v1.1.0` | Magic Bitboards, SEE, Aspiration Windows, RFP, Futility, Log-LMR, Countermoves, History Gravity, Passed/Isolated Pawns, Mobility, King Shield | `40,924` nodes (`12 ms`) | **+127.0 Elo** (`+10 =7 -3`) |
 | `v1.2.0` | Lockless XOR-verified TT + **Lazy SMP** multi-threading (`Threads` UCI option) | `52,945` nodes (`11 ms` @ 1T) | **~20M nps** @ 4T (`+2 ply` / 500ms) |
 | `v1.3.0` | Razoring, LMP, Main-Search SEE Pruning, IIR, Quiescence TT + Delta Pruning, King-Zone Safety, Knight Outposts, 7th-Rank Rooks, Safe Mobility | `27,391` nodes (`7 ms` @ 1T) | **+82.6 Elo** (`+14 =9 -7`) |
-| `v1.4.0` | **Singular Extensions**, L1-cache **Piece-To History**, **Capture History**, History-adjusted LMR | `25,749` nodes (`7 ms` @ 1T) | **+34.9 Elo** (`+11 =11 -8`) |
+| `v1.4.0` | Singular Extensions, L1-cache Piece-To History, Capture History, History-adjusted LMR | `25,749` nodes (`7 ms` @ 1T) | **+34.9 Elo** (`+11 =11 -8`) |
+| `v1.5.0` | Incremental `pawn_hash` + **Thread-Local Pawn Hash Table**, Connected/Phalanx Pawns, Endgame Mop-Up, Opposite-Colored Bishop Scaling | `27,878` nodes (`7 ms`, `3.98M nps`) | **+46.6 Elo** (`+9 =16 -5`) |
 
 ## Engine Architecture
 
 ### Board Representation & Move Generation
 - 64-bit bitboard representation with redundant mailbox array for O(1) piece-on-square queries.
 - O(1) **Plain Magic Bitboards** initialized deterministically at startup via Carry-Rippler subset enumeration.
-- Incremental **SplitMix64 Zobrist hashing** covering pieces, side to move, castling rights, and en passant files.
+- Incremental **SplitMix64 Zobrist hashing** for both full position keys (`hash`) and dedicated pawn-structure keys (`pawn_hash`).
 - Full FIDE draw detection: threefold repetition, 50-move clock, and insufficient material.
 
 ### Search
@@ -36,7 +37,8 @@ Every major search and evaluation milestone is tracked against its immediate pre
 ### Evaluation
 - Tapered middlegame/endgame evaluation interpolated across 24 game-phase units.
 - PeSTO-style piece values and Piece-Square Tables.
-- Positional & structural terms: quadratic **king-zone attack safety**, **knight outposts**, **rooks on the 7th rank**, enemy-pawn-filtered **safe mobility**, rank-scaled **passed pawns** with endgame king proximity, **isolated** and **doubled** pawn penalties, **bishop pair**, **open / semi-open rook files**, **king pawn shield**, and side-to-move tempo.
+- **Thread-Local Pawn Hash Table** (16,384 entries per worker, zero lock contention) caching pawn PSTs, **connected/phalanx pawns**, **passed pawns**, **isolated** and **doubled** pawn penalties, and pawn attack bitboards.
+- Positional & endgame terms: quadratic **king-zone attack safety**, **knight outposts**, **rooks on the 7th rank**, enemy-pawn-filtered **safe mobility**, endgame king proximity to passed pawns, **endgame mop-up** evaluation, **opposite-colored bishop** drawishness scaling, **bishop pair**, **open / semi-open rook files**, **king pawn shield**, and side-to-move tempo.
 
 ## Building & Running
 
@@ -95,8 +97,9 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] Lockless TT & Lazy SMP multi-threading (`Threads`)
 - [x] Razoring, LMP, Main-Search SEE Pruning, IIR, Quiescence TT, King-Zone Safety, Outposts, Safe Mobility
 - [x] Singular Extensions, Piece-To History & Capture History
+- [x] Incremental Pawn Hash Table, Connected/Phalanx Pawns, Endgame Mop-Up & OCB Scaling
 - [x] Play & Analysis Studio on GitHub Pages with opt-in live evaluation
-- [ ] Pawn Hash Table & Texel-tuned handcrafted evaluation weights
+- [ ] Texel-tuned evaluation weights (SPSA / Adam on quiet datasets)
 - [ ] Polyglot opening book support & Syzygy endgame tablebases
 - [ ] NNUE evaluation (`(768 -> 256)x2 -> 1` trained via Bullet)
 

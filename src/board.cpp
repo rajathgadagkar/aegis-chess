@@ -60,6 +60,7 @@ void Board::clear() {
     halfmove_clock_ = 0;
     fullmove_number_ = 1;
     hash_ = 0;
+    pawn_hash_ = 0;
     history_.clear();
 }
 
@@ -69,6 +70,7 @@ void Board::put_piece(Piece p, int sq) {
     occ_[color_of(p)] |= b;
     mailbox_[sq] = p;
     hash_ ^= zobrist::PIECE_KEYS[p][sq];
+    if (type_of(p) == PAWN) pawn_hash_ ^= zobrist::PIECE_KEYS[p][sq];
 }
 
 void Board::remove_piece(Piece p, int sq) {
@@ -77,6 +79,7 @@ void Board::remove_piece(Piece p, int sq) {
     occ_[color_of(p)] ^= b;
     mailbox_[sq] = NO_PIECE;
     hash_ ^= zobrist::PIECE_KEYS[p][sq];
+    if (type_of(p) == PAWN) pawn_hash_ ^= zobrist::PIECE_KEYS[p][sq];
 }
 
 void Board::move_piece(Piece p, int from, int to) {
@@ -85,7 +88,9 @@ void Board::move_piece(Piece p, int from, int to) {
     occ_[color_of(p)] ^= from_to;
     mailbox_[from] = NO_PIECE;
     mailbox_[to] = p;
-    hash_ ^= zobrist::PIECE_KEYS[p][from] ^ zobrist::PIECE_KEYS[p][to];
+    Key delta = zobrist::PIECE_KEYS[p][from] ^ zobrist::PIECE_KEYS[p][to];
+    hash_ ^= delta;
+    if (type_of(p) == PAWN) pawn_hash_ ^= delta;
 }
 
 Key Board::compute_hash() const {
@@ -220,6 +225,7 @@ void Board::make_move(Move m, UndoState& undo) {
     undo.ep_square = ep_square_;
     undo.halfmove_clock = halfmove_clock_;
     undo.hash = hash_;
+    undo.pawn_hash = pawn_hash_;
 
     if (ep_square_ != NO_SQ) {
         hash_ ^= zobrist::EP_KEYS[file_of(ep_square_)];
@@ -317,6 +323,7 @@ void Board::unmake_move(Move m, const UndoState& undo) {
     ep_square_ = undo.ep_square;
     halfmove_clock_ = undo.halfmove_clock;
     hash_ = undo.hash;
+    pawn_hash_ = undo.pawn_hash;
 }
 
 void Board::make_null_move(UndoState& undo) {
