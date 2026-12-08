@@ -137,6 +137,27 @@ void test_tactics() {
     }
 }
 
+void test_see() {
+    {
+        Board b;
+        b.set_fen("4k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1");
+        Move m(E4, D5, CAPTURE);
+        check(b.see_ge(m, 0) && b.see_ge(m, 800), "SEE: Pawn captures undefended queen (>= +800)");
+    }
+    {
+        Board b;
+        b.set_fen("4k3/8/2p5/3p4/8/3Q4/8/4K3 w - - 0 1");
+        Move m(D3, D5, CAPTURE);
+        check(!b.see_ge(m, 0), "SEE: Queen captures pawn defended by pawn (< 0)");
+    }
+    {
+        Board b;
+        b.set_fen("3rk3/8/8/3p4/8/3R4/3R4/4K3 w - - 0 1");
+        Move m(D3, D5, CAPTURE);
+        check(b.see_ge(m, 0), "SEE: Doubled rooks X-ray win pawn on d5 (>= 0)");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -146,6 +167,7 @@ int main() {
     std::cout << "=== AegisChess Test Suite ===\n";
     test_fen_and_zobrist();
     test_perft_suite();
+    test_see();
     test_tactics();
 
     std::cout << "\nSummary: " << g_passed << " passed, " << g_failed << " failed.\n";

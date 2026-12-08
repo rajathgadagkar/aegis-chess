@@ -55,6 +55,9 @@ private:
 
     Move killers_[MAX_PLY][2]{};
     int history_[COLOR_NB][SQUARE_NB][SQUARE_NB]{};
+    Move countermoves_[COLOR_NB][SQUARE_NB][SQUARE_NB]{};
+    Move prev_move_[MAX_PLY]{};
+    int static_eval_[MAX_PLY]{};
 
     Move pv_table_[MAX_PLY][MAX_PLY]{};
     int pv_length_[MAX_PLY]{};
@@ -62,6 +65,7 @@ private:
     void check_time();
     int64_t elapsed_ms() const;
 
+    void update_history(Color us, Move m, int bonus);
     int negamax(Board& board, int depth, int alpha, int beta, int ply, bool allow_null);
     int quiescence(Board& board, int alpha, int beta, int ply);
     int score_move(const Board& board, Move m, Move tt_move, int ply) const;

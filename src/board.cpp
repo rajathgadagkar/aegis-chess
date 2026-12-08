@@ -361,6 +361,98 @@ bool Board::is_square_attacked(int sq, Color by) const {
     return false;
 }
 
+Bitboard Board::attackers_to(int sq, Bitboard occ) const {
+    Bitboard att = 0;
+    att |= attacks::PAWN_ATTACKS[BLACK][sq] & piece_bb(WHITE, PAWN);
+    att |= attacks::PAWN_ATTACKS[WHITE][sq] & piece_bb(BLACK, PAWN);
+    att |= attacks::KNIGHT_ATTACKS[sq] & (piece_bb(WHITE, KNIGHT) | piece_bb(BLACK, KNIGHT));
+    att |= attacks::KING_ATTACKS[sq] & (piece_bb(WHITE, KING) | piece_bb(BLACK, KING));
+
+    Bitboard diag = piece_bb(WHITE, BISHOP) | piece_bb(BLACK, BISHOP) |
+                    piece_bb(WHITE, QUEEN)  | piece_bb(BLACK, QUEEN);
+    att |= attacks::bishop_attacks(sq, occ) & diag;
+
+    Bitboard orth = piece_bb(WHITE, ROOK)   | piece_bb(BLACK, ROOK) |
+                    piece_bb(WHITE, QUEEN)  | piece_bb(BLACK, QUEEN);
+    att |= attacks::rook_attacks(sq, occ) & orth;
+
+    return att & occ;
+}
+
+bool Board::see_ge(Move m, int threshold) const {
+    constexpr int SEE_VAL[7] = { 100, 320, 330, 500, 900, 20000, 0 };
+
+    int from = m.from();
+    int to = m.to();
+
+    PieceType next_victim = m.is_promotion() ? m.promo_piece() : type_of(mailbox_[from]);
+    int balance = 0;
+    if (m.is_ep()) {
+        balance = SEE_VAL[PAWN];
+    } else if (m.is_capture()) {
+        balance = SEE_VAL[type_of(mailbox_[to])];
+    }
+    if (m.is_promotion()) {
+        balance += SEE_VAL[m.promo_piece()] - SEE_VAL[PAWN];
+    }
+    balance -= threshold;
+    if (balance < 0) return false;
+
+    balance -= SEE_VAL[next_victim];
+    if (balance >= 0) return true;
+
+    Bitboard occ = all_occ() ^ sq_bb(from) ^ sq_bb(to);
+    if (m.is_ep()) {
+        int cap_sq = (side_ == WHITE) ? (to - 8) : (to + 8);
+        occ ^= sq_bb(cap_sq);
+    }
+
+    Bitboard diag = piece_bb(WHITE, BISHOP) | piece_bb(BLACK, BISHOP) |
+                    piece_bb(WHITE, QUEEN)  | piece_bb(BLACK, QUEEN);
+    Bitboard orth = piece_bb(WHITE, ROOK)   | piece_bb(BLACK, ROOK) |
+                    piece_bb(WHITE, QUEEN)  | piece_bb(BLACK, QUEEN);
+
+    Bitboard attackers = attackers_to(to, occ);
+    Color stm = ~side_;
+
+    while (true) {
+        Bitboard my_att = attackers & color_bb(stm);
+        if (!my_att) break;
+
+        PieceType pt = PAWN;
+        Bitboard subset = 0;
+        for (int p = PAWN; p <= KING; ++p) {
+            subset = my_att & piece_bb(stm, static_cast<PieceType>(p));
+            if (subset) {
+                pt = static_cast<PieceType>(p);
+                break;
+            }
+        }
+
+        int sq = lsb(subset);
+        occ ^= sq_bb(sq);
+
+        if (pt == PAWN || pt == BISHOP || pt == QUEEN) {
+            attackers |= attacks::bishop_attacks(to, occ) & diag;
+        }
+        if (pt == ROOK || pt == QUEEN) {
+            attackers |= attacks::rook_attacks(to, occ) & orth;
+        }
+        attackers &= occ;
+
+        stm = ~stm;
+        balance = -balance - 1 - SEE_VAL[pt];
+        if (balance >= 0) {
+            if (pt == KING && (attackers & color_bb(stm))) {
+                stm = ~stm;
+            }
+            break;
+        }
+    }
+
+    return stm != side_;
+}
+
 bool Board::in_check(Color c) const {
     return is_square_attacked(king_sq(c), ~c);
 }

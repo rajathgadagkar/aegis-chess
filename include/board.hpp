@@ -34,6 +34,8 @@ public:
     void unmake_null_move(const UndoState& undo);
 
     bool is_square_attacked(int sq, Color by) const;
+    Bitboard attackers_to(int sq, Bitboard occ) const;
+    bool see_ge(Move m, int threshold = 0) const;
     bool in_check(Color c) const;
     bool in_check() const { return in_check(side_); }
 
