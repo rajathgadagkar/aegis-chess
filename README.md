@@ -9,8 +9,9 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | Version | Key Additions | Bench (5 pos, d6) | Measured Gain |
 | :--- | :--- | :---: | :---: |
 | `v1.0.0` | Bitboards, Zobrist TT, PVS, Quiescence, NMP, basic LMR, PeSTO eval | `270,734` nodes (`65 ms`) | Baseline |
-| `v1.1.0` | Magic Bitboards, SEE, Aspiration Windows, RFP, Futility, Log-LMR, Countermoves, History Gravity, Passed/Isolated Pawns, Mobility, King Shield | `40,924` nodes (`12 ms`) | **+127 Elo** (`+10 =7 -3`) |
+| `v1.1.0` | Magic Bitboards, SEE, Aspiration Windows, RFP, Futility, Log-LMR, Countermoves, History Gravity, Passed/Isolated Pawns, Mobility, King Shield | `40,924` nodes (`12 ms`) | **+127.0 Elo** (`+10 =7 -3`) |
 | `v1.2.0` | Lockless XOR-verified TT + **Lazy SMP** multi-threading (`Threads` UCI option) | `52,945` nodes (`11 ms` @ 1T) | **~20M nps** @ 4T (`+2 ply` / 500ms) |
+| `v1.3.0` | Razoring, LMP, Main-Search SEE Pruning, IIR, Quiescence TT + Delta Pruning, King-Zone Safety, Knight Outposts, 7th-Rank Rooks, Safe Mobility | `27,391` nodes (`7 ms` @ 1T) | **+82.6 Elo** (`+14 =9 -7`) |
 
 ## Engine Architecture
 
@@ -24,16 +25,16 @@ Every major search and evaluation milestone is tracked against its immediate pre
 - **Iterative Deepening** with **Aspiration Windows** (`±25 cp` initial window, exponential widening on fail-low/high).
 - **Principal Variation Search (PVS)** with **Lazy SMP** parallel search over a lockless, XOR-verified atomic Transposition Table.
 - **Selectivity & Pruning**:
-  - Quiescence search with **Static Exchange Evaluation (SEE)** capture pruning
-  - **Reverse Futility Pruning (RFP)** and **Futility Pruning** scaled by the **Improving Heuristic**
-  - Adaptive **Null-Move Pruning (NMP)** and check extensions
+  - Quiescence search with **TT probing**, **Delta Pruning**, and **SEE** capture pruning
+  - **Reverse Futility Pruning (RFP)**, **Razoring**, **Futility Pruning**, **Late Move Pruning (LMP)**, and **Main-Search SEE Pruning** scaled by the **Improving Heuristic** and TT-refined static eval
+  - **Internal Iterative Reductions (IIR)**, adaptive **Null-Move Pruning (NMP)**, and check extensions
   - Precomputed logarithmic **Late Move Reductions (LMR)** (`0.75 + ln(d) * ln(m) / 2.25`)
 - **Move Ordering**: TT move -> Winning/Equal Captures (SEE + MVV-LVA) -> Promotions -> Killers -> Countermove Heuristic -> History Gravity with Malus -> Losing Captures.
 
 ### Evaluation
 - Tapered middlegame/endgame evaluation interpolated across 24 game-phase units.
 - PeSTO-style piece values and Piece-Square Tables.
-- Structural terms: rank-scaled **passed pawns**, **isolated** and **doubled** pawn penalties, **bishop pair**, **open / semi-open rook files**, **piece mobility**, **king pawn shield**, and side-to-move tempo.
+- Positional & structural terms: quadratic **king-zone attack safety**, **knight outposts**, **rooks on the 7th rank**, enemy-pawn-filtered **safe mobility**, rank-scaled **passed pawns** with endgame king proximity, **isolated** and **doubled** pawn penalties, **bishop pair**, **open / semi-open rook files**, **king pawn shield**, and side-to-move tempo.
 
 ## Building & Running
 
@@ -88,9 +89,10 @@ The `docs/` directory hosts a zero-dependency browser interface (GitHub Pages) f
 - [x] Perft-verified Magic Bitboard move generator & Zobrist hashing
 - [x] Alpha-Beta PVS, SEE, Aspiration Windows, RFP, Futility, Log-LMR, History Gravity
 - [x] Lockless TT & Lazy SMP multi-threading (`Threads`)
+- [x] Razoring, LMP, Main-Search SEE Pruning, IIR, Quiescence TT, King-Zone Safety, Outposts, Safe Mobility
 - [x] Web Worker playable browser UI with Staunton SVGs & live PV telemetry
 - [ ] Pawn Hash Table & Texel-tuned handcrafted evaluation weights
-- [ ] Singular Extensions & Razoring
+- [ ] Singular Extensions & Multi-Cut
 - [ ] Polyglot opening book support & Syzygy endgame tablebases
 - [ ] NNUE evaluation (`(768 -> 256)x2 -> 1` trained via Bullet)
 

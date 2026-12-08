@@ -1,6 +1,7 @@
 #include "eval.hpp"
 #include "bitboard.hpp"
 #include <algorithm>
+#include <cstdlib>
 
 namespace chess {
 
@@ -13,7 +14,6 @@ constexpr int MAX_PHASE = 24;
 
 // PeSTO-style Piece-Square Tables (rank 8 at index 0..7 down to rank 1 at index 56..63)
 constexpr int MG_PST[PIECE_TYPE_NB][64] = {
-    // PAWN
     {
           0,   0,   0,   0,   0,   0,  0,   0,
          98, 134,  61,  95,  68, 126, 34, -11,
@@ -24,7 +24,6 @@ constexpr int MG_PST[PIECE_TYPE_NB][64] = {
         -35,  -1, -20, -23, -15,  24, 38, -22,
           0,   0,   0,   0,   0,   0,  0,   0
     },
-    // KNIGHT
     {
         -167, -89, -34, -49,  61, -97, -15, -107,
          -73, -41,  72,  36,  23,  62,   7,  -17,
@@ -35,7 +34,6 @@ constexpr int MG_PST[PIECE_TYPE_NB][64] = {
          -29, -53, -12,  -3,  -1,  18, -14,  -19,
         -105, -21, -58, -33, -17, -28, -19,  -23
     },
-    // BISHOP
     {
         -29,   4, -82, -37, -25, -42,   7,  -8,
         -26,  16, -18, -13,  30,  59,  18, -47,
@@ -43,10 +41,9 @@ constexpr int MG_PST[PIECE_TYPE_NB][64] = {
          -4,   5,  19,  50,  37,  37,   7,  -2,
          -6,  13,  13,  26,  34,  12,  10,   4,
           0,  15,  15,  15,  14,  27,  18,  10,
-          4,  15,  16,   0,  7,  21,  33,   1,
+          4,  15,  16,   0,   7,  21,  33,   1,
         -33,  -3, -14, -21, -13, -12, -39, -21
     },
-    // ROOK
     {
          32,  42,  32,  51, 63,  9,  31,  43,
          27,  32,  58,  62, 80, 67,  26,  44,
@@ -57,7 +54,6 @@ constexpr int MG_PST[PIECE_TYPE_NB][64] = {
         -44, -16, -20,  -9, -1, 11,  -6, -71,
         -19, -13,   1,  17, 16,  7, -37, -26
     },
-    // QUEEN
     {
         -28,   0,  29,  12,  59,  44,  43,  45,
         -24, -39,  -5,   1, -16,  57,  28,  54,
@@ -68,7 +64,6 @@ constexpr int MG_PST[PIECE_TYPE_NB][64] = {
         -35,  -8,  11,   2,   8,  15,  -3,   1,
          -1, -18,  -9,  10, -15, -25, -31, -50
     },
-    // KING
     {
         -65,  23,  16, -15, -56, -34,   2,  13,
          29,  -1, -20,  -7,  -8,  -4, -38, -29,
@@ -82,7 +77,6 @@ constexpr int MG_PST[PIECE_TYPE_NB][64] = {
 };
 
 constexpr int EG_PST[PIECE_TYPE_NB][64] = {
-    // PAWN
     {
           0,   0,   0,   0,   0,   0,   0,   0,
         178, 173, 158, 134, 147, 132, 165, 187,
@@ -93,7 +87,6 @@ constexpr int EG_PST[PIECE_TYPE_NB][64] = {
          13,   8,   8,  10,  13,   0,   2,  -7,
           0,   0,   0,   0,   0,   0,   0,   0
     },
-    // KNIGHT
     {
         -58, -38, -13, -28, -31, -27, -63, -99,
         -25,  -8, -25,  -2,  -9, -25, -24, -52,
@@ -104,7 +97,6 @@ constexpr int EG_PST[PIECE_TYPE_NB][64] = {
         -42, -20, -10,  -5,  -2, -20, -23, -44,
         -29, -51, -23, -15, -22, -18, -50, -64
     },
-    // BISHOP
     {
         -14, -21, -11,  -8, -7,  -9, -17, -24,
          -8,  -4,   7, -12, -3, -13,  -4, -14,
@@ -115,7 +107,6 @@ constexpr int EG_PST[PIECE_TYPE_NB][64] = {
         -14, -18,  -7,  -1,  4,  -9, -15, -27,
         -23,  -9, -23,  -5, -9, -16,  -5, -17
     },
-    // ROOK
     {
          13, 10, 18, 15, 12,  12,   8,   5,
          11, 13, 13, 11, -3,   3,   8,   3,
@@ -126,7 +117,6 @@ constexpr int EG_PST[PIECE_TYPE_NB][64] = {
          -6, -6,  0,  2, -9,  -9, -11,  -3,
          -9,  2,  3, -1, -5, -13,   4, -20
     },
-    // QUEEN
     {
          -9,  22,  22,  27,  27,  19,  10,  20,
         -17,  20,  32,  41,  58,  25,  30,   0,
@@ -137,7 +127,6 @@ constexpr int EG_PST[PIECE_TYPE_NB][64] = {
         -22, -23, -30, -16, -16, -23, -36, -32,
         -33, -28, -22, -43,  -5, -32, -20, -41
     },
-    // KING
     {
         -74, -35, -18, -18, -11,  15,   4, -17,
         -12,  17,  14,  17,  17,  38,  23,  11,
@@ -150,22 +139,31 @@ constexpr int EG_PST[PIECE_TYPE_NB][64] = {
     }
 };
 
-constexpr int PASSED_PAWN_MG[8] = { 0, 5, 10, 20, 35, 60, 100, 0 };
-constexpr int PASSED_PAWN_EG[8] = { 0, 10, 18, 35, 65, 110, 175, 0 };
+constexpr int PASSED_PAWN_MG[8] = { 0, 5, 10, 22, 40, 70, 115, 0 };
+constexpr int PASSED_PAWN_EG[8] = { 0, 10, 20, 40, 75, 125, 195, 0 };
 constexpr int ISOLATED_PAWN_MG = 10;
 constexpr int ISOLATED_PAWN_EG = 16;
 constexpr int DOUBLED_PAWN_PENALTY = 12;
-constexpr int BISHOP_PAIR_MG = 30;
-constexpr int BISHOP_PAIR_EG = 45;
-constexpr int ROOK_OPEN_FILE_BONUS = 20;
-constexpr int ROOK_SEMI_OPEN_BONUS = 10;
-constexpr int KING_SHIELD_BONUS = 12;
+constexpr int BISHOP_PAIR_MG = 32;
+constexpr int BISHOP_PAIR_EG = 48;
+constexpr int ROOK_OPEN_FILE_BONUS = 22;
+constexpr int ROOK_SEMI_OPEN_BONUS = 11;
+constexpr int ROOK_ON_7TH_MG = 18;
+constexpr int ROOK_ON_7TH_EG = 30;
+constexpr int KNIGHT_OUTPOST_MG = 24;
+constexpr int KNIGHT_OUTPOST_EG = 14;
+constexpr int KING_SHIELD_BONUS = 13;
 constexpr int MOBILITY_MG[PIECE_TYPE_NB] = { 0, 4, 4, 2, 1, 0 };
 constexpr int MOBILITY_EG[PIECE_TYPE_NB] = { 0, 4, 4, 3, 2, 0 };
-constexpr int TEMPO_BONUS = 10;
+constexpr int TEMPO_BONUS = 12;
+
+inline int chebyshev_dist(int a, int b) {
+    return std::max(std::abs(file_of(a) - file_of(b)), std::abs(rank_of(a) - rank_of(b)));
+}
 
 struct EvalMasks {
     Bitboard passed_mask[COLOR_NB][SQUARE_NB]{};
+    Bitboard outpost_mask[COLOR_NB][SQUARE_NB]{};
     Bitboard adjacent_files[8]{};
 
     EvalMasks() {
@@ -184,11 +182,20 @@ struct EvalMasks {
             for (int rr = r - 1; rr >= 0; --rr) b_ahead |= (RANK_1_BB << (rr * 8));
             passed_mask[WHITE][sq] = span & w_ahead;
             passed_mask[BLACK][sq] = span & b_ahead;
+            outpost_mask[WHITE][sq] = adjacent_files[f] & w_ahead;
+            outpost_mask[BLACK][sq] = adjacent_files[f] & b_ahead;
         }
     }
 };
 
 const EvalMasks MASKS;
+
+Bitboard pawn_attacks_bb(Bitboard pawns, Color c) {
+    if (c == WHITE) {
+        return ((pawns & ~FILE_A_BB) << 7) | ((pawns & ~FILE_H_BB) << 9);
+    }
+    return ((pawns & ~FILE_A_BB) >> 9) | ((pawns & ~FILE_H_BB) >> 7);
+}
 
 } // namespace
 
@@ -202,13 +209,28 @@ int evaluate(const Board& board) {
         board.piece_bb(WHITE, PAWN),
         board.piece_bb(BLACK, PAWN)
     };
+    Bitboard pawn_att[COLOR_NB] = {
+        pawn_attacks_bb(pawns[WHITE], WHITE),
+        pawn_attacks_bb(pawns[BLACK], BLACK)
+    };
+
+    int ksq[COLOR_NB] = { board.king_sq(WHITE), board.king_sq(BLACK) };
+    Bitboard king_zone[COLOR_NB] = {
+        attacks::KING_ATTACKS[ksq[WHITE]] | sq_bb(ksq[WHITE]),
+        attacks::KING_ATTACKS[ksq[BLACK]] | sq_bb(ksq[BLACK])
+    };
+
+    int king_attack_units[COLOR_NB] = {0, 0};
+    int king_attackers[COLOR_NB] = {0, 0};
 
     for (int c = 0; c < COLOR_NB; ++c) {
         Color color = static_cast<Color>(c);
         Color them = ~color;
         Bitboard us_occ = board.color_bb(color);
+        Bitboard safe_mob_mask = ~(us_occ | pawn_att[them]);
+        Bitboard enemy_kzone = king_zone[them];
 
-        // Pawns (PST + passed + isolated)
+        // Pawns (PST + passed + king proximity + isolated)
         Bitboard bb = pawns[c];
         while (bb) {
             int sq = pop_lsb(bb);
@@ -220,6 +242,10 @@ int evaluate(const Board& board) {
                 int rel_rank = (color == WHITE) ? rank_of(sq) : (7 - rank_of(sq));
                 mg[c] += PASSED_PAWN_MG[rel_rank];
                 eg[c] += PASSED_PAWN_EG[rel_rank];
+                if (rel_rank >= 4) {
+                    // Endgame king proximity to passed pawn
+                    eg[c] += (chebyshev_dist(ksq[them], sq) * 5 - chebyshev_dist(ksq[c], sq) * 2) * (rel_rank - 3);
+                }
             }
             if ((MASKS.adjacent_files[file_of(sq)] & pawns[c]) == 0) {
                 mg[c] -= ISOLATED_PAWN_MG;
@@ -227,7 +253,7 @@ int evaluate(const Board& board) {
             }
         }
 
-        // Knights
+        // Knights (PST + safe mobility + outposts + king zone pressure)
         bb = board.piece_bb(color, KNIGHT);
         while (bb) {
             int sq = pop_lsb(bb);
@@ -235,9 +261,24 @@ int evaluate(const Board& board) {
             mg[c] += MG_VALUE[KNIGHT] + MG_PST[KNIGHT][idx];
             eg[c] += EG_VALUE[KNIGHT] + EG_PST[KNIGHT][idx];
             phase += PHASE_WEIGHT[KNIGHT];
-            int mob = popcount(attacks::KNIGHT_ATTACKS[sq] & ~us_occ);
+
+            Bitboard att = attacks::KNIGHT_ATTACKS[sq];
+            int mob = popcount(att & safe_mob_mask);
             mg[c] += mob * MOBILITY_MG[KNIGHT];
             eg[c] += mob * MOBILITY_EG[KNIGHT];
+
+            if (att & enemy_kzone) {
+                ++king_attackers[c];
+                king_attack_units[c] += 2 * popcount(att & enemy_kzone);
+            }
+
+            int rel_rank = (color == WHITE) ? rank_of(sq) : (7 - rank_of(sq));
+            if (rel_rank >= 3 && rel_rank <= 5 &&
+                (sq_bb(sq) & pawn_att[c]) &&
+                (MASKS.outpost_mask[c][sq] & pawns[them]) == 0) {
+                mg[c] += KNIGHT_OUTPOST_MG;
+                eg[c] += KNIGHT_OUTPOST_EG;
+            }
         }
 
         // Bishops
@@ -250,9 +291,16 @@ int evaluate(const Board& board) {
             mg[c] += MG_VALUE[BISHOP] + MG_PST[BISHOP][idx];
             eg[c] += EG_VALUE[BISHOP] + EG_PST[BISHOP][idx];
             phase += PHASE_WEIGHT[BISHOP];
-            int mob = popcount(attacks::bishop_attacks(sq, all_occ) & ~us_occ);
+
+            Bitboard att = attacks::bishop_attacks(sq, all_occ);
+            int mob = popcount(att & safe_mob_mask);
             mg[c] += mob * MOBILITY_MG[BISHOP];
             eg[c] += mob * MOBILITY_EG[BISHOP];
+
+            if (att & enemy_kzone) {
+                ++king_attackers[c];
+                king_attack_units[c] += 2 * popcount(att & enemy_kzone);
+            }
         }
         if (bishop_cnt >= 2) {
             mg[c] += BISHOP_PAIR_MG;
@@ -267,9 +315,21 @@ int evaluate(const Board& board) {
             mg[c] += MG_VALUE[ROOK] + MG_PST[ROOK][idx];
             eg[c] += EG_VALUE[ROOK] + EG_PST[ROOK][idx];
             phase += PHASE_WEIGHT[ROOK];
-            int mob = popcount(attacks::rook_attacks(sq, all_occ) & ~us_occ);
+
+            Bitboard att = attacks::rook_attacks(sq, all_occ);
+            int mob = popcount(att & safe_mob_mask);
             mg[c] += mob * MOBILITY_MG[ROOK];
             eg[c] += mob * MOBILITY_EG[ROOK];
+
+            int rel_rank = (color == WHITE) ? rank_of(sq) : (7 - rank_of(sq));
+            if (rel_rank == 6) {
+                mg[c] += ROOK_ON_7TH_MG;
+                eg[c] += ROOK_ON_7TH_EG;
+            }
+            if (att & enemy_kzone) {
+                ++king_attackers[c];
+                king_attack_units[c] += 3 * popcount(att & enemy_kzone);
+            }
         }
 
         // Queens
@@ -280,23 +340,37 @@ int evaluate(const Board& board) {
             mg[c] += MG_VALUE[QUEEN] + MG_PST[QUEEN][idx];
             eg[c] += EG_VALUE[QUEEN] + EG_PST[QUEEN][idx];
             phase += PHASE_WEIGHT[QUEEN];
-            int mob = popcount(attacks::queen_attacks(sq, all_occ) & ~us_occ);
+
+            Bitboard att = attacks::queen_attacks(sq, all_occ);
+            int mob = popcount(att & safe_mob_mask);
             mg[c] += mob * MOBILITY_MG[QUEEN];
             eg[c] += mob * MOBILITY_EG[QUEEN];
+
+            if (att & enemy_kzone) {
+                ++king_attackers[c];
+                king_attack_units[c] += 4 * popcount(att & enemy_kzone);
+            }
         }
 
-        // King + pawn shield
-        int ksq = board.king_sq(color);
-        int kidx = (color == WHITE) ? (ksq ^ 56) : ksq;
+        // King PST + pawn shield
+        int kidx = (color == WHITE) ? (ksq[c] ^ 56) : ksq[c];
         mg[c] += MG_PST[KING][kidx];
         eg[c] += EG_PST[KING][kidx];
 
-        if (color == WHITE && rank_of(ksq) <= 1) {
-            Bitboard shield = (attacks::KING_ATTACKS[ksq] & (RANK_2_BB | RANK_3_BB)) & pawns[WHITE];
+        if (color == WHITE && rank_of(ksq[WHITE]) <= 1) {
+            Bitboard shield = (attacks::KING_ATTACKS[ksq[WHITE]] & (RANK_2_BB | RANK_3_BB)) & pawns[WHITE];
             mg[WHITE] += popcount(shield) * KING_SHIELD_BONUS;
-        } else if (color == BLACK && rank_of(ksq) >= 6) {
-            Bitboard shield = (attacks::KING_ATTACKS[ksq] & (RANK_7_BB | RANK_6_BB)) & pawns[BLACK];
+        } else if (color == BLACK && rank_of(ksq[BLACK]) >= 6) {
+            Bitboard shield = (attacks::KING_ATTACKS[ksq[BLACK]] & (RANK_7_BB | RANK_6_BB)) & pawns[BLACK];
             mg[BLACK] += popcount(shield) * KING_SHIELD_BONUS;
+        }
+    }
+
+    // Quadratic king-safety pressure (middlegame, requires >= 2 attackers)
+    for (int c = 0; c < COLOR_NB; ++c) {
+        if (king_attackers[c] >= 2) {
+            int u = std::min(king_attack_units[c], 20);
+            mg[c] += (u * u) / 2;
         }
     }
 
