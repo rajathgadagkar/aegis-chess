@@ -117,6 +117,9 @@ void UCIEngine::handle_setoption(const std::string& args) {
     if (name == "Hash" && !value.empty()) {
         size_t mb = static_cast<size_t>(std::clamp(std::stoi(value), 1, 1024));
         searcher_.resize_tt(mb);
+    } else if (name == "Threads" && !value.empty()) {
+        int t = std::clamp(std::stoi(value), 1, 64);
+        searcher_.set_threads(t);
     }
 }
 
@@ -162,6 +165,7 @@ void UCIEngine::handle_command(const std::string& line) {
         std::cout << "id name " << ENGINE_NAME << " " << ENGINE_VERSION << "\n"
                   << "id author " << ENGINE_AUTHOR << "\n"
                   << "option name Hash type spin default 32 min 1 max 1024\n"
+                  << "option name Threads type spin default 1 min 1 max 64\n"
                   << "uciok" << std::endl;
     } else if (cmd == "isready") {
         std::cout << "readyok" << std::endl;

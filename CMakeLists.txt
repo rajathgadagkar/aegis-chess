@@ -1,9 +1,11 @@
 cmake_minimum_required(VERSION 3.16)
-project(AegisChess VERSION 1.1.0 LANGUAGES CXX)
+project(AegisChess VERSION 1.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(Threads REQUIRED)
 
 set(CORE_SOURCES
     src/bitboard.cpp
@@ -18,6 +20,7 @@ set(CORE_SOURCES
 
 add_library(aegis_core STATIC ${CORE_SOURCES})
 target_include_directories(aegis_core PUBLIC include)
+target_link_libraries(aegis_core PUBLIC Threads::Threads)
 if(MSVC)
     target_compile_options(aegis_core PRIVATE /W4 /O2)
 else()

@@ -1,8 +1,9 @@
 #pragma once
 
 #include "types.hpp"
+#include <atomic>
 #include <cstddef>
-#include <vector>
+#include <memory>
 
 namespace chess {
 
@@ -21,6 +22,12 @@ struct TTEntry {
     uint8_t flag = TT_NONE;
 };
 
+// Lockless XOR-verified atomic transposition table entry (safe for Lazy SMP).
+struct AtomicTTEntry {
+    std::atomic<uint64_t> key_xor{0};
+    std::atomic<uint64_t> data{0};
+};
+
 class TranspositionTable {
 public:
     explicit TranspositionTable(size_t mb = 32);
@@ -37,8 +44,12 @@ public:
     int hashfull_permille() const;
 
 private:
-    std::vector<TTEntry> table_;
+    std::unique_ptr<AtomicTTEntry[]> table_;
+    size_t size_ = 0;
     size_t mask_ = 0;
+
+    static uint64_t pack(Move best_move, int16_t score, int8_t depth, uint8_t flag);
+    static TTEntry unpack(Key key, uint64_t data);
 };
 
 } // namespace chess

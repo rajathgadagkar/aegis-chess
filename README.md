@@ -1,91 +1,98 @@
 # AegisChess
 
-A fast, modular, zero-dependency **C++17 bitboard UCI chess engine** with O(1) Magic Bitboards, a perft-verified move generator, Static Exchange Evaluation (SEE), tapered PeSTO + structural evaluation, modern alpha-beta search, and an interactive browser playground.
+**AegisChess** is a UCI chess engine written from scratch in modern C++17 with zero external dependencies. It is an actively developed engine focused on clean architecture, perft-verified move generation, and measurable Elo progression through self-play and SPRT testing.
 
-## Features
+## Development Progression
 
-- **Magic Bitboards & Position State**: O(1) Magic Bitboard sliding attack tables, incremental SplitMix64 Zobrist hashing, full FEN import/export, threefold repetition, 50-move rule, and insufficient material detection.
-- **Perft-Verified Move Generation**: Complete legal move generation covering castling, en passant, promotions, pins, and checks—verified against standard Chess Programming Wiki perft counts.
-- **Search Engine (`v1.1.0`)**:
-  - Iterative deepening with **Aspiration Windows** and soft/hard UCI time management (`wtime`, `btime`, `winc`, `binc`, `movetime`, `depth`, `nodes`)
-  - Negamax with Alpha-Beta pruning & Principal Variation Search (PVS)
-  - Zobrist-keyed Transposition Table (`Hash` UCI option) with mate-distance scoring
-  - **Static Exchange Evaluation (SEE)** for quiescence capture pruning and winning/losing capture ordering
-  - **Reverse Futility Pruning (RFP)**, **Futility Pruning**, Null-Move Pruning (NMP), check extensions, and the **Improving Heuristic**
-  - **Log-formula Late Move Reductions (LMR)**, Killer moves, **Countermove Heuristic**, and **History Gravity + Malus**
-- **Tapered Evaluation**: PeSTO-style middlegame and endgame piece values and Piece-Square Tables interpolated by game phase, plus rank-scaled passed pawns, isolated/doubled pawn penalties, piece mobility, bishop pair, open/semi-open rook files, king pawn shield, and tempo bonus.
-- **UCI Protocol & Testing Tooling**: Compatible with CuteChess, Arena, BanksiaGUI, En Croissant, and Lichess bots, with built-in SPRT (`scripts/sprt.sh`) and zero-dependency Python match runner (`scripts/match.py`).
-- **Interactive Web Playground**: Play directly in your browser via `docs/index.html` (deployed via GitHub Pages).
+Every major search and evaluation milestone is tracked against its immediate predecessor via fixed-position benchmarks and head-to-head self-play matches:
 
-## Quick Start
+| Version | Key Additions | Bench (5 pos, d6) | Measured Gain |
+| :--- | :--- | :---: | :---: |
+| `v1.0.0` | Bitboards, Zobrist TT, PVS, Quiescence, NMP, basic LMR, PeSTO eval | `270,734` nodes (`65 ms`) | Baseline |
+| `v1.1.0` | Magic Bitboards, SEE, Aspiration Windows, RFP, Futility, Log-LMR, Countermoves, History Gravity, Passed/Isolated Pawns, Mobility, King Shield | `40,924` nodes (`12 ms`) | **+127 Elo** (`+10 =7 -3`) |
+| `v1.2.0` | Lockless XOR-verified TT + **Lazy SMP** multi-threading (`Threads` UCI option) | `52,945` nodes (`11 ms` @ 1T) | **~20M nps** @ 4T (`+2 ply` / 500ms) |
 
-### Build & Test (Makefile)
+## Engine Architecture
 
+### Board Representation & Move Generation
+- 64-bit bitboard representation with redundant mailbox array for O(1) piece-on-square queries.
+- O(1) **Plain Magic Bitboards** initialized deterministically at startup via Carry-Rippler subset enumeration.
+- Incremental **SplitMix64 Zobrist hashing** covering pieces, side to move, castling rights, and en passant files.
+- Full FIDE draw detection: threefold repetition, 50-move clock, and insufficient material.
+
+### Search
+- **Iterative Deepening** with **Aspiration Windows** (`±25 cp` initial window, exponential widening on fail-low/high).
+- **Principal Variation Search (PVS)** with **Lazy SMP** parallel search over a lockless, XOR-verified atomic Transposition Table.
+- **Selectivity & Pruning**:
+  - Quiescence search with **Static Exchange Evaluation (SEE)** capture pruning
+  - **Reverse Futility Pruning (RFP)** and **Futility Pruning** scaled by the **Improving Heuristic**
+  - Adaptive **Null-Move Pruning (NMP)** and check extensions
+  - Precomputed logarithmic **Late Move Reductions (LMR)** (`0.75 + ln(d) * ln(m) / 2.25`)
+- **Move Ordering**: TT move -> Winning/Equal Captures (SEE + MVV-LVA) -> Promotions -> Killers -> Countermove Heuristic -> History Gravity with Malus -> Losing Captures.
+
+### Evaluation
+- Tapered middlegame/endgame evaluation interpolated across 24 game-phase units.
+- PeSTO-style piece values and Piece-Square Tables.
+- Structural terms: rank-scaled **passed pawns**, **isolated** and **doubled** pawn penalties, **bishop pair**, **open / semi-open rook files**, **piece mobility**, **king pawn shield**, and side-to-move tempo.
+
+## Building & Running
+
+### Makefile
 ```bash
 make
 make test
 make bench
 ```
 
-### Build & Test (CMake)
-
+### CMake
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-### SPRT & Head-to-Head Testing
+### UCI Options
+
+| Option | Type | Default | Range | Description |
+| :--- | :---: | :---: | :---: | :--- |
+| `Hash` | `spin` | `32` | `1 - 1024` | Transposition table size in MB |
+| `Threads` | `spin` | `1` | `1 - 64` | Number of Lazy SMP search threads |
+
+AegisChess works with **En Croissant**, **CuteChess**, **BanksiaGUI**, **Arena**, and Lichess bot bridges. Interactive debugging commands `d` (ASCII board + FEN + static eval), `go perft <depth>`, and `bench` are also supported on stdin.
+
+## Verification & SPRT Testing
+
+Move generation is verified against standard Chess Programming Wiki perft counts on every CI run (Ubuntu & macOS):
+
+| Position | Depth | Nodes | Status |
+| :--- | :---: | ---: | :---: |
+| Starting Position | 5 | `4,865,609` | Verified |
+| Kiwipete | 4 | `4,085,603` | Verified |
+| Position 3 (Endgame / EP) | 5 | `674,624` | Verified |
+| Position 4 (Promotions / Castling) | 4 | `422,333` | Verified |
+| Position 5 (Discovered Checks) | 4 | `2,103,487` | Verified |
+
+Run SPRT matches against a baseline binary using `fastchess` or `cutechess-cli` (or the zero-dependency Python fallback):
 
 ```bash
 ./scripts/sprt.sh /path/to/baseline-binary ./aegis-chess 4
 python3 scripts/match.py ./aegis-chess /path/to/baseline-binary --games 20 --movetime 80
 ```
 
-### Run via UCI
+## Web Playground
 
-```bash
-./aegis-chess
-```
+The `docs/` directory hosts a zero-dependency browser interface (GitHub Pages) featuring Staunton SVG pieces, drag-and-drop, SAN notation, live evaluation bar, PGN/FEN tools, and a dedicated Web Worker running iterative deepening + PVS + transposition table + tapered PeSTO evaluation.
 
-Example UCI session:
+## Roadmap
 
-```text
-uci
-isready
-position startpos moves e2e4 c7c5 g1f3
-go depth 8
-d
-quit
-```
-
-## Verification & Benchmarks
-
-All move generation paths are verified against standard perft reference counts:
-
-| Position | Depth | Verified Nodes |
-| --- | :---: | ---: |
-| Starting Position | 5 | 4,865,609 |
-| Kiwipete | 4 | 4,085,603 |
-| Position 3 (Endgame / En Passant) | 5 | 674,624 |
-| Position 4 (Promotions / Castling) | 4 | 422,333 |
-| Position 5 (Discovered Checks) | 4 | 2,103,487 |
-
-- **Bench (`./aegis-chess bench`, 5 positions at depth 6)**: `40,924 nodes` in `12 ms` (`~3.4M nps`, 6.6× fewer nodes and 5.4× faster time-to-depth than `v1.0.0`).
-- **Self-play (`v1.1.0` vs `v1.0.0`, 20 games at 50 ms/move)**: `+10 =7 -3` (`67.5%`, **+127 Elo**).
-
-## Project Structure
-
-```text
-├── include/          # Engine headers (bitboard, board, movegen, eval, tt, search, uci)
-├── src/              # C++17 engine implementation
-├── tests/            # Perft, Zobrist, FEN, SEE, and tactical mate test suite
-├── scripts/          # SPRT (fastchess/cutechess-cli) and zero-dep Python UCI match runner
-├── docs/             # Zero-dependency interactive playable chess UI (GitHub Pages)
-├── .github/workflows # Cross-platform CI (Ubuntu & macOS) + GitHub Pages deployment
-├── CMakeLists.txt
-└── Makefile
-```
+- [x] Perft-verified Magic Bitboard move generator & Zobrist hashing
+- [x] Alpha-Beta PVS, SEE, Aspiration Windows, RFP, Futility, Log-LMR, History Gravity
+- [x] Lockless TT & Lazy SMP multi-threading (`Threads`)
+- [x] Web Worker playable browser UI with Staunton SVGs & live PV telemetry
+- [ ] Pawn Hash Table & Texel-tuned handcrafted evaluation weights
+- [ ] Singular Extensions & Razoring
+- [ ] Polyglot opening book support & Syzygy endgame tablebases
+- [ ] NNUE evaluation (`(768 -> 256)x2 -> 1` trained via Bullet)
 
 ## License
 

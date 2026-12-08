@@ -1,5 +1,5 @@
 CXX      := g++
-CXXFLAGS := -std=c++17 -O3 -Wall -Wextra -Wpedantic -Iinclude
+CXXFLAGS := -std=c++17 -O3 -pthread -Wall -Wextra -Wpedantic -Iinclude
 TARGET   := aegis-chess
 TEST_BIN := aegis-tests
 

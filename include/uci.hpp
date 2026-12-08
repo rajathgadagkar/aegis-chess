@@ -13,7 +13,7 @@ public:
     void handle_command(const std::string& line);
 
     static constexpr const char* ENGINE_NAME = "AegisChess";
-    static constexpr const char* ENGINE_VERSION = "1.1.0";
+    static constexpr const char* ENGINE_VERSION = "1.2.0";
     static constexpr const char* ENGINE_AUTHOR = "Rajath Gadagkar";
 
 private:

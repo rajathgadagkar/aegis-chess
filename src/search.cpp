@@ -5,13 +5,13 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <thread>
 
 namespace chess {
 
 namespace {
 
 constexpr int MVV_LVA[PIECE_TYPE_NB][PIECE_TYPE_NB] = {
-    // victim: P, N, B, R, Q, K  |  attacker rows
     { 15, 25, 35, 45, 55, 0 }, // P
     { 14, 24, 34, 44, 54, 0 }, // N
     { 13, 23, 33, 43, 53, 0 }, // B
@@ -33,20 +33,41 @@ struct LMRTable {
 };
 
 const LMRTable LMR;
-
 constexpr int HISTORY_MAX = 16384;
 
 } // namespace
 
-Searcher::Searcher(size_t tt_mb) : tt_(tt_mb) {}
+Searcher::Searcher(size_t tt_mb, int num_threads) : tt_(tt_mb) {
+    set_threads(num_threads);
+}
+
+void Searcher::set_threads(int n) {
+    num_threads_ = std::clamp(n, 1, 64);
+    workers_.clear();
+    workers_.reserve(num_threads_);
+    for (int i = 0; i < num_threads_; ++i) {
+        auto w = std::make_unique<Worker>();
+        w->id = i;
+        workers_.push_back(std::move(w));
+    }
+}
+
+uint64_t Searcher::total_nodes() const {
+    uint64_t sum = 0;
+    for (const auto& w : workers_) {
+        sum += w->nodes.load(std::memory_order_relaxed);
+    }
+    return sum;
+}
 
 int64_t Searcher::elapsed_ms() const {
     auto now = std::chrono::steady_clock::now();
     return std::chrono::duration_cast<std::chrono::milliseconds>(now - start_time_).count();
 }
 
-void Searcher::check_time() {
-    if (max_nodes_ > 0 && nodes_ >= max_nodes_) {
+void Searcher::check_time(Worker& w) {
+    if (w.id != 0) return;
+    if (max_nodes_ > 0 && total_nodes() >= max_nodes_) {
         stop_.store(true, std::memory_order_relaxed);
         return;
     }
@@ -55,13 +76,13 @@ void Searcher::check_time() {
     }
 }
 
-void Searcher::update_history(Color us, Move m, int bonus) {
+void Searcher::update_history(Worker& w, Color us, Move m, int bonus) {
     int clamped = std::clamp(bonus, -HISTORY_MAX, HISTORY_MAX);
-    int& h = history_[us][m.from()][m.to()];
+    int& h = w.history[us][m.from()][m.to()];
     h += clamped - (h * std::abs(clamped)) / HISTORY_MAX;
 }
 
-int Searcher::score_move(const Board& board, Move m, Move tt_move, int ply) const {
+int Searcher::score_move(const Worker& w, const Board& board, Move m, Move tt_move, int ply) const {
     if (m == tt_move) return 2000000;
 
     if (m.is_capture()) {
@@ -79,17 +100,17 @@ int Searcher::score_move(const Board& board, Move m, Move tt_move, int ply) cons
     }
 
     if (ply < MAX_PLY) {
-        if (m == killers_[ply][0]) return 800000;
-        if (m == killers_[ply][1]) return 700000;
-        if (ply > 0 && !prev_move_[ply - 1].is_null()) {
-            Move pm = prev_move_[ply - 1];
-            if (m == countermoves_[board.side()][pm.from()][pm.to()]) {
+        if (m == w.killers[ply][0]) return 800000;
+        if (m == w.killers[ply][1]) return 700000;
+        if (ply > 0 && !w.prev_move[ply - 1].is_null()) {
+            Move pm = w.prev_move[ply - 1];
+            if (m == w.countermoves[board.side()][pm.from()][pm.to()]) {
                 return 600000;
             }
         }
     }
 
-    return history_[board.side()][m.from()][m.to()];
+    return w.history[board.side()][m.from()][m.to()];
 }
 
 void Searcher::pick_best_move(Move* moves, int* scores, int count, int idx) const {
@@ -103,11 +124,10 @@ void Searcher::pick_best_move(Move* moves, int* scores, int count, int idx) cons
     }
 }
 
-int Searcher::quiescence(Board& board, int alpha, int beta, int ply) {
-    if ((nodes_ & 2047) == 0) check_time();
+int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) {
+    uint64_t local_nodes = w.nodes.fetch_add(1, std::memory_order_relaxed) + 1;
+    if ((local_nodes & 2047) == 0) check_time(w);
     if (stop_.load(std::memory_order_relaxed)) return 0;
-
-    ++nodes_;
 
     if (ply >= MAX_PLY - 1) return evaluate(board);
 
@@ -130,7 +150,6 @@ int Searcher::quiescence(Board& board, int alpha, int beta, int ply) {
         pick_best_move(list.moves.data(), scores, list.size(), i);
         Move m = list[i];
 
-        // SEE pruning: skip losing captures in quiescence
         if (!m.is_promotion() && !board.see_ge(m, 0)) {
             continue;
         }
@@ -142,7 +161,7 @@ int Searcher::quiescence(Board& board, int alpha, int beta, int ply) {
             continue;
         }
 
-        int score = -quiescence(board, -beta, -alpha, ply + 1);
+        int score = -quiescence(w, board, -beta, -alpha, ply + 1);
         board.unmake_move(m, undo);
 
         if (stop_.load(std::memory_order_relaxed)) return 0;
@@ -154,10 +173,11 @@ int Searcher::quiescence(Board& board, int alpha, int beta, int ply) {
     return alpha;
 }
 
-int Searcher::negamax(Board& board, int depth, int alpha, int beta, int ply, bool allow_null) {
-    pv_length_[ply] = ply;
+int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, int ply, bool allow_null) {
+    w.pv_length[ply] = ply;
 
-    if ((nodes_ & 2047) == 0) check_time();
+    uint64_t local_nodes = w.nodes.fetch_add(1, std::memory_order_relaxed) + 1;
+    if ((local_nodes & 2047) == 0) check_time(w);
     if (stop_.load(std::memory_order_relaxed)) return 0;
 
     bool is_root = (ply == 0);
@@ -175,19 +195,16 @@ int Searcher::negamax(Board& board, int depth, int alpha, int beta, int ply, boo
     if (ply >= MAX_PLY - 1) return evaluate(board);
 
     bool in_chk = board.in_check();
-    if (in_chk) ++depth; // Check extension
+    if (in_chk) ++depth;
 
     if (depth <= 0) {
-        return quiescence(board, alpha, beta, ply);
+        return quiescence(w, board, alpha, beta, ply);
     }
-
-    ++nodes_;
 
     int orig_alpha = alpha;
     Move tt_move{};
     TTEntry tt_entry;
-    bool tt_hit = tt_.probe(board.hash(), tt_entry);
-    if (tt_hit) {
+    if (tt_.probe(board.hash(), tt_entry)) {
         tt_move = tt_entry.best_move;
         if (!is_pv && tt_entry.depth >= depth) {
             int tt_score = TranspositionTable::score_from_tt(tt_entry.score, ply);
@@ -198,11 +215,11 @@ int Searcher::negamax(Board& board, int depth, int alpha, int beta, int ply, boo
     }
 
     int eval = in_chk ? -SCORE_INF : evaluate(board);
-    static_eval_[ply] = eval;
-    bool improving = (!in_chk && ply >= 2 && static_eval_[ply - 2] != -SCORE_INF &&
-                      eval > static_eval_[ply - 2]);
+    w.static_eval[ply] = eval;
+    bool improving = (!in_chk && ply >= 2 && w.static_eval[ply - 2] != -SCORE_INF &&
+                      eval > w.static_eval[ply - 2]);
 
-    // Reverse Futility Pruning (Static Null Move Pruning)
+    // Reverse Futility Pruning
     if (!is_pv && !in_chk && depth <= 6 && std::abs(beta) < SCORE_MATE_IN_MAX) {
         int rfp_margin = (improving ? 65 : 85) * depth;
         if (eval - rfp_margin >= beta) {
@@ -215,9 +232,9 @@ int Searcher::negamax(Board& board, int depth, int alpha, int beta, int ply, boo
         eval >= beta && board.has_non_pawn_material(board.side())) {
         int R = 2 + depth / 4 + std::min((eval - beta) / 200, 2);
         UndoState undo;
-        prev_move_[ply] = Move{};
+        w.prev_move[ply] = Move{};
         board.make_null_move(undo);
-        int score = -negamax(board, depth - 1 - R, -beta, -beta + 1, ply + 1, false);
+        int score = -negamax(w, board, depth - 1 - R, -beta, -beta + 1, ply + 1, false);
         board.unmake_null_move(undo);
 
         if (stop_.load(std::memory_order_relaxed)) return 0;
@@ -229,7 +246,7 @@ int Searcher::negamax(Board& board, int depth, int alpha, int beta, int ply, boo
 
     int scores[256];
     for (int i = 0; i < list.size(); ++i) {
-        scores[i] = score_move(board, list[i], tt_move, ply);
+        scores[i] = score_move(w, board, list[i], tt_move, ply);
     }
 
     Color us = board.side();
@@ -259,19 +276,17 @@ int Searcher::negamax(Board& board, int depth, int alpha, int beta, int ply, boo
 
         bool gives_check = board.in_check();
 
-        // Futility pruning on quiet non-checking moves
         if (can_futility_prune && legal_moves > 1 && is_quiet && !gives_check) {
             board.unmake_move(m, undo);
             continue;
         }
 
-        prev_move_[ply] = m;
+        w.prev_move[ply] = m;
 
         int score;
         if (legal_moves == 1) {
-            score = -negamax(board, depth - 1, -beta, -alpha, ply + 1, true);
+            score = -negamax(w, board, depth - 1, -beta, -alpha, ply + 1, true);
         } else {
-            // Log-formula Late Move Reductions (LMR)
             int reduction = 0;
             if (depth >= 3 && legal_moves >= 3 && is_quiet && !in_chk && !gives_check) {
                 int d_idx = std::min(depth, 63);
@@ -279,17 +294,16 @@ int Searcher::negamax(Board& board, int depth, int alpha, int beta, int ply, boo
                 reduction = LMR.table[d_idx][m_idx];
                 if (is_pv) --reduction;
                 if (!improving) ++reduction;
-                if (m == killers_[ply][0] || m == killers_[ply][1]) --reduction;
+                if (m == w.killers[ply][0] || m == w.killers[ply][1]) --reduction;
                 reduction = std::clamp(reduction, 0, depth - 2);
             }
 
-            // Principal Variation Search (zero-window first)
-            score = -negamax(board, depth - 1 - reduction, -alpha - 1, -alpha, ply + 1, true);
+            score = -negamax(w, board, depth - 1 - reduction, -alpha - 1, -alpha, ply + 1, true);
             if (score > alpha && reduction > 0) {
-                score = -negamax(board, depth - 1, -alpha - 1, -alpha, ply + 1, true);
+                score = -negamax(w, board, depth - 1, -alpha - 1, -alpha, ply + 1, true);
             }
             if (score > alpha && score < beta) {
-                score = -negamax(board, depth - 1, -beta, -alpha, ply + 1, true);
+                score = -negamax(w, board, depth - 1, -beta, -alpha, ply + 1, true);
             }
         }
 
@@ -303,26 +317,26 @@ int Searcher::negamax(Board& board, int depth, int alpha, int beta, int ply, boo
 
             if (score > alpha) {
                 alpha = score;
-                pv_table_[ply][ply] = m;
-                for (int next = ply + 1; next < pv_length_[ply + 1]; ++next) {
-                    pv_table_[ply][next] = pv_table_[ply + 1][next];
+                w.pv_table[ply][ply] = m;
+                for (int next = ply + 1; next < w.pv_length[ply + 1]; ++next) {
+                    w.pv_table[ply][next] = w.pv_table[ply + 1][next];
                 }
-                pv_length_[ply] = pv_length_[ply + 1];
+                w.pv_length[ply] = w.pv_length[ply + 1];
 
                 if (alpha >= beta) {
                     if (is_quiet) {
-                        if (killers_[ply][0] != m) {
-                            killers_[ply][1] = killers_[ply][0];
-                            killers_[ply][0] = m;
+                        if (w.killers[ply][0] != m) {
+                            w.killers[ply][1] = w.killers[ply][0];
+                            w.killers[ply][0] = m;
                         }
-                        if (ply > 0 && !prev_move_[ply - 1].is_null()) {
-                            Move pm = prev_move_[ply - 1];
-                            countermoves_[us][pm.from()][pm.to()] = m;
+                        if (ply > 0 && !w.prev_move[ply - 1].is_null()) {
+                            Move pm = w.prev_move[ply - 1];
+                            w.countermoves[us][pm.from()][pm.to()] = m;
                         }
                         int bonus = std::min(depth * depth * 16, 2048);
-                        update_history(us, m, bonus);
+                        update_history(w, us, m, bonus);
                         for (int q = 0; q < quiet_count; ++q) {
-                            update_history(us, quiet_tried[q], -bonus);
+                            update_history(w, us, quiet_tried[q], -bonus);
                         }
                     }
                     break;
@@ -347,37 +361,11 @@ int Searcher::negamax(Board& board, int depth, int alpha, int beta, int ply, boo
     return best_score;
 }
 
-SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
-    stop_.store(false, std::memory_order_relaxed);
-    nodes_ = 0;
-    max_nodes_ = limits.max_nodes;
-    start_time_ = std::chrono::steady_clock::now();
-
-    std::memset(killers_, 0, sizeof(killers_));
-    std::memset(prev_move_, 0, sizeof(prev_move_));
-    for (int i = 0; i < MAX_PLY; ++i) static_eval_[i] = -SCORE_INF;
-
-    // Time management
-    time_managed_ = false;
-    hard_limit_ms_ = 0;
-    soft_limit_ms_ = 0;
-    if (!limits.infinite) {
-        if (limits.movetime_ms > 0) {
-            time_managed_ = true;
-            hard_limit_ms_ = std::max<int64_t>(5, limits.movetime_ms - 10);
-            soft_limit_ms_ = hard_limit_ms_;
-        } else {
-            int64_t my_time = (board.side() == WHITE) ? limits.wtime_ms : limits.btime_ms;
-            int64_t my_inc  = (board.side() == WHITE) ? limits.winc_ms  : limits.binc_ms;
-            if (my_time > 0) {
-                time_managed_ = true;
-                int mtg = limits.movestogo > 0 ? limits.movestogo : 30;
-                int64_t base = my_time / mtg + (my_inc * 3) / 4;
-                soft_limit_ms_ = std::max<int64_t>(10, std::min(base, my_time / 3));
-                hard_limit_ms_ = std::max<int64_t>(15, std::min(base * 2, (my_time * 3) / 4));
-            }
-        }
-    }
+SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& limits, bool is_main) {
+    w.nodes.store(0, std::memory_order_relaxed);
+    std::memset(w.killers, 0, sizeof(w.killers));
+    std::memset(w.prev_move, 0, sizeof(w.prev_move));
+    for (int i = 0; i < MAX_PLY; ++i) w.static_eval[i] = -SCORE_INF;
 
     SearchResult result;
     MoveList root_legal;
@@ -389,19 +377,24 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
     int prev_score = 0;
 
     for (int depth = 1; depth <= max_d; ++depth) {
+        // Lazy SMP diversity: helper threads occasionally skip ahead by +1 ply
+        int search_depth = depth;
+        if (!is_main && ((depth + w.id) % 2 == 0) && depth < max_d) {
+            search_depth = depth + 1;
+        }
+
         int score = 0;
         int alpha = -SCORE_INF;
         int beta  =  SCORE_INF;
-        int delta = 25;
+        int delta = 25 + (w.id % 3) * 10;
 
-        // Aspiration windows starting at depth 4
-        if (depth >= 4 && std::abs(prev_score) < SCORE_MATE_IN_MAX) {
+        if (search_depth >= 4 && std::abs(prev_score) < SCORE_MATE_IN_MAX) {
             alpha = std::max(-SCORE_INF, prev_score - delta);
             beta  = std::min( SCORE_INF, prev_score + delta);
         }
 
         while (true) {
-            score = negamax(board, depth, alpha, beta, 0, true);
+            score = negamax(w, board, search_depth, alpha, beta, 0, true);
             if (stop_.load(std::memory_order_relaxed) && depth > 1) {
                 break;
             }
@@ -423,22 +416,21 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
         }
 
         prev_score = score;
-        result.depth = depth;
+        result.depth = search_depth;
         result.score = score;
-        result.nodes = nodes_;
-        result.elapsed_ms = elapsed_ms();
         result.pv.clear();
-        for (int i = 0; i < pv_length_[0]; ++i) {
-            result.pv.push_back(pv_table_[0][i]);
+        for (int i = 0; i < w.pv_length[0]; ++i) {
+            result.pv.push_back(w.pv_table[0][i]);
         }
         if (!result.pv.empty()) {
             result.best_move = result.pv[0];
         }
 
-        if (!limits.silent) {
-            int64_t ms = std::max<int64_t>(1, result.elapsed_ms);
-            uint64_t nps = (nodes_ * 1000ULL) / static_cast<uint64_t>(ms);
-            std::cout << "info depth " << depth << " score ";
+        if (is_main && !limits.silent) {
+            uint64_t nodes_all = total_nodes();
+            int64_t ms = std::max<int64_t>(1, elapsed_ms());
+            uint64_t nps = (nodes_all * 1000ULL) / static_cast<uint64_t>(ms);
+            std::cout << "info depth " << search_depth << " score ";
             if (score > SCORE_MATE_IN_MAX) {
                 int mate_moves = (SCORE_MATE - score + 1) / 2;
                 std::cout << "mate " << mate_moves;
@@ -448,10 +440,10 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
             } else {
                 std::cout << "cp " << score;
             }
-            std::cout << " nodes " << nodes_
+            std::cout << " nodes " << nodes_all
                       << " nps " << nps
                       << " hashfull " << tt_.hashfull_permille()
-                      << " time " << result.elapsed_ms
+                      << " time " << elapsed_ms()
                       << " pv";
             for (Move pm : result.pv) {
                 std::cout << ' ' << pm.to_uci();
@@ -459,11 +451,57 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
             std::cout << std::endl;
         }
 
-        if (time_managed_ && elapsed_ms() >= soft_limit_ms_) break;
-        if (std::abs(score) > SCORE_MATE_IN_MAX) break;
+        if (is_main) {
+            if (time_managed_ && elapsed_ms() >= soft_limit_ms_) break;
+            if (std::abs(score) > SCORE_MATE_IN_MAX) break;
+        }
     }
 
-    result.nodes = nodes_;
+    return result;
+}
+
+SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
+    stop_.store(false, std::memory_order_relaxed);
+    max_nodes_ = limits.max_nodes;
+    start_time_ = std::chrono::steady_clock::now();
+
+    time_managed_ = false;
+    hard_limit_ms_ = 0;
+    soft_limit_ms_ = 0;
+    if (!limits.infinite) {
+        if (limits.movetime_ms > 0) {
+            time_managed_ = true;
+            hard_limit_ms_ = std::max<int64_t>(5, limits.movetime_ms - 10);
+            soft_limit_ms_ = hard_limit_ms_;
+        } else {
+            int64_t my_time = (board.side() == WHITE) ? limits.wtime_ms : limits.btime_ms;
+            int64_t my_inc  = (board.side() == WHITE) ? limits.winc_ms  : limits.binc_ms;
+            if (my_time > 0) {
+                time_managed_ = true;
+                int mtg = limits.movestogo > 0 ? limits.movestogo : 30;
+                int64_t base = my_time / mtg + (my_inc * 3) / 4;
+                soft_limit_ms_ = std::max<int64_t>(10, std::min(base, my_time / 3));
+                hard_limit_ms_ = std::max<int64_t>(15, std::min(base * 2, (my_time * 3) / 4));
+            }
+        }
+    }
+
+    std::vector<std::thread> helpers;
+    helpers.reserve(num_threads_ - 1);
+    for (int i = 1; i < num_threads_; ++i) {
+        helpers.emplace_back([this, i, board, limits]() {
+            run_worker(*workers_[i], board, limits, false);
+        });
+    }
+
+    SearchResult result = run_worker(*workers_[0], board, limits, true);
+
+    stop_.store(true, std::memory_order_relaxed);
+    for (auto& t : helpers) {
+        if (t.joinable()) t.join();
+    }
+
+    result.nodes = total_nodes();
     result.elapsed_ms = elapsed_ms();
     return result;
 }
