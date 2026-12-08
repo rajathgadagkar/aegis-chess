@@ -1,0 +1,393 @@
+#include "board.hpp"
+#include "zobrist.hpp"
+#include <cctype>
+#include <sstream>
+
+namespace chess {
+
+namespace {
+
+constexpr uint8_t CASTLING_MASK[SQUARE_NB] = {
+    13, 15, 15, 15, 12, 15, 15, 14,
+    15, 15, 15, 15, 15, 15, 15, 15,
+    15, 15, 15, 15, 15, 15, 15, 15,
+    15, 15, 15, 15, 15, 15, 15, 15,
+    15, 15, 15, 15, 15, 15, 15, 15,
+    15, 15, 15, 15, 15, 15, 15, 15,
+    15, 15, 15, 15, 15, 15, 15, 15,
+     7, 15, 15, 15,  3, 15, 15, 11
+};
+
+Piece char_to_piece(char c) {
+    switch (c) {
+        case 'P': return W_PAWN;
+        case 'N': return W_KNIGHT;
+        case 'B': return W_BISHOP;
+        case 'R': return W_ROOK;
+        case 'Q': return W_QUEEN;
+        case 'K': return W_KING;
+        case 'p': return B_PAWN;
+        case 'n': return B_KNIGHT;
+        case 'b': return B_BISHOP;
+        case 'r': return B_ROOK;
+        case 'q': return B_QUEEN;
+        case 'k': return B_KING;
+        default:  return NO_PIECE;
+    }
+}
+
+char piece_to_char(Piece p) {
+    constexpr char chars[13] = {
+        'P', 'N', 'B', 'R', 'Q', 'K',
+        'p', 'n', 'b', 'r', 'q', 'k', '.'
+    };
+    return chars[p];
+}
+
+} // namespace
+
+Board::Board() {
+    set_fen(STARTPOS_FEN);
+}
+
+void Board::clear() {
+    pieces_.fill(0);
+    occ_.fill(0);
+    mailbox_.fill(NO_PIECE);
+    side_ = WHITE;
+    castling_ = NO_CASTLING;
+    ep_square_ = NO_SQ;
+    halfmove_clock_ = 0;
+    fullmove_number_ = 1;
+    hash_ = 0;
+    history_.clear();
+}
+
+void Board::put_piece(Piece p, int sq) {
+    Bitboard b = sq_bb(sq);
+    pieces_[p] |= b;
+    occ_[color_of(p)] |= b;
+    mailbox_[sq] = p;
+    hash_ ^= zobrist::PIECE_KEYS[p][sq];
+}
+
+void Board::remove_piece(Piece p, int sq) {
+    Bitboard b = sq_bb(sq);
+    pieces_[p] ^= b;
+    occ_[color_of(p)] ^= b;
+    mailbox_[sq] = NO_PIECE;
+    hash_ ^= zobrist::PIECE_KEYS[p][sq];
+}
+
+void Board::move_piece(Piece p, int from, int to) {
+    Bitboard from_to = sq_bb(from) | sq_bb(to);
+    pieces_[p] ^= from_to;
+    occ_[color_of(p)] ^= from_to;
+    mailbox_[from] = NO_PIECE;
+    mailbox_[to] = p;
+    hash_ ^= zobrist::PIECE_KEYS[p][from] ^ zobrist::PIECE_KEYS[p][to];
+}
+
+Key Board::compute_hash() const {
+    Key h = 0;
+    for (int sq = 0; sq < SQUARE_NB; ++sq) {
+        if (mailbox_[sq] != NO_PIECE) {
+            h ^= zobrist::PIECE_KEYS[mailbox_[sq]][sq];
+        }
+    }
+    if (side_ == BLACK) h ^= zobrist::SIDE_KEY;
+    h ^= zobrist::CASTLE_KEYS[castling_];
+    if (ep_square_ != NO_SQ) h ^= zobrist::EP_KEYS[file_of(ep_square_)];
+    return h;
+}
+
+bool Board::set_fen(const std::string& fen) {
+    clear();
+    std::istringstream iss(fen);
+    std::string board_part, side_part, castle_part, ep_part;
+    if (!(iss >> board_part >> side_part >> castle_part >> ep_part)) {
+        return false;
+    }
+
+    int rank = 7;
+    int file = 0;
+    for (char c : board_part) {
+        if (c == '/') {
+            if (file != 8) return false;
+            --rank;
+            file = 0;
+        } else if (c >= '1' && c <= '8') {
+            file += (c - '0');
+        } else {
+            Piece p = char_to_piece(c);
+            if (p == NO_PIECE || rank < 0 || file >= 8) return false;
+            put_piece(p, make_square(file, rank));
+            ++file;
+        }
+    }
+    if (rank != 0 || file != 8) return false;
+
+    if (side_part == "w") side_ = WHITE;
+    else if (side_part == "b") side_ = BLACK;
+    else return false;
+
+    castling_ = NO_CASTLING;
+    if (castle_part != "-") {
+        for (char c : castle_part) {
+            if (c == 'K') castling_ |= WHITE_OO;
+            else if (c == 'Q') castling_ |= WHITE_OOO;
+            else if (c == 'k') castling_ |= BLACK_OO;
+            else if (c == 'q') castling_ |= BLACK_OOO;
+        }
+    }
+
+    if (ep_part != "-" && ep_part.size() == 2) {
+        int ef = ep_part[0] - 'a';
+        int er = ep_part[1] - '1';
+        if (ef >= 0 && ef < 8 && er >= 0 && er < 8) {
+            ep_square_ = make_square(ef, er);
+        }
+    }
+
+    if (!(iss >> halfmove_clock_)) halfmove_clock_ = 0;
+    if (!(iss >> fullmove_number_)) fullmove_number_ = 1;
+
+    hash_ = compute_hash();
+    history_.reserve(256);
+    history_.push_back(hash_);
+    return true;
+}
+
+std::string Board::to_fen() const {
+    std::ostringstream oss;
+    for (int r = 7; r >= 0; --r) {
+        int empty = 0;
+        for (int f = 0; f < 8; ++f) {
+            Piece p = mailbox_[make_square(f, r)];
+            if (p == NO_PIECE) {
+                ++empty;
+            } else {
+                if (empty > 0) {
+                    oss << empty;
+                    empty = 0;
+                }
+                oss << piece_to_char(p);
+            }
+        }
+        if (empty > 0) oss << empty;
+        if (r > 0) oss << '/';
+    }
+    oss << ' ' << (side_ == WHITE ? 'w' : 'b') << ' ';
+    if (castling_ == NO_CASTLING) {
+        oss << '-';
+    } else {
+        if (castling_ & WHITE_OO)  oss << 'K';
+        if (castling_ & WHITE_OOO) oss << 'Q';
+        if (castling_ & BLACK_OO)  oss << 'k';
+        if (castling_ & BLACK_OOO) oss << 'q';
+    }
+    oss << ' ';
+    if (ep_square_ == NO_SQ) {
+        oss << '-';
+    } else {
+        oss << static_cast<char>('a' + file_of(ep_square_))
+            << static_cast<char>('1' + rank_of(ep_square_));
+    }
+    oss << ' ' << halfmove_clock_ << ' ' << fullmove_number_;
+    return oss.str();
+}
+
+std::string Board::pretty() const {
+    std::ostringstream oss;
+    oss << "\n  +---+---+---+---+---+---+---+---+\n";
+    for (int r = 7; r >= 0; --r) {
+        oss << (r + 1) << " |";
+        for (int f = 0; f < 8; ++f) {
+            Piece p = mailbox_[make_square(f, r)];
+            oss << ' ' << (p == NO_PIECE ? ' ' : piece_to_char(p)) << " |";
+        }
+        oss << "\n  +---+---+---+---+---+---+---+---+\n";
+    }
+    oss << "    a   b   c   d   e   f   g   h\n\n";
+    oss << "FEN: " << to_fen() << "\n";
+    oss << "Key: 0x" << std::hex << hash_ << std::dec << "\n";
+    return oss.str();
+}
+
+void Board::make_move(Move m, UndoState& undo) {
+    undo.captured = NO_PIECE;
+    undo.castling = castling_;
+    undo.ep_square = ep_square_;
+    undo.halfmove_clock = halfmove_clock_;
+    undo.hash = hash_;
+
+    if (ep_square_ != NO_SQ) {
+        hash_ ^= zobrist::EP_KEYS[file_of(ep_square_)];
+        ep_square_ = NO_SQ;
+    }
+
+    int from = m.from();
+    int to = m.to();
+    uint16_t flag = m.flag();
+    Color us = side_;
+    Color them = ~us;
+    Piece moving = mailbox_[from];
+
+    ++halfmove_clock_;
+    if (type_of(moving) == PAWN) halfmove_clock_ = 0;
+
+    if (flag == EP_CAPTURE) {
+        int cap_sq = (us == WHITE) ? (to - 8) : (to + 8);
+        Piece cap_pawn = make_piece(them, PAWN);
+        undo.captured = cap_pawn;
+        remove_piece(cap_pawn, cap_sq);
+        move_piece(moving, from, to);
+        halfmove_clock_ = 0;
+    } else {
+        if (m.is_capture()) {
+            undo.captured = mailbox_[to];
+            remove_piece(undo.captured, to);
+            halfmove_clock_ = 0;
+        }
+
+        if (m.is_promotion()) {
+            remove_piece(moving, from);
+            put_piece(make_piece(us, m.promo_piece()), to);
+        } else {
+            move_piece(moving, from, to);
+        }
+
+        if (flag == DOUBLE_PAWN_PUSH) {
+            ep_square_ = (us == WHITE) ? (from + 8) : (from - 8);
+            hash_ ^= zobrist::EP_KEYS[file_of(ep_square_)];
+        } else if (flag == KING_CASTLE) {
+            if (us == WHITE) move_piece(W_ROOK, H1, F1);
+            else             move_piece(B_ROOK, H8, F8);
+        } else if (flag == QUEEN_CASTLE) {
+            if (us == WHITE) move_piece(W_ROOK, A1, D1);
+            else             move_piece(B_ROOK, A8, D8);
+        }
+    }
+
+    hash_ ^= zobrist::CASTLE_KEYS[castling_];
+    castling_ &= CASTLING_MASK[from] & CASTLING_MASK[to];
+    hash_ ^= zobrist::CASTLE_KEYS[castling_];
+
+    side_ = them;
+    hash_ ^= zobrist::SIDE_KEY;
+    if (us == BLACK) ++fullmove_number_;
+
+    history_.push_back(hash_);
+}
+
+void Board::unmake_move(Move m, const UndoState& undo) {
+    history_.pop_back();
+
+    side_ = ~side_;
+    Color us = side_;
+    if (us == BLACK) --fullmove_number_;
+
+    int from = m.from();
+    int to = m.to();
+    uint16_t flag = m.flag();
+
+    if (flag == KING_CASTLE) {
+        if (us == WHITE) move_piece(W_ROOK, F1, H1);
+        else             move_piece(B_ROOK, F8, H8);
+    } else if (flag == QUEEN_CASTLE) {
+        if (us == WHITE) move_piece(W_ROOK, D1, A1);
+        else             move_piece(B_ROOK, D8, A8);
+    }
+
+    if (m.is_promotion()) {
+        remove_piece(mailbox_[to], to);
+        put_piece(make_piece(us, PAWN), from);
+    } else {
+        move_piece(mailbox_[to], to, from);
+    }
+
+    if (flag == EP_CAPTURE) {
+        int cap_sq = (us == WHITE) ? (to - 8) : (to + 8);
+        put_piece(undo.captured, cap_sq);
+    } else if (undo.captured != NO_PIECE) {
+        put_piece(undo.captured, to);
+    }
+
+    castling_ = undo.castling;
+    ep_square_ = undo.ep_square;
+    halfmove_clock_ = undo.halfmove_clock;
+    hash_ = undo.hash;
+}
+
+void Board::make_null_move(UndoState& undo) {
+    undo.captured = NO_PIECE;
+    undo.castling = castling_;
+    undo.ep_square = ep_square_;
+    undo.halfmove_clock = halfmove_clock_;
+    undo.hash = hash_;
+
+    if (ep_square_ != NO_SQ) {
+        hash_ ^= zobrist::EP_KEYS[file_of(ep_square_)];
+        ep_square_ = NO_SQ;
+    }
+
+    side_ = ~side_;
+    hash_ ^= zobrist::SIDE_KEY;
+    ++halfmove_clock_;
+    history_.push_back(hash_);
+}
+
+void Board::unmake_null_move(const UndoState& undo) {
+    history_.pop_back();
+    side_ = ~side_;
+    castling_ = undo.castling;
+    ep_square_ = undo.ep_square;
+    halfmove_clock_ = undo.halfmove_clock;
+    hash_ = undo.hash;
+}
+
+bool Board::is_square_attacked(int sq, Color by) const {
+    if (attacks::PAWN_ATTACKS[~by][sq] & piece_bb(by, PAWN)) return true;
+    if (attacks::KNIGHT_ATTACKS[sq] & piece_bb(by, KNIGHT)) return true;
+    if (attacks::KING_ATTACKS[sq] & piece_bb(by, KING)) return true;
+
+    Bitboard occ = all_occ();
+    Bitboard diag = piece_bb(by, BISHOP) | piece_bb(by, QUEEN);
+    if (attacks::bishop_attacks(sq, occ) & diag) return true;
+
+    Bitboard orth = piece_bb(by, ROOK) | piece_bb(by, QUEEN);
+    if (attacks::rook_attacks(sq, occ) & orth) return true;
+
+    return false;
+}
+
+bool Board::in_check(Color c) const {
+    return is_square_attacked(king_sq(c), ~c);
+}
+
+bool Board::is_repetition() const {
+    int n = static_cast<int>(history_.size());
+    int limit = n - 1 - halfmove_clock_;
+    if (limit < 0) limit = 0;
+    for (int i = n - 3; i >= limit; i -= 2) {
+        if (history_[i] == hash_) return true;
+    }
+    return false;
+}
+
+bool Board::is_insufficient_material() const {
+    if (piece_bb(WHITE, PAWN) || piece_bb(BLACK, PAWN)) return false;
+    if (piece_bb(WHITE, ROOK) || piece_bb(BLACK, ROOK)) return false;
+    if (piece_bb(WHITE, QUEEN) || piece_bb(BLACK, QUEEN)) return false;
+
+    int w_minors = popcount(piece_bb(WHITE, KNIGHT) | piece_bb(WHITE, BISHOP));
+    int b_minors = popcount(piece_bb(BLACK, KNIGHT) | piece_bb(BLACK, BISHOP));
+    return (w_minors + b_minors) <= 1;
+}
+
+bool Board::has_non_pawn_material(Color c) const {
+    return (piece_bb(c, KNIGHT) | piece_bb(c, BISHOP) |
+            piece_bb(c, ROOK) | piece_bb(c, QUEEN)) != 0;
+}
+
+} // namespace chess

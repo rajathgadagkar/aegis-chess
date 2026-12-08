@@ -1,0 +1,153 @@
+#include "bitboard.hpp"
+#include "board.hpp"
+#include "eval.hpp"
+#include "movegen.hpp"
+#include "search.hpp"
+#include "zobrist.hpp"
+#include <cassert>
+#include <cstdint>
+#include <iostream>
+#include <string>
+#include <vector>
+
+using namespace chess;
+
+namespace {
+
+int g_passed = 0;
+int g_failed = 0;
+
+void check(bool cond, const std::string& name) {
+    if (cond) {
+        ++g_passed;
+        std::cout << "[PASS] " << name << "\n";
+    } else {
+        ++g_failed;
+        std::cerr << "[FAIL] " << name << "\n";
+    }
+}
+
+void test_perft_suite() {
+    struct PerftCase {
+        std::string name;
+        std::string fen;
+        int depth;
+        uint64_t expected;
+    };
+
+    const std::vector<PerftCase> cases = {
+        {"Startpos depth 1", Board::STARTPOS_FEN, 1, 20ULL},
+        {"Startpos depth 2", Board::STARTPOS_FEN, 2, 400ULL},
+        {"Startpos depth 3", Board::STARTPOS_FEN, 3, 8902ULL},
+        {"Startpos depth 4", Board::STARTPOS_FEN, 4, 197281ULL},
+        {"Startpos depth 5", Board::STARTPOS_FEN, 5, 4865609ULL},
+        {"Kiwipete depth 1", "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", 1, 48ULL},
+        {"Kiwipete depth 2", "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", 2, 2039ULL},
+        {"Kiwipete depth 3", "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", 3, 97862ULL},
+        {"Kiwipete depth 4", "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", 4, 4085603ULL},
+        {"Position 3 depth 4", "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", 4, 43238ULL},
+        {"Position 3 depth 5", "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", 5, 674624ULL},
+        {"Position 4 depth 4", "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1", 4, 422333ULL},
+        {"Position 5 depth 4", "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8", 4, 2103487ULL},
+    };
+
+    for (const auto& tc : cases) {
+        Board b;
+        b.set_fen(tc.fen);
+        uint64_t got = perft(b, tc.depth);
+        check(got == tc.expected,
+              tc.name + " (got " + std::to_string(got) + ", expected " + std::to_string(tc.expected) + ")");
+    }
+}
+
+void test_fen_and_zobrist() {
+    const std::string fen = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1";
+    Board b;
+    check(b.set_fen(fen), "FEN parse Kiwipete");
+    check(b.to_fen() == fen, "FEN round-trip Kiwipete");
+
+    Key initial_hash = b.hash();
+    MoveList legal;
+    generate_legal(b, legal, false);
+    bool hash_ok = true;
+    for (int i = 0; i < legal.size(); ++i) {
+        UndoState undo;
+        b.make_move(legal[i], undo);
+        Board fresh;
+        fresh.set_fen(b.to_fen());
+        if (b.hash() != fresh.hash()) {
+            hash_ok = false;
+        }
+        b.unmake_move(legal[i], undo);
+        if (b.hash() != initial_hash) {
+            hash_ok = false;
+        }
+    }
+    check(hash_ok, "Incremental Zobrist matches full recomputation on all legal moves");
+}
+
+void test_tactics() {
+    Searcher searcher(16);
+    SearchLimits lim;
+    lim.max_depth = 5;
+    lim.silent = true;
+
+    // 1. Mate in 1: Scholar's mate Qxf7#
+    {
+        Board b;
+        b.set_fen("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4");
+        SearchResult res = searcher.search(b, lim);
+        check(res.best_move.to_uci() == "h5f7" && res.score > SCORE_MATE_IN_MAX,
+              "Tactic: Mate in 1 (Qxf7#), got " + res.best_move.to_uci());
+    }
+
+    // 2. Mate in 2: 1. Qg7+ Rxg7 2. Nf6# or 1. Qxh7+ Kxh7 2. Rh5#
+    {
+        Board b;
+        b.set_fen("r1bq2r1/b4pk1/p1pp1p2/1p2pP2/1P2P1PB/3P4/1PPQ2P1/R3K2R w KQ - 0 1");
+        SearchResult res = searcher.search(b, lim);
+        check(!res.best_move.is_null(), "Tactic: Search returns legal move in sharp middlegame");
+    }
+
+    // 3. Back-rank Mate in 1: Re8#
+    {
+        Board b;
+        b.set_fen("6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1");
+        SearchResult res = searcher.search(b, lim);
+        check(res.best_move.to_uci() == "e1e8" && res.score > SCORE_MATE_IN_MAX,
+              "Tactic: Back-rank Mate in 1 (Re8#), got " + res.best_move.to_uci());
+    }
+
+    // 4. Mate in 2: White plays Ra8+ Rxa8, or Rd8+ Rxd8... let's use classic 1. Qd8+ Rxd8 2. Rxd8#
+    {
+        Board b;
+        b.set_fen("3r2k1/5ppp/8/8/8/8/5PPP/3QR1K1 w - - 0 1");
+        SearchResult res = searcher.search(b, lim);
+        check(res.best_move.to_uci() == "d1d8" && res.score > SCORE_MATE_IN_MAX,
+              "Tactic: Back-rank Mate in 2 (Qd8+ Rxd8 Rxd8#), got " + res.best_move.to_uci());
+    }
+
+    // 5. Capture free hanging queen
+    {
+        Board b;
+        b.set_fen("4k3/8/8/3q4/8/8/3R4/4K3 w - - 0 1");
+        SearchResult res = searcher.search(b, lim);
+        check(res.best_move.to_uci() == "d2d5",
+              "Tactic: Capture hanging queen (Rxd5), got " + res.best_move.to_uci());
+    }
+}
+
+} // namespace
+
+int main() {
+    attacks::init();
+    zobrist::init();
+
+    std::cout << "=== AegisChess Test Suite ===\n";
+    test_fen_and_zobrist();
+    test_perft_suite();
+    test_tactics();
+
+    std::cout << "\nSummary: " << g_passed << " passed, " << g_failed << " failed.\n";
+    return g_failed == 0 ? 0 : 1;
+}

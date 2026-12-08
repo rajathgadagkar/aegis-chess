@@ -1,0 +1,6 @@
+aegis-chess
+aegis-tests
+build/
+*.o
+*.dSYM/
+.DS_Store

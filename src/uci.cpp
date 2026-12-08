@@ -1,0 +1,194 @@
+#include "uci.hpp"
+#include "bitboard.hpp"
+#include "eval.hpp"
+#include "movegen.hpp"
+#include "zobrist.hpp"
+#include <algorithm>
+#include <chrono>
+#include <iostream>
+#include <sstream>
+#include <vector>
+
+namespace chess {
+
+UCIEngine::UCIEngine() {
+    attacks::init();
+    zobrist::init();
+    board_.set_fen(Board::STARTPOS_FEN);
+}
+
+bool UCIEngine::apply_uci_move(const std::string& move_str) {
+    MoveList legal;
+    generate_legal(board_, legal, false);
+    for (int i = 0; i < legal.size(); ++i) {
+        if (legal[i].to_uci() == move_str) {
+            UndoState undo;
+            board_.make_move(legal[i], undo);
+            return true;
+        }
+    }
+    return false;
+}
+
+void UCIEngine::handle_position(const std::string& args) {
+    std::istringstream iss(args);
+    std::string token;
+    if (!(iss >> token)) return;
+
+    if (token == "startpos") {
+        board_.set_fen(Board::STARTPOS_FEN);
+        iss >> token; // possibly "moves"
+    } else if (token == "fen") {
+        std::string fen;
+        while (iss >> token && token != "moves") {
+            if (!fen.empty()) fen += ' ';
+            fen += token;
+        }
+        board_.set_fen(fen);
+    }
+
+    if (token == "moves") {
+        std::string mv;
+        while (iss >> mv) {
+            apply_uci_move(mv);
+        }
+    }
+}
+
+void UCIEngine::handle_go(const std::string& args) {
+    std::istringstream iss(args);
+    std::string token;
+    SearchLimits limits;
+    bool depth_specified = false;
+
+    while (iss >> token) {
+        if (token == "perft") {
+            int depth = 1;
+            iss >> depth;
+            auto t0 = std::chrono::steady_clock::now();
+            uint64_t nodes = perft_divide(board_, depth);
+            auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now() - t0)
+                          .count();
+            uint64_t nps = (nodes * 1000ULL) / static_cast<uint64_t>(std::max<int64_t>(1, ms));
+            std::cout << "Time: " << ms << " ms (" << nps << " nps)\n";
+            return;
+        } else if (token == "depth") {
+            iss >> limits.max_depth;
+            depth_specified = true;
+        } else if (token == "movetime") {
+            iss >> limits.movetime_ms;
+        } else if (token == "wtime") {
+            iss >> limits.wtime_ms;
+        } else if (token == "btime") {
+            iss >> limits.btime_ms;
+        } else if (token == "winc") {
+            iss >> limits.winc_ms;
+        } else if (token == "binc") {
+            iss >> limits.binc_ms;
+        } else if (token == "movestogo") {
+            iss >> limits.movestogo;
+        } else if (token == "nodes") {
+            iss >> limits.max_nodes;
+        } else if (token == "infinite") {
+            limits.infinite = true;
+        }
+    }
+
+    if (!depth_specified && limits.movetime_ms == 0 && limits.wtime_ms == 0 &&
+        limits.btime_ms == 0 && limits.max_nodes == 0 && !limits.infinite) {
+        limits.max_depth = 6;
+    }
+
+    SearchResult res = searcher_.search(board_, limits);
+    std::cout << "bestmove " << res.best_move.to_uci() << std::endl;
+}
+
+void UCIEngine::handle_setoption(const std::string& args) {
+    std::istringstream iss(args);
+    std::string token, name, value;
+    while (iss >> token) {
+        if (token == "name") {
+            iss >> name;
+        } else if (token == "value") {
+            iss >> value;
+        }
+    }
+    if (name == "Hash" && !value.empty()) {
+        size_t mb = static_cast<size_t>(std::clamp(std::stoi(value), 1, 1024));
+        searcher_.resize_tt(mb);
+    }
+}
+
+void UCIEngine::handle_bench() {
+    static const std::vector<std::string> BENCH_FENS = {
+        Board::STARTPOS_FEN,
+        "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+        "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+        "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8"
+    };
+
+    searcher_.clear_tt();
+    uint64_t total_nodes = 0;
+    auto t0 = std::chrono::steady_clock::now();
+
+    for (const auto& fen : BENCH_FENS) {
+        Board b;
+        b.set_fen(fen);
+        SearchLimits lim;
+        lim.max_depth = 6;
+        lim.silent = true;
+        SearchResult r = searcher_.search(b, lim);
+        total_nodes += r.nodes;
+    }
+
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now() - t0)
+                  .count();
+    uint64_t nps = (total_nodes * 1000ULL) / static_cast<uint64_t>(std::max<int64_t>(1, ms));
+    std::cout << total_nodes << " nodes " << nps << " nps (" << ms << " ms)" << std::endl;
+}
+
+void UCIEngine::handle_command(const std::string& line) {
+    std::istringstream iss(line);
+    std::string cmd;
+    if (!(iss >> cmd)) return;
+
+    std::string rest;
+    std::getline(iss, rest);
+
+    if (cmd == "uci") {
+        std::cout << "id name " << ENGINE_NAME << " " << ENGINE_VERSION << "\n"
+                  << "id author " << ENGINE_AUTHOR << "\n"
+                  << "option name Hash type spin default 32 min 1 max 1024\n"
+                  << "uciok" << std::endl;
+    } else if (cmd == "isready") {
+        std::cout << "readyok" << std::endl;
+    } else if (cmd == "ucinewgame") {
+        searcher_.clear_tt();
+        board_.set_fen(Board::STARTPOS_FEN);
+    } else if (cmd == "position") {
+        handle_position(rest);
+    } else if (cmd == "go") {
+        handle_go(rest);
+    } else if (cmd == "setoption") {
+        handle_setoption(rest);
+    } else if (cmd == "stop") {
+        searcher_.stop();
+    } else if (cmd == "d") {
+        std::cout << board_.pretty() << "Static eval: " << evaluate(board_) << " cp\n";
+    } else if (cmd == "bench") {
+        handle_bench();
+    }
+}
+
+void UCIEngine::loop() {
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        if (line == "quit") break;
+        handle_command(line);
+    }
+}
+
+} // namespace chess

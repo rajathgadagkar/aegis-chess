@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    strategy:
+      matrix:
+        os: [ ubuntu-latest, macos-latest ]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build with CMake
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+
+      - name: Run CTest unit & perft suite
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Run benchmark
+        run: ./build/aegis-chess bench
+
+      - name: UCI protocol smoke test
+        run: |
+          printf "uci\nisready\nposition startpos moves e2e4 e7e5\ngo depth 6\nquit\n" | ./build/aegis-chess | grep -q "bestmove "

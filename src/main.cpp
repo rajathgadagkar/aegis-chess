@@ -1,0 +1,12 @@
+#include "uci.hpp"
+#include <string>
+
+int main(int argc, char* argv[]) {
+    chess::UCIEngine engine;
+    if (argc > 1 && std::string(argv[1]) == "bench") {
+        engine.handle_command("bench");
+        return 0;
+    }
+    engine.loop();
+    return 0;
+}

@@ -1,0 +1,80 @@
+#pragma once
+
+#include "bitboard.hpp"
+#include "types.hpp"
+#include <array>
+#include <string>
+#include <vector>
+
+namespace chess {
+
+struct UndoState {
+    Piece captured = NO_PIECE;
+    uint8_t castling = NO_CASTLING;
+    int ep_square = NO_SQ;
+    int halfmove_clock = 0;
+    Key hash = 0;
+};
+
+class Board {
+public:
+    static constexpr const char* STARTPOS_FEN =
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+    Board();
+
+    bool set_fen(const std::string& fen);
+    std::string to_fen() const;
+    std::string pretty() const;
+
+    void make_move(Move m, UndoState& undo);
+    void unmake_move(Move m, const UndoState& undo);
+
+    void make_null_move(UndoState& undo);
+    void unmake_null_move(const UndoState& undo);
+
+    bool is_square_attacked(int sq, Color by) const;
+    bool in_check(Color c) const;
+    bool in_check() const { return in_check(side_); }
+
+    bool is_repetition() const;
+    bool is_fifty_move_draw() const { return halfmove_clock_ >= 100; }
+    bool is_insufficient_material() const;
+    bool has_non_pawn_material(Color c) const;
+
+    Bitboard piece_bb(Piece p) const { return pieces_[p]; }
+    Bitboard piece_bb(Color c, PieceType pt) const { return pieces_[make_piece(c, pt)]; }
+    Bitboard color_bb(Color c) const { return occ_[c]; }
+    Bitboard all_occ() const { return occ_[WHITE] | occ_[BLACK]; }
+    Piece piece_on(int sq) const { return mailbox_[sq]; }
+
+    Color side() const { return side_; }
+    uint8_t castling() const { return castling_; }
+    int ep_square() const { return ep_square_; }
+    int halfmove_clock() const { return halfmove_clock_; }
+    int fullmove_number() const { return fullmove_number_; }
+    Key hash() const { return hash_; }
+    int king_sq(Color c) const { return lsb(pieces_[make_piece(c, KING)]); }
+
+private:
+    std::array<Bitboard, PIECE_NB> pieces_{};
+    std::array<Bitboard, COLOR_NB> occ_{};
+    std::array<Piece, SQUARE_NB> mailbox_{};
+
+    Color side_ = WHITE;
+    uint8_t castling_ = NO_CASTLING;
+    int ep_square_ = NO_SQ;
+    int halfmove_clock_ = 0;
+    int fullmove_number_ = 1;
+    Key hash_ = 0;
+
+    std::vector<Key> history_;
+
+    void clear();
+    void put_piece(Piece p, int sq);
+    void remove_piece(Piece p, int sq);
+    void move_piece(Piece p, int from, int to);
+    Key compute_hash() const;
+};
+
+} // namespace chess
