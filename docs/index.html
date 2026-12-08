@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AegisChess — Interactive Engine Playground</title>
+  <title>AegisChess — Play & Analysis Studio</title>
   <style>
     :root {
       --bg: #0b1120;
@@ -31,11 +31,11 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      padding: 20px 14px 36px;
+      padding: 18px 14px 36px;
     }
     header {
       width: 100%;
-      max-width: 1060px;
+      max-width: 1080px;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -56,20 +56,44 @@
       color: var(--accent);
       border: 1px solid rgba(56, 189, 248, 0.3);
     }
-    .subtitle { color: var(--muted); font-size: 0.84rem; }
+
+    .tabs {
+      display: flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 3px;
+      gap: 4px;
+    }
+    .tab-btn {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      padding: 7px 16px;
+      border-radius: 6px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn.active {
+      background: #0284c7;
+      color: #fff;
+    }
 
     .workspace {
       display: grid;
-      grid-template-columns: auto 340px;
+      grid-template-columns: auto 355px;
       gap: 20px;
-      max-width: 1060px;
+      max-width: 1080px;
       width: 100%;
       align-items: start;
       justify-content: center;
     }
-    @media (max-width: 900px) {
+    @media (max-width: 920px) {
       .workspace { grid-template-columns: 1fr; justify-items: center; }
-      .sidebar { width: 100%; max-width: 540px; }
+      .sidebar { width: 100%; max-width: 544px; }
     }
 
     .board-column { display: flex; flex-direction: column; gap: 8px; }
@@ -104,6 +128,7 @@
       flex-direction: column-reverse;
     }
     .eval-bar.flipped { flex-direction: column; }
+    .eval-bar.hidden { display: none; }
     .eval-fill { background: #f8fafc; height: 50%; transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
     .eval-text {
       position: absolute;
@@ -172,17 +197,31 @@
     }
     .status-banner {
       padding: 10px 12px; border-radius: 8px; background: var(--surface);
-      border: 1px solid var(--border); font-weight: 600; font-size: 0.92rem;
+      border: 1px solid var(--border); font-weight: 600; font-size: 0.9rem;
       display: flex; justify-content: space-between; align-items: center;
     }
     .thinking-pill { font-size: 0.72rem; color: var(--accent); display: none; }
     .thinking-pill.show { display: inline; }
+
+    .toggle-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.82rem;
+    }
+    .toggle-row label { display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--text); font-weight: 500; }
+    .toggle-row input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
 
     .engine-telemetry {
       background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
       padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.78rem; display: flex; flex-direction: column; gap: 6px;
     }
+    .engine-telemetry.hidden { display: none; }
     .telemetry-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
     .metric { display: flex; flex-direction: column; }
     .metric span:first-child { color: var(--muted); font-size: 0.68rem; }
@@ -201,6 +240,8 @@
     button.primary { background: #0284c7; border-color: #0284c7; color: #fff; font-weight: 600; }
     button.primary:hover { background: var(--accent-hover); }
     .btn-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .nav-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .hidden { display: none !important; }
 
     .moves-box {
       background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
@@ -211,6 +252,13 @@
     .move-row { display: grid; grid-template-columns: 34px 1fr 1fr; padding: 1px 4px; border-radius: 4px; }
     .move-row:nth-child(even) { background: rgba(255,255,255,0.025); }
     .move-num { color: var(--muted); }
+    .move-ply {
+      padding: 1px 5px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .move-ply:hover { background: rgba(56, 189, 248, 0.18); }
+    .move-ply.active { background: #0284c7; color: #fff; font-weight: 700; }
 
     .fen-row { display: flex; gap: 6px; }
     .fen-row input { flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; min-width: 0; }
@@ -231,9 +279,12 @@
   <header>
     <div class="brand">
       <h1>AegisChess</h1>
-      <span class="badge">v1.3.0 Web Worker</span>
+      <span class="badge">v1.4.0 Web Worker</span>
     </div>
-    <span class="subtitle">Iterative Deepening · PVS · Transposition Table · Tapered PeSTO Eval</span>
+    <div class="tabs" role="tablist">
+      <button id="tabPlay" class="tab-btn active" role="tab" aria-selected="true">Play</button>
+      <button id="tabAnalysis" class="tab-btn" role="tab" aria-selected="false">Analysis</button>
+    </div>
   </header>
 
   <main class="workspace">
@@ -244,7 +295,7 @@
       </div>
 
       <div class="board-row">
-        <div id="evalBar" class="eval-bar" title="Engine Evaluation (White perspective)">
+        <div id="evalBar" class="eval-bar hidden" title="Engine Evaluation (White perspective)">
           <div id="evalFill" class="eval-fill"></div>
           <div id="evalText" class="eval-text">0.0</div>
         </div>
@@ -266,7 +317,14 @@
         <span id="thinkingPill" class="thinking-pill">Searching...</span>
       </div>
 
-      <div class="engine-telemetry">
+      <div id="playEvalToggleRow" class="toggle-row">
+        <label for="showEvalToggle">
+          <input id="showEvalToggle" type="checkbox" />
+          Show Eval, Analysis &amp; PV during play
+        </label>
+      </div>
+
+      <div id="telemetryBox" class="engine-telemetry hidden">
         <div class="telemetry-grid">
           <div class="metric"><span>DEPTH</span><span id="mDepth">—</span></div>
           <div class="metric"><span>SCORE</span><span id="mScore">0.00</span></div>
@@ -275,7 +333,7 @@
         <div id="pvLine" class="pv-line">PV: —</div>
       </div>
 
-      <div class="form-grid">
+      <div id="playControls" class="form-grid">
         <div class="field">
           <label for="modeSelect">Mode</label>
           <select id="modeSelect">
@@ -295,10 +353,18 @@
         </div>
       </div>
 
+      <div id="analysisControls" class="nav-grid hidden">
+        <button id="navStartBtn" title="Start of game">|&lt;</button>
+        <button id="navPrevBtn" title="Previous move (Left Arrow)">&lt;</button>
+        <button id="navNextBtn" title="Next move (Right Arrow)">&gt;</button>
+        <button id="navEndBtn" title="Latest move">&gt;|</button>
+      </div>
+
       <div class="btn-grid">
         <button id="newGameBtn" class="primary">New Game</button>
         <button id="undoBtn">Undo</button>
-        <button id="hintBtn">Hint</button>
+        <button id="hintBtn" class="hidden">Hint</button>
+        <button id="analyzeJumpBtn">Analyze</button>
         <button id="flipBtn">Flip</button>
         <button id="pgnBtn">Copy PGN</button>
         <button id="soundBtn">Sound: On</button>

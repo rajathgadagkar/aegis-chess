@@ -50,9 +50,13 @@ private:
         int id = 0;
         std::atomic<uint64_t> nodes{0};
         Move killers[MAX_PLY][2]{};
-        int history[COLOR_NB][SQUARE_NB][SQUARE_NB]{};
+        int16_t history[COLOR_NB][SQUARE_NB][SQUARE_NB]{};
+        int16_t piece_history[PIECE_NB][SQUARE_NB]{};
+        int16_t cap_history[PIECE_NB][SQUARE_NB][PIECE_TYPE_NB]{};
         Move countermoves[COLOR_NB][SQUARE_NB][SQUARE_NB]{};
         Move prev_move[MAX_PLY]{};
+        Piece prev_piece[MAX_PLY]{};
+        Move excluded_move[MAX_PLY]{};
         int static_eval[MAX_PLY]{};
         Move pv_table[MAX_PLY][MAX_PLY]{};
         int pv_length[MAX_PLY]{};
@@ -73,7 +77,11 @@ private:
     void check_time(Worker& w);
     int64_t elapsed_ms() const;
 
-    void update_history(Worker& w, Color us, Move m, int bonus);
+    static void update_stat(int16_t& entry, int bonus);
+    void update_quiet_histories(Worker& w, const Board& board, Move m, int ply, int bonus);
+    void update_cap_history(Worker& w, const Board& board, Move m, int bonus);
+    int get_quiet_history(const Worker& w, const Board& board, Move m, int ply) const;
+
     int negamax(Worker& w, Board& board, int depth, int alpha, int beta, int ply, bool allow_null);
     int quiescence(Worker& w, Board& board, int alpha, int beta, int ply);
     int score_move(const Worker& w, const Board& board, Move m, Move tt_move, int ply) const;

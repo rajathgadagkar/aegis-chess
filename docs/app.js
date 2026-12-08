@@ -234,7 +234,6 @@
     return minors <= 1;
   }
 
-  // ---- Crisp inline Staunton SVG pieces ----
   const PIECE_SVGS = (() => {
     const svg = (inner) => "data:image/svg+xml;utf8," + encodeURIComponent(
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45">${inner}</svg>`
@@ -321,26 +320,56 @@
     return san;
   }
 
-  let state = parseFEN(START_FEN);
-  let history = [];
-  let sanLog = [];
-  let keyCounts = new Map([[posKey(state), 1]]);
+  function pvToSAN(baseState, pvMoves) {
+    let cur = cloneState(baseState);
+    const out = [];
+    for (const m of pvMoves) {
+      const legal = generateMoves(cur);
+      const match = legal.find(x => x.from === m.from && x.to === m.to && (x.promo || "") === (m.promo || ""));
+      if (!match) break;
+      out.push(moveToSAN(cur, match, legal));
+      cur = applyMove(cur, match);
+    }
+    return out.join(" ");
+  }
+
+  // ---- Timeline / Position State ----
+  // timeline[i] = { state, lastMove, san } for ply i (timeline[0] is startpos)
+  let timeline = [{ state: parseFEN(START_FEN), lastMove: null, san: null }];
+  let viewPly = 0;
+
+  let activeTab = "play";       // 'play' | 'analysis'
+  let showEvalInPlay = false;   // Hidden by default during play
+  let playMode = "w";           // 'w' | 'b' | 'ai'
+  let flipped = false;
   let selected = -1;
   let legalForSel = [];
-  let lastMove = null;
   let arrowMove = null;
-  let flipped = false;
-  let mode = "w";
   let searchId = 0;
-  let pendingSearchMode = null;
+  let pendingPurpose = null;    // 'play' | 'hint' | 'analyze'
   let gameOver = false;
+
+  const curEntry = () => timeline[viewPly];
+  const curState = () => curEntry().state;
+  const isAtLatest = () => viewPly === timeline.length - 1;
+
+  // DOM refs
+  const tabPlay = document.getElementById("tabPlay");
+  const tabAnalysis = document.getElementById("tabAnalysis");
+  const playEvalToggleRow = document.getElementById("playEvalToggleRow");
+  const showEvalToggle = document.getElementById("showEvalToggle");
+  const playControls = document.getElementById("playControls");
+  const analysisControls = document.getElementById("analysisControls");
+  const telemetryBox = document.getElementById("telemetryBox");
+  const evalBar = document.getElementById("evalBar");
+  const evalFill = document.getElementById("evalFill");
+  const evalText = document.getElementById("evalText");
+  const hintBtn = document.getElementById("hintBtn");
+  const analyzeJumpBtn = document.getElementById("analyzeJumpBtn");
 
   const boardEl = document.getElementById("board");
   const boardStage = document.getElementById("boardStage");
   const arrowLayer = document.getElementById("arrowLayer");
-  const evalBar = document.getElementById("evalBar");
-  const evalFill = document.getElementById("evalFill");
-  const evalText = document.getElementById("evalText");
   const statusText = document.getElementById("statusText");
   const thinkingPill = document.getElementById("thinkingPill");
   const mDepth = document.getElementById("mDepth");
@@ -354,18 +383,54 @@
   const promoModal = document.getElementById("promoModal");
   const promoChoices = document.getElementById("promoChoices");
 
+  function evalVisible() {
+    return activeTab === "analysis" || showEvalInPlay;
+  }
+
+  function syncVisibility() {
+    const show = evalVisible();
+    evalBar.classList.toggle("hidden", !show);
+    telemetryBox.classList.toggle("hidden", !show);
+    hintBtn.classList.toggle("hidden", activeTab === "analysis" || !showEvalInPlay);
+    playEvalToggleRow.classList.toggle("hidden", activeTab === "analysis");
+    playControls.classList.toggle("hidden", activeTab === "analysis");
+    analysisControls.classList.toggle("hidden", activeTab !== "analysis");
+    analyzeJumpBtn.textContent = activeTab === "analysis" ? "Play From Here" : "Analyze";
+    tabPlay.classList.toggle("active", activeTab === "play");
+    tabAnalysis.classList.toggle("active", activeTab === "analysis");
+    tabPlay.setAttribute("aria-selected", activeTab === "play");
+    tabAnalysis.setAttribute("aria-selected", activeTab === "analysis");
+    if (!show) {
+      arrowMove = null;
+      renderArrow();
+    }
+  }
+
+  function countRepetitions(plyIdx) {
+    const targetKey = posKey(timeline[plyIdx].state);
+    let cnt = 0;
+    for (let i = 0; i <= plyIdx; i++) {
+      if (posKey(timeline[i].state) === targetKey) cnt++;
+    }
+    return cnt;
+  }
+
   function getGameStatus() {
-    const legal = generateMoves(state);
-    const inChk = isAttacked(state.board, kingSq(state.board, state.turn), state.turn === "w" ? "b" : "w");
+    const s = curState();
+    const legal = generateMoves(s);
+    const inChk = isAttacked(s.board, kingSq(s.board, s.turn), s.turn === "w" ? "b" : "w");
     if (legal.length === 0) {
       return inChk
-        ? { over: true, text: `Checkmate — ${state.turn === "w" ? "Black" : "White"} wins` }
+        ? { over: true, text: `Checkmate — ${s.turn === "w" ? "Black" : "White"} wins` }
         : { over: true, text: "Draw by Stalemate" };
     }
-    if ((keyCounts.get(posKey(state)) || 0) >= 3) return { over: true, text: "Draw by Threefold Repetition" };
-    if (state.halfmove >= 100) return { over: true, text: "Draw by 50-Move Rule" };
-    if (isInsufficientMaterial(state)) return { over: true, text: "Draw by Insufficient Material" };
-    return { over: false, text: `${state.turn === "w" ? "White" : "Black"} to move${inChk ? " (Check)" : ""}` };
+    if (countRepetitions(viewPly) >= 3) return { over: true, text: "Draw by Threefold Repetition" };
+    if (s.halfmove >= 100) return { over: true, text: "Draw by 50-Move Rule" };
+    if (isInsufficientMaterial(s)) return { over: true, text: "Draw by Insufficient Material" };
+    return {
+      over: false,
+      text: `${activeTab === "analysis" ? "Analysis · " : ""}${s.turn === "w" ? "White" : "Black"} to move${inChk ? " (Check)" : ""}`
+    };
   }
 
   function updateEvalUI(cpWhite) {
@@ -384,11 +449,12 @@
   }
 
   function renderCaptured() {
+    const s = curState();
     const startCounts = { P:8, N:2, B:2, R:2, Q:1, p:8, n:2, b:2, r:2, q:1 };
     const cur = { P:0, N:0, B:0, R:0, Q:0, p:0, n:0, b:0, r:0, q:0 };
     const matVal = { p:1, n:3, b:3, r:5, q:9 };
     let wMat = 0, bMat = 0;
-    for (const p of state.board) {
+    for (const p of s.board) {
       if (!p || p === "K" || p === "k") continue;
       cur[p]++;
       if (isWhite(p)) wMat += matVal[p.toLowerCase()];
@@ -409,24 +475,29 @@
     document.getElementById("topCaptured").innerHTML = flipped ? whiteCapHTML : blackCapHTML;
 
     const topIsBlack = !flipped;
-    document.getElementById("topName").textContent = mode === "ai"
-      ? `AegisChess (${topIsBlack ? "Black" : "White"})`
-      : ((topIsBlack && mode === "w") || (!topIsBlack && mode === "b")
-          ? `AegisChess (${topIsBlack ? "Black" : "White"})`
-          : `You (${topIsBlack ? "Black" : "White"})`);
-    document.getElementById("botName").textContent = mode === "ai"
-      ? `AegisChess (${topIsBlack ? "White" : "Black"})`
-      : ((topIsBlack && mode === "w") || (!topIsBlack && mode === "b")
-          ? `You (${topIsBlack ? "White" : "Black"})`
-          : `AegisChess (${topIsBlack ? "White" : "Black"})`);
+    if (activeTab === "analysis") {
+      document.getElementById("topName").textContent = topIsBlack ? "Black" : "White";
+      document.getElementById("botName").textContent = topIsBlack ? "White" : "Black";
+    } else {
+      document.getElementById("topName").textContent = playMode === "ai"
+        ? `AegisChess (${topIsBlack ? "Black" : "White"})`
+        : ((topIsBlack && playMode === "w") || (!topIsBlack && playMode === "b")
+            ? `AegisChess (${topIsBlack ? "Black" : "White"})`
+            : `You (${topIsBlack ? "Black" : "White"})`);
+      document.getElementById("botName").textContent = playMode === "ai"
+        ? `AegisChess (${topIsBlack ? "White" : "Black"})`
+        : ((topIsBlack && playMode === "w") || (!topIsBlack && playMode === "b")
+            ? `You (${topIsBlack ? "White" : "Black"})`
+            : `AegisChess (${topIsBlack ? "White" : "Black"})`);
+    }
 
-    document.getElementById("topDot").classList.toggle("active", !gameOver && state.turn === (topIsBlack ? "b" : "w"));
-    document.getElementById("botDot").classList.toggle("active", !gameOver && state.turn === (topIsBlack ? "w" : "b"));
+    document.getElementById("topDot").classList.toggle("active", !gameOver && s.turn === (topIsBlack ? "b" : "w"));
+    document.getElementById("botDot").classList.toggle("active", !gameOver && s.turn === (topIsBlack ? "w" : "b"));
   }
 
   function renderArrow() {
     arrowLayer.innerHTML = "";
-    if (!arrowMove) return;
+    if (!arrowMove || !evalVisible()) return;
     const toXY = (sq) => {
       const idx = flipped ? 63 - sq : sq;
       return [(idx & 7) * 100 + 50, (idx >> 3) * 100 + 50];
@@ -444,15 +515,17 @@
   }
 
   function render() {
+    const s = curState();
+    const lm = curEntry().lastMove;
     const st = getGameStatus();
     gameOver = st.over;
     statusText.textContent = st.text;
     evalBar.classList.toggle("flipped", flipped);
-    fenInput.value = toFEN(state);
+    fenInput.value = toFEN(s);
 
     boardEl.innerHTML = "";
-    const inChk = isAttacked(state.board, kingSq(state.board, state.turn), state.turn === "w" ? "b" : "w");
-    const kSq = kingSq(state.board, state.turn);
+    const inChk = isAttacked(s.board, kingSq(s.board, s.turn), s.turn === "w" ? "b" : "w");
+    const kSq = kingSq(s.board, s.turn);
 
     for (let idx = 0; idx < 64; idx++) {
       const sq = flipped ? 63 - idx : idx;
@@ -460,7 +533,7 @@
       const div = document.createElement("div");
       div.className = "sq " + ((r + c) % 2 === 0 ? "light" : "dark");
       div.dataset.sq = sq;
-      if (lastMove && (sq === lastMove.from || sq === lastMove.to)) div.classList.add("last");
+      if (lm && (sq === lm.from || sq === lm.to)) div.classList.add("last");
       if (sq === selected) div.classList.add("selected");
       if (inChk && sq === kSq) div.classList.add("in-check");
 
@@ -477,7 +550,7 @@
         div.appendChild(sp);
       }
 
-      const p = state.board[sq];
+      const p = s.board[sq];
       if (p) {
         const img = document.createElement("img");
         img.className = "piece";
@@ -498,47 +571,61 @@
     }
 
     let mHtml = "";
-    for (let i = 0; i < sanLog.length; i += 2) {
-      mHtml += `<div class="move-row"><span class="move-num">${(i >> 1) + 1}.</span><span>${sanLog[i]}</span><span>${sanLog[i + 1] || ""}</span></div>`;
+    for (let i = 1; i < timeline.length; i += 2) {
+      const num = ((i - 1) >> 1) + 1;
+      const wCls = i === viewPly ? "move-ply active" : "move-ply";
+      const bCls = (i + 1) === viewPly ? "move-ply active" : "move-ply";
+      const bSpan = timeline[i + 1]
+        ? `<span class="${bCls}" data-ply="${i + 1}">${timeline[i + 1].san}</span>`
+        : "<span></span>";
+      mHtml += `<div class="move-row"><span class="move-num">${num}.</span><span class="${wCls}" data-ply="${i}">${timeline[i].san}</span>${bSpan}</div>`;
     }
     movesBox.innerHTML = mHtml;
-    movesBox.scrollTop = movesBox.scrollHeight;
+    const activeEl = movesBox.querySelector(".move-ply.active");
+    if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
 
     renderCaptured();
     renderArrow();
   }
 
-  function isHumanTurn() {
-    if (gameOver || mode === "ai") return false;
-    return state.turn === mode;
+  function canHumanMove() {
+    if (gameOver) return false;
+    if (activeTab === "analysis") return true;
+    if (!isAtLatest() || playMode === "ai" || pendingPurpose === "play") return false;
+    return curState().turn === playMode;
   }
 
   function commitMove(m) {
-    const allLegal = generateMoves(state);
-    const san = moveToSAN(state, m, allLegal);
-    history.push({ state: cloneState(state), lastMove, sanLen: sanLog.length });
-    state = applyMove(state, m);
-    lastMove = m;
-    arrowMove = null;
-    sanLog.push(san);
-    const k = posKey(state);
-    keyCounts.set(k, (keyCounts.get(k) || 0) + 1);
+    const s = curState();
+    const allLegal = generateMoves(s);
+    const san = moveToSAN(s, m, allLegal);
+    // In analysis mode, branching truncates future moves after viewPly
+    if (viewPly < timeline.length - 1) {
+      timeline.length = viewPly + 1;
+    }
+    const nextState = applyMove(s, m);
+    timeline.push({ state: nextState, lastMove: m, san });
+    viewPly = timeline.length - 1;
     selected = -1;
     legalForSel = [];
+    arrowMove = null;
 
     if (san.endsWith("+") || san.endsWith("#")) playSound("check");
     else if (m.cap) playSound("capture");
     else playSound("move");
 
     render();
-    if (!gameOver && (mode === "ai" || state.turn !== mode)) {
+
+    if (activeTab === "analysis") {
+      if (!gameOver) startEngineSearch("analyze");
+    } else if (!gameOver && (playMode === "ai" || curState().turn !== playMode)) {
       startEngineSearch("play");
     }
   }
 
   function openPromoPicker(matches) {
     promoChoices.innerHTML = "";
-    const isW = state.turn === "w";
+    const isW = curState().turn === "w";
     for (const pr of ["q", "r", "b", "n"]) {
       const m = matches.find(x => x.promo === pr);
       if (!m) continue;
@@ -566,6 +653,7 @@
     return true;
   }
 
+  // ---- Drag-and-Drop + Click-to-Move ----
   let dragFrom = -1, dragGhost = null, didDrag = false, downX = 0, downY = 0;
 
   function sqFromPoint(clientX, clientY) {
@@ -579,7 +667,7 @@
   }
 
   boardEl.addEventListener("pointerdown", (e) => {
-    if (!isHumanTurn() || pendingSearchMode === "play") return;
+    if (!canHumanMove()) return;
     const sq = sqFromPoint(e.clientX, e.clientY);
     if (sq < 0) return;
 
@@ -588,10 +676,11 @@
       return;
     }
 
-    const p = state.board[sq];
-    if (p && colorOf(p) === state.turn) {
+    const s = curState();
+    const p = s.board[sq];
+    if (p && colorOf(p) === s.turn) {
       selected = sq;
-      legalForSel = generateMoves(state).filter(m => m.from === sq);
+      legalForSel = generateMoves(s).filter(m => m.from === sq);
       render();
       dragFrom = sq;
       didDrag = false;
@@ -608,7 +697,7 @@
     if (dragFrom < 0) return;
     if (!didDrag && Math.hypot(e.clientX - downX, e.clientY - downY) > 6) {
       didDrag = true;
-      const p = state.board[dragFrom];
+      const p = curState().board[dragFrom];
       if (p) {
         dragGhost = document.createElement("img");
         dragGhost.src = PIECE_SVGS[p];
@@ -633,14 +722,22 @@
     }
   });
 
+  // ---- Web Worker Engine Bridge ----
+  function cancelSearch() {
+    searchId++;
+    pendingPurpose = null;
+    thinkingPill.classList.remove("show");
+  }
+
   function startEngineSearch(purpose) {
     searchId++;
-    pendingSearchMode = purpose;
+    pendingPurpose = purpose;
     thinkingPill.classList.add("show");
+    const ms = purpose === "analyze" ? 1400 : parseInt(timeSelect.value, 10);
     worker.postMessage({
       id: searchId,
-      fen: toFEN(state),
-      movetime: parseInt(timeSelect.value, 10)
+      fen: toFEN(curState()),
+      movetime: ms
     });
   }
 
@@ -648,92 +745,172 @@
     const msg = e.data;
     if (msg.id !== searchId) return;
 
-    const whiteSign = state.turn === "w" ? 1 : -1;
+    const s = curState();
+    const whiteSign = s.turn === "w" ? 1 : -1;
     if (msg.type === "info") {
-      mDepth.textContent = msg.depth;
-      mNps.textContent = msg.nps >= 1000 ? (msg.nps / 1000).toFixed(1) + "k" : msg.nps;
-      updateEvalUI(msg.score * whiteSign);
-      if (msg.pv && msg.pv.length) {
-        pvLine.textContent = "PV: " + msg.pv.map(m => sqName(m.from) + sqName(m.to) + (m.promo || "")).join(" ");
+      if (evalVisible()) {
+        mDepth.textContent = msg.depth;
+        mNps.textContent = msg.nps >= 1000 ? (msg.nps / 1000).toFixed(1) + "k" : msg.nps;
+        updateEvalUI(msg.score * whiteSign);
+        if (msg.pv && msg.pv.length) {
+          pvLine.textContent = "PV: " + pvToSAN(s, msg.pv);
+          if (pendingPurpose === "analyze") {
+            arrowMove = msg.pv[0];
+            renderArrow();
+          }
+        }
       }
     } else if (msg.type === "done") {
       thinkingPill.classList.remove("show");
-      const purpose = pendingSearchMode;
-      pendingSearchMode = null;
+      const purpose = pendingPurpose;
+      pendingPurpose = null;
       if (!msg.move) return;
-      updateEvalUI(msg.score * whiteSign);
-      if (purpose === "hint") {
-        arrowMove = msg.move;
-        renderArrow();
+      if (evalVisible()) {
+        updateEvalUI(msg.score * whiteSign);
+        if (msg.pv && msg.pv.length) pvLine.textContent = "PV: " + pvToSAN(s, msg.pv);
+      }
+      if (purpose === "hint" || purpose === "analyze") {
+        if (evalVisible()) {
+          arrowMove = msg.move;
+          renderArrow();
+        }
       } else if (purpose === "play") {
         commitMove(msg.move);
       }
     }
   };
 
-  function resetGame(fen = START_FEN) {
-    searchId++;
-    pendingSearchMode = null;
-    thinkingPill.classList.remove("show");
-    const parsed = parseFEN(fen);
-    if (!parsed) { statusText.textContent = "Invalid FEN string"; return; }
-    state = parsed;
-    history = [];
-    sanLog = [];
-    keyCounts = new Map([[posKey(state), 1]]);
+  function jumpToPly(ply) {
+    const clamped = Math.max(0, Math.min(timeline.length - 1, ply));
+    if (clamped === viewPly && activeTab !== "analysis") return;
+    cancelSearch();
+    viewPly = clamped;
     selected = -1;
     legalForSel = [];
-    lastMove = null;
+    arrowMove = null;
+    render();
+    if (activeTab === "analysis" && !gameOver) {
+      startEngineSearch("analyze");
+    }
+  }
+
+  function switchTab(nextTab) {
+    if (activeTab === nextTab) return;
+    cancelSearch();
+    activeTab = nextTab;
+    selected = -1;
+    legalForSel = [];
+    arrowMove = null;
+    syncVisibility();
+    if (activeTab === "play") {
+      // Truncate if user was reviewing an earlier ply and clicked Play From Here
+      timeline.length = viewPly + 1;
+      render();
+      if (!gameOver && (playMode === "ai" || curState().turn !== playMode)) {
+        startEngineSearch("play");
+      }
+    } else {
+      render();
+      if (!gameOver) startEngineSearch("analyze");
+    }
+  }
+
+  function resetGame(fen = START_FEN) {
+    cancelSearch();
+    const parsed = parseFEN(fen);
+    if (!parsed) { statusText.textContent = "Invalid FEN string"; return; }
+    timeline = [{ state: parsed, lastMove: null, san: null }];
+    viewPly = 0;
+    selected = -1;
+    legalForSel = [];
     arrowMove = null;
     mDepth.textContent = "—";
     mNps.textContent = "—";
     pvLine.textContent = "PV: —";
     updateEvalUI(0);
-    flipped = (mode === "b");
+    if (activeTab === "play") flipped = (playMode === "b");
     render();
-    if (!gameOver && (mode === "ai" || state.turn !== mode)) {
+    if (activeTab === "analysis") {
+      if (!gameOver) startEngineSearch("analyze");
+    } else if (!gameOver && (playMode === "ai" || curState().turn !== playMode)) {
       startEngineSearch("play");
     }
   }
 
-  document.getElementById("newGameBtn").addEventListener("click", () => resetGame(START_FEN));
-  modeSelect.addEventListener("change", () => { mode = modeSelect.value; resetGame(START_FEN); });
-  document.getElementById("flipBtn").addEventListener("click", () => { flipped = !flipped; render(); });
-  document.getElementById("hintBtn").addEventListener("click", () => {
-    if (!gameOver && pendingSearchMode !== "play") startEngineSearch("hint");
-  });
-  document.getElementById("undoBtn").addEventListener("click", () => {
-    if (!history.length) return;
-    searchId++;
-    pendingSearchMode = null;
-    thinkingPill.classList.remove("show");
-    const steps = (mode !== "ai" && history.length >= 2 && state.turn === mode) ? 2 : 1;
-    for (let i = 0; i < steps && history.length; i++) {
-      const curKey = posKey(state);
-      keyCounts.set(curKey, Math.max(0, (keyCounts.get(curKey) || 1) - 1));
-      const prev = history.pop();
-      state = prev.state;
-      lastMove = prev.lastMove;
-      sanLog.length = prev.sanLen;
+  // ---- Event Listeners ----
+  tabPlay.addEventListener("click", () => switchTab("play"));
+  tabAnalysis.addEventListener("click", () => switchTab("analysis"));
+  analyzeJumpBtn.addEventListener("click", () => switchTab(activeTab === "analysis" ? "play" : "analysis"));
+
+  showEvalToggle.addEventListener("change", () => {
+    showEvalInPlay = showEvalToggle.checked;
+    syncVisibility();
+    if (showEvalInPlay && activeTab === "play" && !gameOver && pendingPurpose !== "play") {
+      startEngineSearch("analyze");
     }
+  });
+
+  document.getElementById("newGameBtn").addEventListener("click", () => resetGame(START_FEN));
+  modeSelect.addEventListener("change", () => { playMode = modeSelect.value; resetGame(START_FEN); });
+  document.getElementById("flipBtn").addEventListener("click", () => { flipped = !flipped; render(); });
+  hintBtn.addEventListener("click", () => {
+    if (!gameOver && evalVisible() && pendingPurpose !== "play") startEngineSearch("hint");
+  });
+
+  document.getElementById("undoBtn").addEventListener("click", () => {
+    if (viewPly === 0) return;
+    cancelSearch();
+    const steps = (activeTab === "play" && playMode !== "ai" && viewPly >= 2 && curState().turn === playMode) ? 2 : 1;
+    const newLen = Math.max(1, timeline.length - steps);
+    timeline.length = newLen;
+    viewPly = timeline.length - 1;
     selected = -1;
     legalForSel = [];
     arrowMove = null;
     render();
+    if (activeTab === "analysis" && !gameOver) startEngineSearch("analyze");
   });
+
+  document.getElementById("navStartBtn").addEventListener("click", () => jumpToPly(0));
+  document.getElementById("navPrevBtn").addEventListener("click", () => jumpToPly(viewPly - 1));
+  document.getElementById("navNextBtn").addEventListener("click", () => jumpToPly(viewPly + 1));
+  document.getElementById("navEndBtn").addEventListener("click", () => jumpToPly(timeline.length - 1));
+
+  movesBox.addEventListener("click", (e) => {
+    const el = e.target.closest(".move-ply");
+    if (!el) return;
+    const ply = parseInt(el.dataset.ply, 10);
+    if (activeTab !== "analysis") switchTab("analysis");
+    jumpToPly(ply);
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (document.activeElement === fenInput) return;
+    if (activeTab === "analysis") {
+      if (e.key === "ArrowLeft") { e.preventDefault(); jumpToPly(viewPly - 1); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); jumpToPly(viewPly + 1); }
+      else if (e.key === "Home") { e.preventDefault(); jumpToPly(0); }
+      else if (e.key === "End") { e.preventDefault(); jumpToPly(timeline.length - 1); }
+    }
+  });
+
   document.getElementById("pgnBtn").addEventListener("click", () => {
     let pgn = "";
-    for (let i = 0; i < sanLog.length; i += 2) {
-      pgn += `${(i >> 1) + 1}. ${sanLog[i]}${sanLog[i + 1] ? " " + sanLog[i + 1] : ""} `;
+    for (let i = 1; i < timeline.length; i += 2) {
+      const n = ((i - 1) >> 1) + 1;
+      pgn += `${n}. ${timeline[i].san}${timeline[i + 1] ? " " + timeline[i + 1].san : ""} `;
     }
     navigator.clipboard.writeText(pgn.trim());
     statusText.textContent = "PGN copied to clipboard";
   });
+
   document.getElementById("soundBtn").addEventListener("click", (e) => {
     soundEnabled = !soundEnabled;
     e.target.textContent = `Sound: ${soundEnabled ? "On" : "Off"}`;
   });
+
   document.getElementById("loadFenBtn").addEventListener("click", () => resetGame(fenInput.value));
 
+  syncVisibility();
   render();
 })();

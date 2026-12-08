@@ -12,6 +12,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v1.1.0` | Magic Bitboards, SEE, Aspiration Windows, RFP, Futility, Log-LMR, Countermoves, History Gravity, Passed/Isolated Pawns, Mobility, King Shield | `40,924` nodes (`12 ms`) | **+127.0 Elo** (`+10 =7 -3`) |
 | `v1.2.0` | Lockless XOR-verified TT + **Lazy SMP** multi-threading (`Threads` UCI option) | `52,945` nodes (`11 ms` @ 1T) | **~20M nps** @ 4T (`+2 ply` / 500ms) |
 | `v1.3.0` | Razoring, LMP, Main-Search SEE Pruning, IIR, Quiescence TT + Delta Pruning, King-Zone Safety, Knight Outposts, 7th-Rank Rooks, Safe Mobility | `27,391` nodes (`7 ms` @ 1T) | **+82.6 Elo** (`+14 =9 -7`) |
+| `v1.4.0` | **Singular Extensions**, L1-cache **Piece-To History**, **Capture History**, History-adjusted LMR | `25,749` nodes (`7 ms` @ 1T) | **+34.9 Elo** (`+11 =11 -8`) |
 
 ## Engine Architecture
 
@@ -24,12 +25,13 @@ Every major search and evaluation milestone is tracked against its immediate pre
 ### Search
 - **Iterative Deepening** with **Aspiration Windows** (`±25 cp` initial window, exponential widening on fail-low/high).
 - **Principal Variation Search (PVS)** with **Lazy SMP** parallel search over a lockless, XOR-verified atomic Transposition Table.
-- **Selectivity & Pruning**:
+- **Selectivity, Extensions & Pruning**:
+  - **Singular Extensions** on strong TT moves at depth `>= 8`
   - Quiescence search with **TT probing**, **Delta Pruning**, and **SEE** capture pruning
   - **Reverse Futility Pruning (RFP)**, **Razoring**, **Futility Pruning**, **Late Move Pruning (LMP)**, and **Main-Search SEE Pruning** scaled by the **Improving Heuristic** and TT-refined static eval
   - **Internal Iterative Reductions (IIR)**, adaptive **Null-Move Pruning (NMP)**, and check extensions
-  - Precomputed logarithmic **Late Move Reductions (LMR)** (`0.75 + ln(d) * ln(m) / 2.25`)
-- **Move Ordering**: TT move -> Winning/Equal Captures (SEE + MVV-LVA) -> Promotions -> Killers -> Countermove Heuristic -> History Gravity with Malus -> Losing Captures.
+  - Precomputed logarithmic **Late Move Reductions (LMR)** modulated by quiet history
+- **Move Ordering**: TT move -> Winning/Equal Captures (SEE + MVV-LVA + **Capture History**) -> Promotions -> Killers -> Countermove Heuristic -> **From-To + Piece-To History Gravity with Malus** -> Losing Captures.
 
 ### Evaluation
 - Tapered middlegame/endgame evaluation interpolated across 24 game-phase units.
@@ -80,9 +82,11 @@ Run SPRT matches against a baseline binary using `fastchess` or `cutechess-cli` 
 python3 scripts/match.py ./aegis-chess /path/to/baseline-binary --games 20 --movetime 80
 ```
 
-## Web Playground
+## Web Playground & Analysis Studio
 
-The `docs/` directory hosts a zero-dependency browser interface (GitHub Pages) featuring Staunton SVG pieces, drag-and-drop, SAN notation, live evaluation bar, PGN/FEN tools, and a dedicated Web Worker running iterative deepening + PVS + transposition table + tapered PeSTO evaluation.
+The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featuring:
+- **Play Mode**: Spoiler-free gameplay by default (eval bar, PV, and hints hidden during play) with an opt-in **"Show Eval, Analysis & PV during play"** toggle.
+- **Analysis Mode**: Dedicated analysis board with full move timeline navigation (`|<`, `<`, `>`, `>|`, keyboard arrows, clickable SAN move list), live Web Worker evaluation, SAN Principal Variation, best-move arrow overlay, and free line exploration from any move or FEN.
 
 ## Roadmap
 
@@ -90,9 +94,9 @@ The `docs/` directory hosts a zero-dependency browser interface (GitHub Pages) f
 - [x] Alpha-Beta PVS, SEE, Aspiration Windows, RFP, Futility, Log-LMR, History Gravity
 - [x] Lockless TT & Lazy SMP multi-threading (`Threads`)
 - [x] Razoring, LMP, Main-Search SEE Pruning, IIR, Quiescence TT, King-Zone Safety, Outposts, Safe Mobility
-- [x] Web Worker playable browser UI with Staunton SVGs & live PV telemetry
+- [x] Singular Extensions, Piece-To History & Capture History
+- [x] Play & Analysis Studio on GitHub Pages with opt-in live evaluation
 - [ ] Pawn Hash Table & Texel-tuned handcrafted evaluation weights
-- [ ] Singular Extensions & Multi-Cut
 - [ ] Polyglot opening book support & Syzygy endgame tablebases
 - [ ] NNUE evaluation (`(768 -> 256)x2 -> 1` trained via Bullet)
 
