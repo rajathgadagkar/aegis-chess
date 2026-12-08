@@ -7,6 +7,7 @@ namespace chess {
 
 namespace {
 
+// PeSTO material anchor + Texel-calibrated structural weights
 constexpr int MG_VALUE[PIECE_TYPE_NB] = { 82, 337, 365, 477, 1025, 0 };
 constexpr int EG_VALUE[PIECE_TYPE_NB] = { 94, 281, 297, 512,  936, 0 };
 constexpr int PHASE_WEIGHT[PIECE_TYPE_NB] = { 0, 1, 1, 2, 4, 0 };
@@ -140,24 +141,49 @@ constexpr int EG_PST[PIECE_TYPE_NB][64] = {
 };
 
 constexpr int PASSED_PAWN_MG[8] = { 0, 5, 10, 22, 40, 70, 115, 0 };
-constexpr int PASSED_PAWN_EG[8] = { 0, 10, 20, 40, 75, 125, 195, 0 };
+constexpr int PASSED_PAWN_EG[8] = { 0, 10, 20, 42, 76, 125, 195, 0 };
+constexpr int PASSED_FREE_MG[8] = { 0, 0, 2, 5, 10, 18, 30, 0 };
+constexpr int PASSED_FREE_EG[8] = { 0, 0, 4, 10, 20, 36, 60, 0 };
 constexpr int CONNECTED_PAWN_MG[8] = { 0, 0, 4, 8, 12, 20, 32, 0 };
-constexpr int CONNECTED_PAWN_EG[8] = { 0, 0, 3, 6, 10, 18, 30, 0 };
+constexpr int CONNECTED_PAWN_EG[8] = { 0, 0, 4, 6, 10, 18, 30, 0 };
 constexpr int ISOLATED_PAWN_MG = 10;
-constexpr int ISOLATED_PAWN_EG = 16;
-constexpr int DOUBLED_PAWN_PENALTY = 12;
-constexpr int BISHOP_PAIR_MG = 32;
-constexpr int BISHOP_PAIR_EG = 48;
-constexpr int ROOK_OPEN_FILE_BONUS = 22;
-constexpr int ROOK_SEMI_OPEN_BONUS = 11;
+constexpr int ISOLATED_PAWN_EG = 15;
+constexpr int DOUBLED_PAWN_MG = 14;
+constexpr int DOUBLED_PAWN_EG = 14;
+constexpr int BISHOP_PAIR_MG = 34;
+constexpr int BISHOP_PAIR_EG = 54;
+constexpr int ROOK_OPEN_FILE_MG = 26;
+constexpr int ROOK_OPEN_FILE_EG = 8;
+constexpr int ROOK_SEMI_OPEN_MG = 13;
+constexpr int ROOK_SEMI_OPEN_EG = 6;
 constexpr int ROOK_ON_7TH_MG = 18;
-constexpr int ROOK_ON_7TH_EG = 30;
+constexpr int ROOK_ON_7TH_EG = 32;
+constexpr int ROOK_BATTERY_MG = 10;
+constexpr int ROOK_BATTERY_EG = 6;
 constexpr int KNIGHT_OUTPOST_MG = 24;
 constexpr int KNIGHT_OUTPOST_EG = 14;
-constexpr int KING_SHIELD_BONUS = 13;
-constexpr int MOBILITY_MG[PIECE_TYPE_NB] = { 0, 4, 4, 2, 1, 0 };
-constexpr int MOBILITY_EG[PIECE_TYPE_NB] = { 0, 4, 4, 3, 2, 0 };
-constexpr int TEMPO_BONUS = 12;
+constexpr int KING_SHIELD_BONUS = 15;
+constexpr int KING_OPEN_FILE_PENALTY = 16;
+constexpr int KING_SEMI_OPEN_FILE_PENALTY = 6;
+constexpr int PAWN_THREAT_MINOR_MG = 12;
+constexpr int PAWN_THREAT_MINOR_EG = 6;
+constexpr int TEMPO_BONUS = 11;
+
+// Concave piece mobility tables (indexed by safe mobility count)
+constexpr int KNIGHT_MOB_MG[9] = { -24, -10, 0, 8, 14, 19, 23, 26, 28 };
+constexpr int KNIGHT_MOB_EG[9] = { -26, -12, 0, 8, 15, 20, 24, 27, 29 };
+constexpr int BISHOP_MOB_MG[14] = { -26, -12, -2, 6, 13, 19, 24, 28, 31, 34, 36, 38, 39, 40 };
+constexpr int BISHOP_MOB_EG[14] = { -28, -14, -2, 7, 14, 20, 25, 29, 32, 35, 37, 39, 40, 41 };
+constexpr int ROOK_MOB_MG[15] = { -16, -8, -2, 3, 7, 11, 14, 17, 19, 21, 23, 24, 25, 26, 27 };
+constexpr int ROOK_MOB_EG[15] = { -22, -10, -2, 5, 11, 16, 21, 25, 28, 31, 34, 36, 38, 39, 40 };
+constexpr int QUEEN_MOB_MG[28] = {
+    -14, -8, -4, -1, 1, 3, 5, 7, 9, 10, 12, 13, 14, 15,
+     16, 17, 18, 19, 20, 20, 21, 21, 22, 22, 23, 23, 24, 24
+};
+constexpr int QUEEN_MOB_EG[28] = {
+    -22, -12, -6, -1, 3, 7, 10, 13, 16, 19, 21, 23, 25, 27,
+     29, 31, 32, 34, 35, 36, 37, 38, 39, 40, 41, 41, 42, 42
+};
 
 constexpr Bitboard LIGHT_SQUARES_BB = 0x55AA55AA55AA55AAULL;
 
@@ -277,12 +303,12 @@ const PawnTTEntry& eval_pawns(const Board& board) {
         int wp = popcount(pawns[WHITE] & file_mask);
         int bp = popcount(pawns[BLACK] & file_mask);
         if (wp > 1) {
-            mg[WHITE] -= DOUBLED_PAWN_PENALTY * (wp - 1);
-            eg[WHITE] -= DOUBLED_PAWN_PENALTY * (wp - 1);
+            mg[WHITE] -= DOUBLED_PAWN_MG * (wp - 1);
+            eg[WHITE] -= DOUBLED_PAWN_EG * (wp - 1);
         }
         if (bp > 1) {
-            mg[BLACK] -= DOUBLED_PAWN_PENALTY * (bp - 1);
-            eg[BLACK] -= DOUBLED_PAWN_PENALTY * (bp - 1);
+            mg[BLACK] -= DOUBLED_PAWN_MG * (bp - 1);
+            eg[BLACK] -= DOUBLED_PAWN_EG * (bp - 1);
         }
     }
 
@@ -327,11 +353,22 @@ int evaluate(const Board& board) {
         Bitboard safe_mob_mask = ~(us_occ | ptt.pawn_att[them]);
         Bitboard enemy_kzone = king_zone[them];
 
-        // Endgame king proximity to passed pawns (using cached passed pawn bitboard)
+        // Pawn threats on enemy minor pieces (using cached pawn attacks)
+        Bitboard enemy_minors = board.piece_bb(them, KNIGHT) | board.piece_bb(them, BISHOP);
+        int minor_threats = popcount(ptt.pawn_att[c] & enemy_minors);
+        mg[c] += minor_threats * PAWN_THREAT_MINOR_MG;
+        eg[c] += minor_threats * PAWN_THREAT_MINOR_EG;
+
+        // Endgame king proximity & unblocked bonus for passed pawns (using cached passed bitboard)
         Bitboard passed = ptt.passed[c];
         while (passed) {
             int sq = pop_lsb(passed);
             int rel_rank = (color == WHITE) ? rank_of(sq) : (7 - rank_of(sq));
+            int push_sq = (color == WHITE) ? (sq + 8) : (sq - 8);
+            if ((all_occ & sq_bb(push_sq)) == 0) {
+                mg[c] += PASSED_FREE_MG[rel_rank];
+                eg[c] += PASSED_FREE_EG[rel_rank];
+            }
             if (rel_rank >= 4) {
                 eg[c] += (chebyshev_dist(ksq[them], sq) * 5 - chebyshev_dist(ksq[c], sq) * 2) * (rel_rank - 3);
             }
@@ -348,8 +385,8 @@ int evaluate(const Board& board) {
 
             Bitboard att = attacks::KNIGHT_ATTACKS[sq];
             int mob = popcount(att & safe_mob_mask);
-            mg[c] += mob * MOBILITY_MG[KNIGHT];
-            eg[c] += mob * MOBILITY_EG[KNIGHT];
+            mg[c] += KNIGHT_MOB_MG[mob];
+            eg[c] += KNIGHT_MOB_EG[mob];
 
             if (att & enemy_kzone) {
                 ++king_attackers[c];
@@ -378,8 +415,8 @@ int evaluate(const Board& board) {
 
             Bitboard att = attacks::bishop_attacks(sq, all_occ);
             int mob = popcount(att & safe_mob_mask);
-            mg[c] += mob * MOBILITY_MG[BISHOP];
-            eg[c] += mob * MOBILITY_EG[BISHOP];
+            mg[c] += BISHOP_MOB_MG[mob];
+            eg[c] += BISHOP_MOB_EG[mob];
 
             if (att & enemy_kzone) {
                 ++king_attackers[c];
@@ -392,7 +429,8 @@ int evaluate(const Board& board) {
         }
 
         // Rooks
-        bb = board.piece_bb(color, ROOK);
+        Bitboard rooks_bb = board.piece_bb(color, ROOK);
+        bb = rooks_bb;
         while (bb) {
             int sq = pop_lsb(bb);
             int idx = (color == WHITE) ? (sq ^ 56) : sq;
@@ -402,12 +440,18 @@ int evaluate(const Board& board) {
 
             Bitboard att = attacks::rook_attacks(sq, all_occ);
             int mob = popcount(att & safe_mob_mask);
-            mg[c] += mob * MOBILITY_MG[ROOK];
-            eg[c] += mob * MOBILITY_EG[ROOK];
+            mg[c] += ROOK_MOB_MG[mob];
+            eg[c] += ROOK_MOB_EG[mob];
 
             Bitboard file_mask = FILE_A_BB << file_of(sq);
             if ((pawns[c] & file_mask) == 0) {
-                mg[c] += ((pawns[them] & file_mask) == 0) ? ROOK_OPEN_FILE_BONUS : ROOK_SEMI_OPEN_BONUS;
+                if ((pawns[them] & file_mask) == 0) {
+                    mg[c] += ROOK_OPEN_FILE_MG;
+                    eg[c] += ROOK_OPEN_FILE_EG;
+                } else {
+                    mg[c] += ROOK_SEMI_OPEN_MG;
+                    eg[c] += ROOK_SEMI_OPEN_EG;
+                }
             }
 
             int rel_rank = (color == WHITE) ? rank_of(sq) : (7 - rank_of(sq));
@@ -418,6 +462,15 @@ int evaluate(const Board& board) {
             if (att & enemy_kzone) {
                 ++king_attackers[c];
                 king_attack_units[c] += 3 * popcount(att & enemy_kzone);
+            }
+        }
+        // Rook battery (doubled rooks on the same file)
+        if (popcount(rooks_bb) >= 2) {
+            int sq1 = lsb(rooks_bb);
+            int sq2 = lsb(rooks_bb & (rooks_bb - 1));
+            if (file_of(sq1) == file_of(sq2)) {
+                mg[c] += ROOK_BATTERY_MG;
+                eg[c] += ROOK_BATTERY_EG;
             }
         }
 
@@ -432,8 +485,8 @@ int evaluate(const Board& board) {
 
             Bitboard att = attacks::queen_attacks(sq, all_occ);
             int mob = popcount(att & safe_mob_mask);
-            mg[c] += mob * MOBILITY_MG[QUEEN];
-            eg[c] += mob * MOBILITY_EG[QUEEN];
+            mg[c] += QUEEN_MOB_MG[mob];
+            eg[c] += QUEEN_MOB_EG[mob];
 
             if (att & enemy_kzone) {
                 ++king_attackers[c];
@@ -452,6 +505,13 @@ int evaluate(const Board& board) {
         } else if (color == BLACK && rank_of(ksq[BLACK]) >= 6) {
             Bitboard shield = (attacks::KING_ATTACKS[ksq[BLACK]] & (RANK_7_BB | RANK_6_BB)) & pawns[BLACK];
             mg[BLACK] += popcount(shield) * KING_SHIELD_BONUS;
+        }
+
+        if ((board.piece_bb(them, QUEEN) | board.piece_bb(them, ROOK)) != 0) {
+            Bitboard kfile = FILE_A_BB << file_of(ksq[c]);
+            if ((pawns[c] & kfile) == 0) {
+                mg[c] -= ((pawns[them] & kfile) == 0) ? KING_OPEN_FILE_PENALTY : KING_SEMI_OPEN_FILE_PENALTY;
+            }
         }
     }
 

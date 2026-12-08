@@ -14,6 +14,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v1.3.0` | Razoring, LMP, Main-Search SEE Pruning, IIR, Quiescence TT + Delta Pruning, King-Zone Safety, Knight Outposts, 7th-Rank Rooks, Safe Mobility | `27,391` nodes (`7 ms` @ 1T) | **+82.6 Elo** (`+14 =9 -7`) |
 | `v1.4.0` | Singular Extensions, L1-cache Piece-To History, Capture History, History-adjusted LMR | `25,749` nodes (`7 ms` @ 1T) | **+34.9 Elo** (`+11 =11 -8`) |
 | `v1.5.0` | Incremental `pawn_hash` + **Thread-Local Pawn Hash Table**, Connected/Phalanx Pawns, Endgame Mop-Up, Opposite-Colored Bishop Scaling | `27,878` nodes (`7 ms`, `3.98M nps`) | **+46.6 Elo** (`+9 =16 -5`) |
+| `v1.6.0` | **Texel Evaluation Tuner** (`tools/texel_tuner.cpp`, Adam), **Concave Mobility Tables**, Unblocked Passed Pawns, Pawn Threats, Rook Battery, King Open-File Penalty | `23,672` nodes (`6 ms`, `3.95M nps`) | **+34.9 Elo** (`+14 =5 -11`) |
 
 ## Engine Architecture
 
@@ -35,10 +36,10 @@ Every major search and evaluation milestone is tracked against its immediate pre
 - **Move Ordering**: TT move -> Winning/Equal Captures (SEE + MVV-LVA + **Capture History**) -> Promotions -> Killers -> Countermove Heuristic -> **From-To + Piece-To History Gravity with Malus** -> Losing Captures.
 
 ### Evaluation
-- Tapered middlegame/endgame evaluation interpolated across 24 game-phase units.
-- PeSTO-style piece values and Piece-Square Tables.
+- Tapered middlegame/endgame evaluation interpolated across 24 game-phase units with **PeSTO** material/PST anchors and **Texel-calibrated** structural weights.
 - **Thread-Local Pawn Hash Table** (16,384 entries per worker, zero lock contention) caching pawn PSTs, **connected/phalanx pawns**, **passed pawns**, **isolated** and **doubled** pawn penalties, and pawn attack bitboards.
-- Positional & endgame terms: quadratic **king-zone attack safety**, **knight outposts**, **rooks on the 7th rank**, enemy-pawn-filtered **safe mobility**, endgame king proximity to passed pawns, **endgame mop-up** evaluation, **opposite-colored bishop** drawishness scaling, **bishop pair**, **open / semi-open rook files**, **king pawn shield**, and side-to-move tempo.
+- **Non-linear Concave Mobility Tables** for Knights, Bishops, Rooks, and Queens over enemy-pawn-filtered safe squares.
+- Positional & endgame terms: **unblocked passed pawn** bonus, **pawn threats** on enemy minor pieces, **rook battery** (doubled rooks), **king open / semi-open file** penalties (when enemy majors are present), quadratic **king-zone attack safety**, **knight outposts**, **rooks on the 7th rank**, endgame king proximity to passed pawns, **endgame mop-up** evaluation, **opposite-colored bishop** drawishness scaling, **bishop pair**, **open / semi-open rook files**, **king pawn shield**, and side-to-move tempo.
 
 ## Building & Running
 
@@ -47,6 +48,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 make
 make test
 make bench
+make tuner
 ```
 
 ### CMake
@@ -81,7 +83,15 @@ Run SPRT matches against a baseline binary using `fastchess` or `cutechess-cli` 
 
 ```bash
 ./scripts/sprt.sh /path/to/baseline-binary ./aegis-chess 4
-python3 scripts/match.py ./aegis-chess /path/to/baseline-binary --games 20 --movetime 80
+python3 scripts/match.py ./aegis-chess /path/to/baseline-binary --games 30 --movetime 50
+```
+
+Run the built-in multi-threaded **Texel Evaluation Tuner** (generates quiet self-play positions or loads an EPD/FEN dataset and optimizes weights via Adam):
+
+```bash
+make tuner
+./aegis-tuner --games 1200 --depth 6 --epochs 1000
+./aegis-tuner --load quiet-labeled.epd --epochs 1000
 ```
 
 ## Web Playground & Analysis Studio
@@ -99,7 +109,7 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] Singular Extensions, Piece-To History & Capture History
 - [x] Incremental Pawn Hash Table, Connected/Phalanx Pawns, Endgame Mop-Up & OCB Scaling
 - [x] Play & Analysis Studio on GitHub Pages with opt-in live evaluation
-- [ ] Texel-tuned evaluation weights (SPSA / Adam on quiet datasets)
+- [x] Texel evaluation tuner (`tools/texel_tuner.cpp`, Adam) & concave mobility / structural eval tuning
 - [ ] Polyglot opening book support & Syzygy endgame tablebases
 - [ ] NNUE evaluation (`(768 -> 256)x2 -> 1` trained via Bullet)
 
