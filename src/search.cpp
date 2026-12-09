@@ -58,7 +58,7 @@ void Searcher::clear_tt() {
         std::memset(w->non_pawn_corr, 0, sizeof(w->non_pawn_corr));
         std::memset(w->cont_corr, 0, sizeof(w->cont_corr));
         std::memset(w->cont_corr2, 0, sizeof(w->cont_corr2));
-        std::memset(w->countermoves, 0, sizeof(w->countermoves));
+        std::fill_n(&w->countermoves[0][0][0], COLOR_NB * SQUARE_NB * SQUARE_NB, Move{});
     }
 }
 
@@ -179,7 +179,9 @@ int Searcher::score_move(const Worker& w, const Board& board, Move m, Move tt_mo
         Piece moved = board.piece_on(m.from());
         PieceType attacker = type_of(moved);
         PieceType victim = m.is_ep() ? PAWN : type_of(board.piece_on(m.to()));
-        int mvv = MVV_LVA[attacker][victim] * 100;
+        int mvv = (attacker < PIECE_TYPE_NB && victim < PIECE_TYPE_NB)
+                      ? MVV_LVA[attacker][victim] * 100
+                      : 0;
         int cap_h = (moved != NO_PIECE && victim < PIECE_TYPE_NB)
                         ? w.cap_history[moved][m.to()][victim]
                         : 0;
@@ -938,9 +940,9 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
     }
     w.local_nodes = 0;
     w.nodes.store(0, std::memory_order_relaxed);
-    std::memset(w.killers, 0, sizeof(w.killers));
-    std::memset(w.prev_move, 0, sizeof(w.prev_move));
-    std::memset(w.excluded_move, 0, sizeof(w.excluded_move));
+    std::fill_n(&w.killers[0][0], MAX_PLY * 2, Move{});
+    std::fill_n(w.prev_move, MAX_PLY, Move{});
+    std::fill_n(w.excluded_move, MAX_PLY, Move{});
     std::memset(w.root_nodes, 0, sizeof(w.root_nodes));
     for (int i = 0; i < MAX_PLY; ++i) {
         w.prev_piece[i] = NO_PIECE;
@@ -1118,17 +1120,18 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
         if (limits.movetime_ms > 0) {
             time_managed_ = true;
             fixed_movetime_ = true;
-            hard_limit_ms_ = std::max<int64_t>(5, limits.movetime_ms - 10);
+            hard_limit_ms_ = std::max<int64_t>(1, limits.movetime_ms - move_overhead_ms_);
             soft_limit_ms_ = hard_limit_ms_;
         } else {
             int64_t my_time = (board.side() == WHITE) ? limits.wtime_ms : limits.btime_ms;
             int64_t my_inc  = (board.side() == WHITE) ? limits.winc_ms  : limits.binc_ms;
             if (my_time > 0) {
                 time_managed_ = true;
+                int64_t avail = std::max<int64_t>(1, my_time - move_overhead_ms_);
                 int mtg = limits.movestogo > 0 ? limits.movestogo : 30;
-                int64_t base = my_time / mtg + (my_inc * 3) / 4;
-                soft_limit_ms_ = std::max<int64_t>(10, std::min(base, my_time / 3));
-                hard_limit_ms_ = std::max<int64_t>(15, std::min(base * 2, (my_time * 3) / 4));
+                int64_t base = avail / mtg + (my_inc * 3) / 4;
+                soft_limit_ms_ = std::clamp(base, int64_t{1}, std::max<int64_t>(1, avail / 3));
+                hard_limit_ms_ = std::clamp(base * 2, soft_limit_ms_, std::max<int64_t>(1, (avail * 3) / 4));
             }
         }
     }

@@ -1,5 +1,26 @@
 CXX      := g++
-CXXFLAGS := -std=c++17 -O3 -pthread -Wall -Wextra -Wpedantic -Iinclude
+NATIVE   ?= 1
+LTO      ?= 1
+UNAME_M  := $(shell uname -m)
+
+ARCH_FLAGS :=
+ifeq ($(NATIVE),1)
+  ifeq ($(UNAME_M),arm64)
+    ARCH_FLAGS := -mcpu=native
+  else ifeq ($(UNAME_M),aarch64)
+    ARCH_FLAGS := -mcpu=native
+  else
+    ARCH_FLAGS := -march=native
+  endif
+endif
+
+LTO_FLAGS :=
+ifeq ($(LTO),1)
+  LTO_FLAGS := -flto
+endif
+
+CXXFLAGS := -std=c++17 -O3 $(ARCH_FLAGS) $(LTO_FLAGS) -pthread -Wall -Wextra -Wpedantic -Iinclude
+LDFLAGS  := $(LTO_FLAGS) -pthread
 TARGET       := aegis-chess
 TEST_BIN     := aegis-tests
 TUNER_BIN    := aegis-tuner

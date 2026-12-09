@@ -27,7 +27,7 @@ private:
     void handle_position(const std::string& args);
     void handle_go(const std::string& args);
     void handle_setoption(const std::string& args);
-    void handle_bench();
+    void handle_bench(int depth = 12);
     bool apply_uci_move(const std::string& move_str);
 };
 

@@ -45,6 +45,8 @@ public:
     void set_tb_probe_depth(int d) { tb_probe_depth_ = (d < 1 ? 1 : (d > 64 ? 64 : d)); }
     void set_fifty_move_rule(bool enable) { fifty_move_rule_ = enable; }
     bool fifty_move_rule() const { return fifty_move_rule_; }
+    void set_move_overhead(int64_t ms) { move_overhead_ms_ = (ms < 0 ? 0 : (ms > 5000 ? 5000 : ms)); }
+    int64_t move_overhead() const { return move_overhead_ms_; }
     void stop() { stop_.store(true, std::memory_order_relaxed); }
 
     SearchResult search(Board& board, const SearchLimits& limits);
@@ -84,6 +86,7 @@ private:
     int num_threads_ = 1;
     int tb_probe_depth_ = 1;
     bool fifty_move_rule_ = true;
+    int64_t move_overhead_ms_ = 10;
     std::vector<std::unique_ptr<Worker>> workers_;
 
     uint64_t max_nodes_ = 0;

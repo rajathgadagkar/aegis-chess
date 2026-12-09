@@ -1,7 +1,12 @@
 aegis-chess
 aegis-tests
 aegis-tuner
+aegis-nnue-trainer
 build/
+tools/bin/
+books/
+sprt_games/
+*.pgn
 *.o
 *.dSYM/
 .DS_Store

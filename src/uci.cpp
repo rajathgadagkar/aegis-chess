@@ -185,18 +185,56 @@ void UCIEngine::handle_setoption(const std::string& args) {
         searcher_.set_fifty_move_rule(en);
         tb::set_rule50(en);
         searcher_.clear_tt();
+    } else if (name == "MoveOverhead" && !value.empty()) {
+        searcher_.set_move_overhead(std::clamp(std::stoi(value), 0, 5000));
     }
 }
 
-void UCIEngine::handle_bench() {
+void UCIEngine::handle_bench(int depth) {
     static const std::vector<std::string> BENCH_FENS = {
-        Board::STARTPOS_FEN,
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
         "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
         "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
         "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
-        "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8"
+        "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+        "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+        "r2qkb1r/1ppp1ppp/p1n2n2/4p3/B3P1b1/5N2/PPPP1PPP/RNBQ1RK1 w kq - 2 5",
+        "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQK2R b KQkq - 0 5",
+        "r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 4 7",
+        "rnbqkb1r/pp2pppp/3p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R b KQkq - 0 5",
+        "r2q1rk1/1b1nbppp/p2ppn2/1p4B1/3NP3/2N2Q2/PPP2PPP/2KR1B1R w - - 4 11",
+        "r1bq1rk1/pp2ppbp/2np1np1/8/3NP3/2N1BP2/PPPQ2PP/R3KB1R w KQ - 2 9",
+        "r2qk2r/ppp2ppp/2n1bn2/2bpp3/4P3/1BP2N2/PP1P1PPP/RNBQ1RK1 w kq - 0 7",
+        "r1b2rk1/2q1bppp/p2ppn2/1p4B1/3NPP2/2N2Q2/PPP3PP/R4RK1 w - - 0 12",
+        "2r2rk1/1bqnbpp1/1p1ppn1p/p7/2PP4/1PN1PN2/PBQ2PPP/2RR2K1 w - - 0 14",
+        "r4rk1/pbpnqppp/1p2pn2/3p4/2PP4/2NBPN2/PP3PPP/R1BQ1RK1 w - - 0 9",
+        "2rr2k1/1p1nbppp/p2ppn2/q7/3NP3/2N1B3/PPPQ1PPP/2KR1B1R w - - 4 13",
+        "r1b1k2r/pp1n1ppp/2pbpn2/q7/2PP4/2N2NP1/PP2PPBP/R1BQ1RK1 b kq - 2 8",
+        "r2q1rk1/pp2bppp/2n1bn2/3p4/3P4/2NBPN2/PP3PPP/R1BQ1RK1 w - - 4 10",
+        "3r2k1/pp1b1ppp/1qn1p3/3pP3/3P4/P2B1N2/1P2QPPP/2R2RK1 w - - 3 18",
+        "r3r1k1/pp1n1ppp/2pb1q2/3p4/3P4/2NB1N2/PPQ2PPP/R3R1K1 w - - 2 14",
+        "2r1r1k1/1p1q1ppp/p2p1n2/3Pp3/1P2P3/P1N2Q2/5PPP/2R1R1K1 w - - 0 21",
+        "r2q1rk1/1p1bbppp/p1np1n2/4p3/4P3/1NN1BP2/PPPQ2PP/2KR1B1R w - - 2 11",
+        "r1b2rk1/pp1nqppp/2p1pn2/3p4/2PP4/2N1PN2/PP2BPPP/R1BQ1RK1 w - - 0 9",
+        "2r2rk1/pp2bppp/1qn1pn2/3p4/3P4/1PN1PN2/PB2BPPP/2RQ1RK1 w - - 4 13",
+        "r4rk1/1bq1bppp/p1nppn2/1p6/3NP3/1BN1BP2/PPPQ2PP/R4RK1 w - - 2 12",
+        "1r3rk1/2q2ppp/p2pb3/2p1p3/2P1P3/2NPB3/PPQ2PPP/R4RK1 w - - 0 16",
+        "3r1rk1/pp3ppp/2n1b3/2qpP3/3P4/2P2N2/PP2QPPP/R3R1K1 w - - 0 17",
+        "r1bq1rk1/1p2bppp/p1n1p3/3pP3/3P4/2NB1N2/PP3PPP/R1BQ1RK1 w - - 0 11",
+        "r2q1rk1/pp1nbppp/2p1pn2/3p2B1/2PP4/2N1PN2/PP2BPPP/R2Q1RK1 w - - 4 10",
+        "4r1k1/1p3ppp/p1n5/3p4/3P4/P1N2P2/1P4PP/4R1K1 w - - 0 25",
+        "8/5pk1/6p1/3p3p/3P3P/5PP1/5K2/8 w - - 0 38",
+        "8/p4pk1/1p4p1/2p4p/2P4P/1P4P1/P4PK1/8 w - - 0 35",
+        "4r3/1p3pkp/p5p1/3p4/3P4/1P2R1P1/P4P1P/6K1 w - - 0 30",
+        "8/1p3k2/p1p2p2/P1P2Pp1/1P4P1/4K3/8/8 w - - 0 42",
+        "2r3k1/5ppp/p3p3/1p1pP3/3P4/P1R2P2/1P4PP/6K1 w - - 0 28",
+        "8/2p2k2/1p1p1p2/pP1P1P2/P3K3/8/8/8 w - - 0 45",
+        "r3k2r/1bqn1ppp/p2ppn2/1p4B1/3NP3/2N2Q2/PPP2PPP/2KR1B1R w kq - 2 11",
+        "r1bqk2r/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R1BQK2R w KQkq - 0 7",
+        "r2qk2r/pp1bbppp/2n1pn2/2pp4/3P4/2P1PN2/PP1NBPPP/R1BQ1RK1 w kq - 2 8"
     };
 
+    int bench_depth = std::clamp(depth, 1, 32);
     searcher_.clear_tt();
     uint64_t total_nodes = 0;
     auto t0 = std::chrono::steady_clock::now();
@@ -204,8 +242,9 @@ void UCIEngine::handle_bench() {
     for (const auto& fen : BENCH_FENS) {
         Board b;
         b.set_fen(fen);
+        searcher_.clear_tt();
         SearchLimits lim;
-        lim.max_depth = 6;
+        lim.max_depth = bench_depth;
         lim.silent = true;
         SearchResult r = searcher_.search(b, lim);
         total_nodes += r.nodes;
@@ -239,6 +278,7 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name SyzygyPath type string default <empty>\n"
                   << "option name SyzygyProbeDepth type spin default 1 min 1 max 64\n"
                   << "option name FiftyMoveRule type check default true\n"
+                  << "option name MoveOverhead type spin default 10 min 0 max 5000\n"
                   << "uciok" << std::endl;
     } else if (cmd == "isready") {
         std::cout << "readyok" << std::endl;
@@ -265,7 +305,10 @@ void UCIEngine::handle_command(const std::string& line) {
         }
         std::cout << "\n";
     } else if (cmd == "bench") {
-        handle_bench();
+        int depth = 12;
+        std::istringstream bss(rest);
+        bss >> depth;
+        handle_bench(depth);
     }
 }
 
