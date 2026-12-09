@@ -98,7 +98,7 @@ void Searcher::check_time(Worker& w) {
 }
 
 int Searcher::raw_eval_unscaled(const Worker& w, const Board& board, int ply) const {
-    return w.use_nnue ? w.nnue_stack.evaluate(board.side(), popcount(board.all_occ()), ply) : evaluate(board);
+    return w.use_nnue ? w.nnue_stack.evaluate(board, ply) : evaluate(board);
 }
 
 int Searcher::scale_eval(const Board& board, int ev) const {

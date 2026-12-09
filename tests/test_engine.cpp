@@ -199,11 +199,12 @@ void test_nnue() {
     }
     net.loaded = true;
 
-    // 1. Incremental accumulator exact equivalence across castling, captures, promotions, EP
+    // 1. Incremental accumulator + Finny table exact equivalence across castling (incl. O-O-O bucket crossing), captures, promotions, EP
     const std::vector<std::string> fens = {
         "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
         "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
-        "rnbqkbnr/ppp1pppp/8/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 2"
+        "rnbqkbnr/ppp1pppp/8/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 2",
+        "8/8/4k3/8/8/4K3/4P3/8 w - - 0 1"
     };
     bool inc_ok = true;
     nnue::AccumulatorStack stack;
@@ -217,13 +218,13 @@ void test_nnue() {
             stack.push_move(b, legal[i], 0, net);
             UndoState u;
             b.make_move(legal[i], u);
-            int inc_eval = stack.evaluate(b.side(), popcount(b.all_occ()), 1, net);
+            int inc_eval = stack.evaluate(b, 1, net);
             int dir_eval = nnue::evaluate_direct(b, net);
             if (inc_eval != dir_eval) inc_ok = false;
             b.unmake_move(legal[i], u);
         }
     }
-    check(inc_ok, "NNUE: Incremental accumulator matches full refresh on all legal moves");
+    check(inc_ok, "NNUE: Incremental accumulator + Finny table matches full refresh on all legal moves");
 
     // 2. Exact perspective color symmetry (mirrored position must yield identical STM eval)
     {
@@ -235,13 +236,13 @@ void test_nnue() {
         check(ew == eb, "NNUE: Perspective symmetry on vertically mirrored position");
     }
 
-    // 2b. Multi-ply lazy accumulator materialization (including null move + normal moves)
+    // 2b. Multi-ply lazy accumulator + Finny king-bucket crossing (O-O-O + null + capture)
     {
         Board b;
         b.set_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1");
         stack.refresh(b, 0, net);
         UndoState u1, u2, u3;
-        Move m1(E1, G1, KING_CASTLE);
+        Move m1(E1, C1, QUEEN_CASTLE); // crosses White king bucket 0 -> 1
         stack.push_move(b, m1, 0, net);
         b.make_move(m1, u1);
         stack.push_null(1);
@@ -249,12 +250,12 @@ void test_nnue() {
         Move m3(D5, E6, CAPTURE);
         stack.push_move(b, m3, 2, net);
         b.make_move(m3, u3);
-        int lazy_ev = stack.evaluate(b.side(), popcount(b.all_occ()), 3, net);
+        int lazy_ev = stack.evaluate(b, 3, net);
         int dir_ev = nnue::evaluate_direct(b, net);
-        check(lazy_ev == dir_ev, "NNUE: Multi-ply lazy accumulator + null move matches direct eval");
+        check(lazy_ev == dir_ev, "NNUE: Multi-ply lazy accumulator + Finny bucket crossing matches direct eval");
     }
 
-    // 3. Binary AEGISNN2 save/load round-trip
+    // 3. Binary AEGISNN3 save/load round-trip
     {
         const std::string tmp_path = "/tmp/aegis_test_net.nnue";
         bool saved = nnue::save_network(tmp_path, net);
@@ -263,7 +264,7 @@ void test_nnue() {
         sp.set_fen(Board::STARTPOS_FEN);
         bool match = loaded && (nnue::evaluate_direct(sp, net) == nnue::evaluate_direct(sp));
         std::remove(tmp_path.c_str());
-        check(match, "NNUE: Binary AEGISNN2 save/load round-trip matches exact eval");
+        check(match, "NNUE: Binary AEGISNN3 save/load round-trip matches exact eval");
     }
 }
 
