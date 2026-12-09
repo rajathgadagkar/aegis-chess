@@ -6,6 +6,7 @@ aegis-nnue-trainer
 build/
 tools/bin/
 books/
+data/
 sprt_games/
 spsa_state.json
 config.json

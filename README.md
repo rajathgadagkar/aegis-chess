@@ -33,6 +33,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v3.0.0` | **NNUE v3 (`AEGISNN2`)**: **`(768 -> 256)x2 -> 8` SCReLU** with **8 Material-Phase Output Buckets**, **2x-Unrolled ARM NEON SIMD** (`~2.05M nps` zero-overhead width doubling), **Backward-Compatible `AEGISNN1` Loader**, and **Residual-Expanded Trainer** (`994k` depth-6 `v2.9.0` self-play positions, `networks/aegis-v3.nnue`, `393 KB`) | `21,785` NNUE (`2.18M nps`) | **+61.4 Elo** (`+18 =11 -11`, `58.8%`) |
 | `v3.1.0` | **King-Bucketed NNUE v4 (`AEGISNN3`)**: **Horizontally-Mirrored `(4x768 -> 256)x2 -> 8` SCReLU**, **Per-Worker Finny Tables** (`2x8` cached bucket/mirror accumulators, `3.03M nps` bench, d20 in `1,373 ms`), **Factorized Shared+Residual Trainer** (`1.48M` depth-6 `v3.0.0` self-play positions, `networks/aegis-v4.nnue`, `1.5 MB`), and **Web Studio `v3.1.0`** | `21,217` NNUE (`3.03M nps`) | **+70.4 Elo** (`+16 =16 -8`, `60.0%`) |
 | `v3.2.0` | **Aegis Strength Lab & Automated SPSA Search Tuning**: **`fastchess` SPRT Harness** (`scripts/sprt.sh` with `OwnBook=false`, `8moves_v3.pgn`, STC/LTC & gainer/simplify presets), **40-Position Depth-12 `bench`**, **22-Parameter SPSA Search Tuner** (`include/search_params.hpp`, `make tune`, `scripts/spsa.py`, 60 iters / 720 games), **`MoveOverhead` UCI Option** (`25 ms` default + 1024-node time checks), **Native CPU + LTO Build Flags**, **Stockfish Gauntlet Script** (`scripts/gauntlet.sh`), and **Leak-Free Game-Level NNUE Validation Split + `--nodes` Datagen** | `5,910,870` (40 pos, d12, `2.84M nps`) | **+17.4 ± 29.2 Elo** (`fastchess` 200g `4+0.04`: `+48 =114 -38`, `87.9%` LOS) |
+| `v3.3.0` | **NNUE Gen 5 (`networks/aegis-v5.nnue`, Stockfish 19 Teacher Distillation)**: **1.56M Stockfish-19-Relabeled Quiet Positions** (`tools/relabel_sf.py`, `300–500` SF19 nodes/pos), **Warm-Start Teacher Fine-Tuning** from `aegis-v4.nnue` (25 epochs, `wdl=0.05`, leak-free game-level val MSE `0.009270 -> 0.006501`), **Fixed-Node SPRT Mode** (`--nodes`), and **Web Studio `v3.3.0`** (13 Categorized + Custom Time Controls, Live Accuracy %, Auto-Replay, `.pgn` Export, Shortcuts Modal) | `5,682,107` (40 pos, d12, `2.97M nps`, `-3.9%` nodes) | **+85.0 ± 39.6 Elo** (`fastchess` 200g `20k` nodes: `+97 =54 -49`, `62.0%`, `100.0%` LOS) |
 
 ## Engine Architecture
 
@@ -138,7 +139,7 @@ make nnue-trainer
 ./aegis-nnue-trainer --load-bin data/gen5.bin --resume networks/aegis-v4.nnue --epochs 20 --lr 0.0005 --wdl 0.25 --out networks/aegis-v5.nnue
 ```
 
-## Web Playground & Analysis Studio (`v3.2.0`)
+## Web Playground & Analysis Studio (`v3.3.0`)
 
 The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featuring:
 - **Expanded & Custom Time Controls with Low-Time Precision**: Categorized presets across **UltraBullet (`0.5+0`)**, **Bullet (`1+0`, `1+1`, `2+1`)**, **Blitz (`3+0`, `3+2`, `5+0`, `5+3`)**, **Rapid (`10+0`, `10+5`, `15+10`)**, and **Classical (`30+0`, `30+20`)**, plus a persistent **Custom Time Control** (`Minutes` + `Increment`), **tenths-of-a-second countdown under 10s**, low-time pulse highlight, and **Pause / Resume (`Space`)**.
@@ -174,7 +175,8 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] NNUE v3 (`AEGISNN2`): `(768 -> 256)x2 -> 8` SCReLU with 8 Material-Phase Output Buckets, 2x-Unrolled NEON SIMD, and 994k Depth-6 Self-Play Residual Training (`+61.4 Elo` over v2.9.0)
 - [x] King-Bucketed NNUE v4 (`AEGISNN3`): Horizontally-Mirrored `(4x768 -> 256)x2 -> 8` SCReLU with Per-Worker Finny Tables & Factorized 1.48M Depth-6 Self-Play Training (`+70.4 Elo` over v3.0.0)
 - [x] Aegis Strength Lab (`fastchess` SPRT, 40-pos d12 `bench`, `MoveOverhead`, native+LTO builds), 22-parameter automated SPSA search tuning (`+17.4 ± 29.2 Elo`, 200g `4+0.04`), and leak-free game-level NNUE validation splitting + `--nodes` datagen (`v3.2.0`)
-- [ ] Scaled-Up `(8x768 -> 512)x2 -> 8` NNUE on 5M–10M+ fixed-node / teacher-labeled multi-gen positions
+- [x] NNUE Gen 5 (`networks/aegis-v5.nnue`): Stockfish 19 Teacher Distillation across 1.56M quiet positions (`tools/relabel_sf.py`, `+85.0 ± 39.6 Elo`, 200g fixed-node `fastchess`, `100.0%` LOS) & Web Studio `v3.3.0`
+- [ ] Scaled-Up `(8x768 -> 512)x2 -> 8` NNUE on 5M–10M+ Stockfish-19 teacher-labeled positions & deeper 200+ iter SPSA pass calibrated to `aegis-v5.nnue`
 - [ ] 6-piece Syzygy WDL/DTZ disk probing & full Polyglot Zobrist book compatibility
 
 ## License
