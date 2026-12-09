@@ -6,11 +6,12 @@
   <title>AegisChess — Play & Analysis Studio</title>
   <style>
     :root {
-      --bg: #0b1120;
-      --surface: #111827;
-      --panel: #161f32;
-      --border: #263248;
-      --text: #e2e8f0;
+      --bg: #070d1a;
+      --surface: #0f172a;
+      --panel: rgba(20, 30, 50, 0.92);
+      --border: #24324a;
+      --border-strong: #334768;
+      --text: #f1f5f9;
       --muted: #94a3b8;
       --accent: #38bdf8;
       --accent-hover: #0ea5e9;
@@ -145,18 +146,26 @@
     .mat-diff { margin-left: 6px; color: var(--accent); }
     .clock-pill {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
       font-weight: 700;
-      font-size: 0.86rem;
-      padding: 3px 8px;
-      border-radius: 6px;
+      font-size: 0.9rem;
+      padding: 4px 10px;
+      border-radius: 7px;
       background: var(--surface);
       border: 1px solid var(--border);
       color: var(--muted);
-      min-width: 56px;
+      min-width: 66px;
       text-align: center;
+      transition: border-color 0.2s, background 0.2s, color 0.2s;
     }
-    .clock-pill.active { color: #f8fafc; border-color: var(--accent); background: rgba(2, 132, 199, 0.2); }
-    .clock-pill.low { color: #fca5a5; border-color: #ef4444; background: rgba(239, 68, 68, 0.2); }
+    .clock-pill.active { color: #f8fafc; border-color: var(--accent); background: rgba(2, 132, 199, 0.22); box-shadow: 0 0 12px rgba(56, 189, 248, 0.18); }
+    .clock-pill.paused { color: #fde68a; border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.14); }
+    .clock-pill.low { color: #fca5a5; border-color: #ef4444; background: rgba(239, 68, 68, 0.22); }
+    .clock-pill.low.active { animation: clockPulse 1s ease-in-out infinite; }
+    @keyframes clockPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.45); }
+      50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0); }
+    }
 
     .board-row { display: flex; gap: 10px; align-items: stretch; }
     .eval-bar {
@@ -250,12 +259,14 @@
 
     .sidebar {
       background: var(--panel);
+      backdrop-filter: blur(12px);
       border: 1px solid var(--border);
-      border-radius: 10px;
+      border-radius: 12px;
       padding: 15px;
       display: flex;
       flex-direction: column;
       gap: 11px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.04);
     }
     .status-banner {
       padding: 9px 12px; border-radius: 8px; background: var(--surface);
@@ -347,16 +358,62 @@
     .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .field { display: flex; flex-direction: column; gap: 4px; }
     .field label { font-size: 0.7rem; color: var(--muted); font-weight: 600; }
-    select, button, input[type="text"], textarea {
+    select, button, input[type="text"], input[type="number"], textarea {
       background: var(--surface); color: var(--text); border: 1px solid var(--border);
       border-radius: 7px; padding: 7px 9px; font-size: 0.82rem; font-family: inherit;
     }
-    button { cursor: pointer; font-weight: 500; transition: border-color 0.15s, background 0.15s; }
-    button:hover { border-color: var(--accent); }
-    button.primary { background: #0284c7; border-color: #0284c7; color: #fff; font-weight: 600; }
-    button.primary:hover { background: var(--accent-hover); }
+    button { cursor: pointer; font-weight: 500; transition: border-color 0.15s, background 0.15s, transform 0.08s; }
+    button:active:not(:disabled) { transform: translateY(1px); }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button.primary { background: linear-gradient(135deg, #0284c7, #0369a1); border-color: #0284c7; color: #fff; font-weight: 600; }
+    button.primary:hover:not(:disabled) { background: linear-gradient(135deg, #0ea5e9, #0284c7); }
     .btn-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-    .nav-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .nav-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+    .custom-tc-row {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 6px;
+      align-items: end;
+      padding: 8px 9px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+    }
+    .custom-tc-row input[type="number"] { width: 100%; font-variant-numeric: tabular-nums; padding: 6px 8px; }
+    .accuracy-strip {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      border-top: 1px solid var(--border);
+      padding-top: 7px;
+      font-family: inherit;
+    }
+    .acc-card {
+      background: rgba(11, 18, 32, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.72rem;
+    }
+    .acc-side { color: var(--muted); font-weight: 600; }
+    .acc-val { color: #f8fafc; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+    .acc-counts { font-size: 0.66rem; color: var(--muted); margin-left: 4px; }
+    .icon-btn {
+      width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+      font-weight: 700; border-radius: 8px;
+    }
+    .shortcuts-grid {
+      display: grid; grid-template-columns: auto 1fr; gap: 6px 14px;
+      font-size: 0.82rem; margin: 10px 0 14px; align-items: center;
+    }
+    .shortcuts-grid kbd {
+      background: var(--surface); border: 1px solid var(--border-strong); border-radius: 5px;
+      padding: 2px 7px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; text-align: center;
+    }
     .hidden { display: none !important; }
 
     .moves-box {
@@ -411,6 +468,7 @@
         <button id="tabPlay" class="tab-btn active" role="tab" aria-selected="true">Play</button>
         <button id="tabAnalysis" class="tab-btn" role="tab" aria-selected="false">Analysis</button>
       </div>
+      <button id="shortcutsBtn" class="icon-btn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
     </div>
   </header>
 
@@ -459,6 +517,7 @@
         <span id="statusText">White to move</span>
         <div class="status-actions">
           <span id="thinkingPill" class="thinking-pill">Searching...</span>
+          <button id="pauseClockBtn" class="move-now-btn hidden" title="Pause/Resume clock (Space)">Pause</button>
           <button id="moveNowBtn" class="move-now-btn hidden" title="Play current best move immediately">Move Now</button>
         </div>
       </div>
@@ -494,6 +553,10 @@
           <div class="eval-graph-label"><span>EVALUATION GRAPH</span><span>Click ply to jump</span></div>
           <svg id="evalGraphSvg" viewBox="0 0 320 54" preserveAspectRatio="none"></svg>
         </div>
+        <div id="accuracyStrip" class="accuracy-strip">
+          <div class="acc-card"><span class="acc-side">White Acc</span><span><span id="accWhite" class="acc-val">—</span><span id="accWhiteCounts" class="acc-counts"></span></span></div>
+          <div class="acc-card"><span class="acc-side">Black Acc</span><span><span id="accBlack" class="acc-val">—</span><span id="accBlackCounts" class="acc-counts"></span></span></div>
+        </div>
       </div>
 
       <div id="playControls" class="form-grid">
@@ -519,9 +582,28 @@
           <label for="clockSelect">Time Control</label>
           <select id="clockSelect">
             <option value="0|0" selected>Unlimited</option>
-            <option value="60|0">Bullet 1+0</option>
-            <option value="180|2">Blitz 3+2</option>
-            <option value="600|0">Rapid 10+0</option>
+            <optgroup label="Bullet">
+              <option value="30|0">UltraBullet 0.5+0</option>
+              <option value="60|0">Bullet 1+0</option>
+              <option value="60|1">Bullet 1+1</option>
+              <option value="120|1">Bullet 2+1</option>
+            </optgroup>
+            <optgroup label="Blitz">
+              <option value="180|0">Blitz 3+0</option>
+              <option value="180|2">Blitz 3+2</option>
+              <option value="300|0">Blitz 5+0</option>
+              <option value="300|3">Blitz 5+3</option>
+            </optgroup>
+            <optgroup label="Rapid">
+              <option value="600|0">Rapid 10+0</option>
+              <option value="600|5">Rapid 10+5</option>
+              <option value="900|10">Rapid 15+10</option>
+            </optgroup>
+            <optgroup label="Classical">
+              <option value="1800|0">Classical 30+0</option>
+              <option value="1800|20">Classical 30+20</option>
+            </optgroup>
+            <option value="custom">Custom...</option>
           </select>
         </div>
         <div class="field">
@@ -530,6 +612,17 @@
             <option value="1" selected>Engine Book: On</option>
             <option value="0">Engine Book: Off</option>
           </select>
+        </div>
+        <div id="customClockRow" class="custom-tc-row hidden">
+          <div class="field">
+            <label for="customMinInput">Minutes</label>
+            <input id="customMinInput" type="number" min="0.25" max="180" step="0.25" value="5" />
+          </div>
+          <div class="field">
+            <label for="customIncInput">Increment (s)</label>
+            <input id="customIncInput" type="number" min="0" max="60" step="1" value="3" />
+          </div>
+          <button id="applyCustomClockBtn" class="primary">Apply</button>
         </div>
       </div>
 
@@ -543,6 +636,7 @@
         <div class="nav-grid">
           <button id="navStartBtn" title="Start of game (Home)">|&lt;</button>
           <button id="navPrevBtn" title="Previous move (Left Arrow)">&lt;</button>
+          <button id="autoPlayBtn" title="Auto-replay moves (Space)">&#9654;</button>
           <button id="navNextBtn" title="Next move (Right Arrow)">&gt;</button>
           <button id="navEndBtn" title="Latest move (End)">&gt;|</button>
         </div>
@@ -565,6 +659,7 @@
         <button id="flipBtn">Flip</button>
         <button id="resignBtn" class="danger">Resign</button>
         <button id="pgnBtn">Copy PGN</button>
+        <button id="downloadPgnBtn">Export .pgn</button>
         <button id="importPgnBtn">Import PGN</button>
         <button id="soundBtn">Sound: On</button>
         <button id="hintBtn" class="hidden">Hint</button>
@@ -595,6 +690,26 @@
       <div class="pgn-modal-actions">
         <button id="importPgnCancelBtn">Cancel</button>
         <button id="importPgnConfirmBtn" class="primary">Load PGN</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="shortcutsModal" class="modal-backdrop">
+    <div class="pgn-modal">
+      <h3>Keyboard Shortcuts</h3>
+      <div class="shortcuts-grid">
+        <kbd>← / →</kbd><span>Step backward / forward</span>
+        <kbd>Home / End</kbd><span>Jump to start / latest ply</span>
+        <kbd>Space</kbd><span>Pause/Resume clock (Play) · Auto-replay (Analysis)</span>
+        <kbd>F</kbd><span>Flip board orientation</span>
+        <kbd>Z</kbd><span>Undo last move</span>
+        <kbd>N</kbd><span>Start new game</span>
+        <kbd>H</kbd><span>Show engine hint (when eval visible)</span>
+        <kbd>Esc</kbd><span>Cancel premove or close dialog</span>
+        <kbd>?</kbd><span>Toggle this shortcuts dialog</span>
+      </div>
+      <div class="pgn-modal-actions">
+        <button id="closeShortcutsBtn" class="primary">Close</button>
       </div>
     </div>
   </div>

@@ -436,13 +436,15 @@
   let drawClaimedReason = null;
   let dismissedDrawPly = -1;
 
-  // ---- Clocks State ----
+  // ---- Clocks & Replay State ----
   let clockBaseSec = 0;
   let clockIncSec = 0;
   let whiteMs = 0;
   let blackMs = 0;
   let clockLastTick = 0;
   let clockTimer = null;
+  let clockPaused = false;
+  let autoPlayTimer = null;
 
   const curEntry = () => timeline[viewPly];
   const curState = () => curEntry().state;
@@ -476,6 +478,20 @@
   const statusText = document.getElementById("statusText");
   const thinkingPill = document.getElementById("thinkingPill");
   const moveNowBtn = document.getElementById("moveNowBtn");
+  const pauseClockBtn = document.getElementById("pauseClockBtn");
+  const autoPlayBtn = document.getElementById("autoPlayBtn");
+  const downloadPgnBtn = document.getElementById("downloadPgnBtn");
+  const shortcutsBtn = document.getElementById("shortcutsBtn");
+  const shortcutsModal = document.getElementById("shortcutsModal");
+  const closeShortcutsBtn = document.getElementById("closeShortcutsBtn");
+  const customClockRow = document.getElementById("customClockRow");
+  const customMinInput = document.getElementById("customMinInput");
+  const customIncInput = document.getElementById("customIncInput");
+  const applyCustomClockBtn = document.getElementById("applyCustomClockBtn");
+  const accWhiteEl = document.getElementById("accWhite");
+  const accBlackEl = document.getElementById("accBlack");
+  const accWhiteCountsEl = document.getElementById("accWhiteCounts");
+  const accBlackCountsEl = document.getElementById("accBlackCounts");
   const drawPromptBar = document.getElementById("drawPromptBar");
   const drawPromptText = document.getElementById("drawPromptText");
   const claimDrawBtn = document.getElementById("claimDrawBtn");
@@ -500,19 +516,34 @@
   const pgnModal = document.getElementById("pgnModal");
   const pgnInput = document.getElementById("pgnInput");
 
-  // Restore saved theme & sound
+  // Restore saved theme, sound & custom time control
   const savedTheme = localStorage.getItem("aegis_theme") || "walnut";
   document.documentElement.setAttribute("data-theme", savedTheme);
   themeSelect.value = savedTheme;
   soundBtn.textContent = `Sound: ${soundEnabled ? "On" : "Off"}`;
   premoveToggle.checked = premoveEnabled;
+  const savedCustomMin = localStorage.getItem("aegis_custom_min");
+  const savedCustomInc = localStorage.getItem("aegis_custom_inc");
+  if (savedCustomMin) customMinInput.value = savedCustomMin;
+  if (savedCustomInc) customIncInput.value = savedCustomInc;
+  const savedTc = localStorage.getItem("aegis_tc");
+  if (savedTc && Array.from(clockSelect.options).some(o => o.value === savedTc)) {
+    clockSelect.value = savedTc;
+  }
+  customClockRow.classList.toggle("hidden", clockSelect.value !== "custom");
 
   function evalVisible() {
     return activeTab === "analysis" || showEvalInPlay;
   }
 
   function formatClock(ms) {
-    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const clamped = Math.max(0, ms);
+    if (clamped < 10000) {
+      const secs = Math.floor(clamped / 1000);
+      const tenths = Math.floor((clamped % 1000) / 100);
+      return `0:0${secs}.${tenths}`;
+    }
+    const totalSec = Math.ceil(clamped / 1000);
     const m = Math.floor(totalSec / 60);
     const s = totalSec % 60;
     return `${m}:${s < 10 ? "0" : ""}${s}`;
@@ -522,21 +553,99 @@
     const show = activeTab === "play" && clockBaseSec > 0;
     topClock.classList.toggle("hidden", !show);
     botClock.classList.toggle("hidden", !show);
+    pauseClockBtn.classList.toggle("hidden", !show || gameOver || timeline.length <= 1);
+    pauseClockBtn.textContent = clockPaused ? "Resume" : "Pause";
     if (!show) return;
 
     const topIsBlack = !flipped;
     const topMs = topIsBlack ? blackMs : whiteMs;
     const botMs = topIsBlack ? whiteMs : blackMs;
     const turn = curState().turn;
-    const topActive = !gameOver && turn === (topIsBlack ? "b" : "w");
-    const botActive = !gameOver && turn === (topIsBlack ? "w" : "b");
+    const topActive = !gameOver && !clockPaused && turn === (topIsBlack ? "b" : "w");
+    const botActive = !gameOver && !clockPaused && turn === (topIsBlack ? "w" : "b");
 
     topClock.textContent = formatClock(topMs);
     botClock.textContent = formatClock(botMs);
     topClock.classList.toggle("active", topActive);
     botClock.classList.toggle("active", botActive);
-    topClock.classList.toggle("low", topMs <= 20000);
-    botClock.classList.toggle("low", botMs <= 20000);
+    topClock.classList.toggle("paused", clockPaused && !gameOver);
+    botClock.classList.toggle("paused", clockPaused && !gameOver);
+    topClock.classList.toggle("low", topMs <= 15000);
+    botClock.classList.toggle("low", botMs <= 15000);
+  }
+
+  function stopAutoPlay() {
+    if (autoPlayTimer) {
+      clearInterval(autoPlayTimer);
+      autoPlayTimer = null;
+    }
+    if (autoPlayBtn) autoPlayBtn.innerHTML = "&#9654;";
+  }
+
+  function toggleAutoPlay() {
+    if (activeTab !== "analysis" || timeline.length <= 1) return;
+    if (autoPlayTimer) {
+      stopAutoPlay();
+      return;
+    }
+    if (viewPly >= timeline.length - 1) jumpToPly(0);
+    autoPlayBtn.innerHTML = "&#9208;";
+    autoPlayTimer = setInterval(() => {
+      if (activeTab !== "analysis" || viewPly >= timeline.length - 1) {
+        stopAutoPlay();
+        return;
+      }
+      jumpToPly(viewPly + 1);
+    }, 850);
+  }
+
+  function togglePauseClock() {
+    if (activeTab !== "play" || clockBaseSec <= 0 || gameOver || timeline.length <= 1) return;
+    clockPaused = !clockPaused;
+    if (clockPaused) {
+      stopClock();
+    } else {
+      startClockIfNeeded();
+    }
+    renderClocks();
+  }
+
+  function renderAccuracy() {
+    if (!evalVisible()) return;
+    const stats = {
+      w: { cplSum: 0, count: 0, inacc: 0, mist: 0, blund: 0 },
+      b: { cplSum: 0, count: 0, inacc: 0, mist: 0, blund: 0 }
+    };
+    for (let ply = 1; ply < timeline.length; ply++) {
+      const prevCp = timeline[ply - 1]?.evalCp;
+      const curCp = timeline[ply]?.evalCp;
+      if (prevCp == null || curCp == null) continue;
+      if (Math.abs(prevCp) > 15000 || Math.abs(curCp) > 15000) continue;
+      const side = (ply % 2) === 1 ? "w" : "b";
+      const drop = Math.max(0, side === "w" ? (prevCp - curCp) : (curCp - prevCp));
+      const s = stats[side];
+      s.cplSum += Math.min(drop, 500);
+      s.count++;
+      if (drop >= 250) s.blund++;
+      else if (drop >= 120) s.mist++;
+      else if (drop >= 60) s.inacc++;
+    }
+    const fmt = (s) => {
+      if (s.count === 0) return { acc: "—", cnt: "" };
+      const avg = s.cplSum / s.count;
+      const acc = Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * avg) - 3.1669));
+      const parts = [];
+      if (s.blund) parts.push(`${s.blund}??`);
+      if (s.mist) parts.push(`${s.mist}?`);
+      if (s.inacc) parts.push(`${s.inacc}?!`);
+      return { acc: `${acc.toFixed(1)}%`, cnt: parts.length ? ` (${parts.join(" ")})` : "" };
+    };
+    const w = fmt(stats.w);
+    const b = fmt(stats.b);
+    accWhiteEl.textContent = w.acc;
+    accWhiteCountsEl.textContent = w.cnt;
+    accBlackEl.textContent = b.acc;
+    accBlackCountsEl.textContent = b.cnt;
   }
 
   function stopClock() {
@@ -548,7 +657,7 @@
 
   function startClockIfNeeded() {
     stopClock();
-    if (activeTab !== "play" || clockBaseSec <= 0 || gameOver || timeline.length <= 1) return;
+    if (activeTab !== "play" || clockBaseSec <= 0 || gameOver || clockPaused || timeline.length <= 1) return;
     clockLastTick = performance.now();
     clockTimer = setInterval(() => {
       if (activeTab !== "play" || gameOver || clockBaseSec <= 0) { stopClock(); return; }
@@ -892,6 +1001,7 @@
     renderArrow();
     renderUserArrows();
     renderEvalGraph();
+    renderAccuracy();
   }
 
   function clearPremove() {
@@ -901,7 +1011,7 @@
   }
 
   function canHumanMove() {
-    if (gameOver) return false;
+    if (gameOver || clockPaused) return false;
     if (activeTab === "analysis") return true;
     if (!isAtLatest() || playMode === "ai" || pendingPurpose === "play") return false;
     return curState().turn === playMode;
@@ -1363,6 +1473,7 @@
     cancelSearch();
     clearPremove();
     stopClock();
+    stopAutoPlay();
     activeTab = nextTab;
     selected = -1;
     legalForSel = [];
@@ -1382,11 +1493,23 @@
   }
 
   function initClockValues() {
-    const [base, inc] = clockSelect.value.split("|").map(x => parseInt(x, 10) || 0);
+    let base = 0;
+    let inc = 0;
+    if (clockSelect.value === "custom") {
+      const mins = Math.max(0.25, Math.min(180, parseFloat(customMinInput.value) || 5));
+      const incVal = Math.max(0, Math.min(60, parseInt(customIncInput.value, 10) || 0));
+      base = Math.round(mins * 60);
+      inc = incVal;
+    } else {
+      const parts = clockSelect.value.split("|").map(x => parseInt(x, 10) || 0);
+      base = parts[0];
+      inc = parts[1];
+    }
     clockBaseSec = base;
     clockIncSec = inc;
     whiteMs = base * 1000;
     blackMs = base * 1000;
+    clockPaused = false;
     timeoutWinner = null;
     resignedWinner = null;
     drawClaimedReason = null;
@@ -1397,6 +1520,7 @@
     cancelSearch();
     clearPremove();
     stopClock();
+    stopAutoPlay();
     const parsed = parseFEN(fen);
     if (!parsed) { statusText.textContent = "Invalid FEN string"; return; }
     initClockValues();
@@ -1508,7 +1632,34 @@
 
   document.getElementById("newGameBtn").addEventListener("click", () => resetGame(START_FEN));
   modeSelect.addEventListener("change", () => { playMode = modeSelect.value; resetGame(START_FEN); });
-  clockSelect.addEventListener("change", () => resetGame(START_FEN));
+  clockSelect.addEventListener("change", () => {
+    const isCustom = clockSelect.value === "custom";
+    customClockRow.classList.toggle("hidden", !isCustom);
+    localStorage.setItem("aegis_tc", clockSelect.value);
+    if (!isCustom) {
+      resetGame(START_FEN);
+    } else {
+      customMinInput.focus();
+    }
+  });
+  applyCustomClockBtn.addEventListener("click", () => {
+    const mins = Math.max(0.25, Math.min(180, parseFloat(customMinInput.value) || 5));
+    const incVal = Math.max(0, Math.min(60, parseInt(customIncInput.value, 10) || 0));
+    customMinInput.value = mins;
+    customIncInput.value = incVal;
+    localStorage.setItem("aegis_custom_min", String(mins));
+    localStorage.setItem("aegis_custom_inc", String(incVal));
+    localStorage.setItem("aegis_tc", "custom");
+    resetGame(START_FEN);
+    statusText.textContent = `Custom clock set: ${mins}m + ${incVal}s`;
+  });
+  pauseClockBtn.addEventListener("click", togglePauseClock);
+  autoPlayBtn.addEventListener("click", toggleAutoPlay);
+  shortcutsBtn.addEventListener("click", () => shortcutsModal.classList.toggle("open"));
+  closeShortcutsBtn.addEventListener("click", () => shortcutsModal.classList.remove("open"));
+  shortcutsModal.addEventListener("click", (e) => {
+    if (e.target === shortcutsModal) shortcutsModal.classList.remove("open");
+  });
   document.getElementById("flipBtn").addEventListener("click", () => { flipped = !flipped; render(); });
   hintBtn.addEventListener("click", () => {
     if (!gameOver && evalVisible() && pendingPurpose !== "play") startEngineSearch("hint");
@@ -1613,8 +1764,23 @@
       pgnModal.classList.remove("open");
       return;
     }
+    if (e.key === "Escape" && shortcutsModal.classList.contains("open")) {
+      shortcutsModal.classList.remove("open");
+      return;
+    }
     if (e.key === "Escape" && promoModal.classList.contains("open")) {
       promoModal.classList.remove("open");
+      return;
+    }
+    if (e.key === "?") {
+      e.preventDefault();
+      shortcutsModal.classList.toggle("open");
+      return;
+    }
+    if (e.key === " ") {
+      e.preventDefault();
+      if (activeTab === "analysis") toggleAutoPlay();
+      else togglePauseClock();
       return;
     }
     const hasMod = e.ctrlKey || e.metaKey || e.altKey;
@@ -1653,14 +1819,49 @@
     }
   });
 
-  document.getElementById("pgnBtn").addEventListener("click", () => {
-    let pgn = "";
+  function buildFullPGN() {
+    const today = new Date().toISOString().slice(0, 10).replace(/-/g, ".");
+    const wName = playMode === "w" ? "You" : "AegisChess";
+    const bName = playMode === "b" ? "You" : "AegisChess";
+    const tcTag = clockBaseSec > 0 ? `${clockBaseSec}+${clockIncSec}` : "-";
+    let resultTag = "*";
+    if (timeoutWinner === "White" || resignedWinner === "White") resultTag = "1-0";
+    else if (timeoutWinner === "Black" || resignedWinner === "Black") resultTag = "0-1";
+    else if (drawClaimedReason) resultTag = "1/2-1/2";
+    let moves = "";
     for (let i = 1; i < timeline.length; i += 2) {
       const n = ((i - 1) >> 1) + 1;
-      pgn += `${n}. ${timeline[i].san}${timeline[i + 1] ? " " + timeline[i + 1].san : ""} `;
+      moves += `${n}. ${timeline[i].san}${timeline[i + 1] ? " " + timeline[i + 1].san : ""} `;
     }
-    if (navigator.clipboard) navigator.clipboard.writeText(pgn.trim());
+    return [
+      `[Event "AegisChess Studio"]`,
+      `[Site "GitHub Pages"]`,
+      `[Date "${today}"]`,
+      `[White "${wName}"]`,
+      `[Black "${bName}"]`,
+      `[TimeControl "${tcTag}"]`,
+      `[Result "${resultTag}"]`,
+      "",
+      `${moves.trim()} ${resultTag}`.trim()
+    ].join("\n");
+  }
+
+  document.getElementById("pgnBtn").addEventListener("click", () => {
+    if (navigator.clipboard) navigator.clipboard.writeText(buildFullPGN());
     statusText.textContent = "PGN copied to clipboard";
+  });
+
+  downloadPgnBtn.addEventListener("click", () => {
+    const blob = new Blob([buildFullPGN() + "\n"], { type: "application/x-chess-pgn" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `aegis-chess-${new Date().toISOString().slice(0, 10)}.pgn`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    statusText.textContent = "Exported game as .pgn";
   });
 
   document.getElementById("importPgnBtn").addEventListener("click", () => {
