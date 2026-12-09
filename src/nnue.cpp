@@ -350,48 +350,52 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
 #if defined(AEGIS_USE_NEON)
     const int16x8_t vzero = vdupq_n_s16(0);
     const int16x8_t vqa   = vdupq_n_s16(QA);
-    int64x2_t acc64_a = vdupq_n_s64(0);
-    int64x2_t acc64_b = vdupq_n_s64(0);
-    int64x2_t acc64_c = vdupq_n_s64(0);
-    int64x2_t acc64_d = vdupq_n_s64(0);
+    int32x4_t acc32_a = vdupq_n_s32(0);
+    int32x4_t acc32_b = vdupq_n_s32(0);
+    int32x4_t acc32_c = vdupq_n_s32(0);
+    int32x4_t acc32_d = vdupq_n_s32(0);
 
     auto screlu_accum = [&](const int16_t* a, const int16_t* w) {
-        for (int i = 0; i < HIDDEN_SIZE; i += 16) {
-            int16x8_t v0  = vminq_s16(vmaxq_s16(vld1q_s16(a + i),     vzero), vqa);
+        for (int i = 0; i < HIDDEN_SIZE; i += 32) {
+            int16x8_t v0  = vminq_s16(vmaxq_s16(vld1q_s16(a + i),      vzero), vqa);
+            int16x8_t v1  = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 8),  vzero), vqa);
+            int16x8_t v2  = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 16), vzero), vqa);
+            int16x8_t v3  = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 24), vzero), vqa);
+
+            uint16x8_t u0 = vreinterpretq_u16_s16(v0);
+            uint16x8_t u1 = vreinterpretq_u16_s16(v1);
+            uint16x8_t u2 = vreinterpretq_u16_s16(v2);
+            uint16x8_t u3 = vreinterpretq_u16_s16(v3);
+
+            int16x8_t s0  = vreinterpretq_s16_u16(vrshrq_n_u16(vmulq_u16(u0, u0), 3));
+            int16x8_t s1  = vreinterpretq_s16_u16(vrshrq_n_u16(vmulq_u16(u1, u1), 3));
+            int16x8_t s2  = vreinterpretq_s16_u16(vrshrq_n_u16(vmulq_u16(u2, u2), 3));
+            int16x8_t s3  = vreinterpretq_s16_u16(vrshrq_n_u16(vmulq_u16(u3, u3), 3));
+
             int16x8_t vw0 = vld1q_s16(w + i);
-            int16x8_t v1  = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 8), vzero), vqa);
             int16x8_t vw1 = vld1q_s16(w + i + 8);
+            int16x8_t vw2 = vld1q_s16(w + i + 16);
+            int16x8_t vw3 = vld1q_s16(w + i + 24);
 
-            int16x4_t v0_lo = vget_low_s16(v0);
-            int16x4_t v0_hi = vget_high_s16(v0);
-            int32x4_t p0_lo = vmull_s16(v0_lo, vget_low_s16(vw0));
-            int32x4_t p0_hi = vmull_s16(v0_hi, vget_high_s16(vw0));
-            int32x4_t v0_32_lo = vmovl_s16(v0_lo);
-            int32x4_t v0_32_hi = vmovl_s16(v0_hi);
-
-            acc64_a = vmlal_s32(acc64_a, vget_low_s32(p0_lo),  vget_low_s32(v0_32_lo));
-            acc64_b = vmlal_s32(acc64_b, vget_high_s32(p0_lo), vget_high_s32(v0_32_lo));
-            acc64_a = vmlal_s32(acc64_a, vget_low_s32(p0_hi),  vget_low_s32(v0_32_hi));
-            acc64_b = vmlal_s32(acc64_b, vget_high_s32(p0_hi), vget_high_s32(v0_32_hi));
-
-            int16x4_t v1_lo = vget_low_s16(v1);
-            int16x4_t v1_hi = vget_high_s16(v1);
-            int32x4_t p1_lo = vmull_s16(v1_lo, vget_low_s16(vw1));
-            int32x4_t p1_hi = vmull_s16(v1_hi, vget_high_s16(vw1));
-            int32x4_t v1_32_lo = vmovl_s16(v1_lo);
-            int32x4_t v1_32_hi = vmovl_s16(v1_hi);
-
-            acc64_c = vmlal_s32(acc64_c, vget_low_s32(p1_lo),  vget_low_s32(v1_32_lo));
-            acc64_d = vmlal_s32(acc64_d, vget_high_s32(p1_lo), vget_high_s32(v1_32_lo));
-            acc64_c = vmlal_s32(acc64_c, vget_low_s32(p1_hi),  vget_low_s32(v1_32_hi));
-            acc64_d = vmlal_s32(acc64_d, vget_high_s32(p1_hi), vget_high_s32(v1_32_hi));
+            acc32_a = vmlal_s16(acc32_a, vget_low_s16(s0),  vget_low_s16(vw0));
+            acc32_b = vmlal_s16(acc32_b, vget_high_s16(s0), vget_high_s16(vw0));
+            acc32_c = vmlal_s16(acc32_c, vget_low_s16(s1),  vget_low_s16(vw1));
+            acc32_d = vmlal_s16(acc32_d, vget_high_s16(s1), vget_high_s16(vw1));
+            acc32_a = vmlal_s16(acc32_a, vget_low_s16(s2),  vget_low_s16(vw2));
+            acc32_b = vmlal_s16(acc32_b, vget_high_s16(s2), vget_high_s16(vw2));
+            acc32_c = vmlal_s16(acc32_c, vget_low_s16(s3),  vget_low_s16(vw3));
+            acc32_d = vmlal_s16(acc32_d, vget_high_s16(s3), vget_high_s16(vw3));
         }
     };
 
     screlu_accum(us, w_us);
     screlu_accum(them, w_them);
-    int64x2_t total = vaddq_s64(vaddq_s64(acc64_a, acc64_b), vaddq_s64(acc64_c, acc64_d));
-    sum = vgetq_lane_s64(total, 0) + vgetq_lane_s64(total, 1);
+    int32x4_t total = vaddq_s32(vaddq_s32(acc32_a, acc32_b), vaddq_s32(acc32_c, acc32_d));
+    int64_t sum32 = static_cast<int64_t>(vgetq_lane_s32(total, 0))
+                  + static_cast<int64_t>(vgetq_lane_s32(total, 1))
+                  + static_cast<int64_t>(vgetq_lane_s32(total, 2))
+                  + static_cast<int64_t>(vgetq_lane_s32(total, 3));
+    sum = sum32 * 8;
 #elif defined(AEGIS_USE_AVX2)
     const __m256i vzero = _mm256_setzero_si256();
     const __m256i vqa   = _mm256_set1_epi16(QA);

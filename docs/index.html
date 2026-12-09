@@ -455,7 +455,7 @@
   <header>
     <div class="brand">
       <h1 style="background:linear-gradient(90deg,#f8fafc,#38bdf8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">AegisChess</h1>
-      <span class="badge">v3.4.0 Studio</span>
+      <span class="badge">v3.4.1 Studio</span>
     </div>
     <div class="header-right">
       <select id="themeSelect" aria-label="Board theme" title="Board Theme">
@@ -603,7 +603,7 @@
               <option value="1800|0">Classical 30+0</option>
               <option value="1800|20">Classical 30+20</option>
             </optgroup>
-            <option value="custom">Custom...</option>
+            <option id="customClockOption" value="custom">Custom...</option>
           </select>
         </div>
         <div class="field">
@@ -616,13 +616,13 @@
         <div id="customClockRow" class="custom-tc-row hidden">
           <div class="field">
             <label for="customMinInput">Minutes</label>
-            <input id="customMinInput" type="number" min="0.25" max="180" step="0.25" value="5" />
+            <input id="customMinInput" type="number" min="0.1" max="180" step="any" value="5" />
           </div>
           <div class="field">
             <label for="customIncInput">Increment (s)</label>
             <input id="customIncInput" type="number" min="0" max="60" step="1" value="3" />
           </div>
-          <button id="applyCustomClockBtn" class="primary">Apply</button>
+          <button id="applyCustomClockBtn" type="button" class="primary">Apply</button>
         </div>
       </div>
 
@@ -714,6 +714,6 @@
     </div>
   </div>
 
-  <script src="./app.js"></script>
+  <script src="./app.js?v=3.4.1"></script>
 </body>
 </html>

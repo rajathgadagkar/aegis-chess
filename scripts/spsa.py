@@ -186,8 +186,8 @@ def main():
             v_plus = int(round(max(p["min"], min(p["max"], p["val"] + c_i * d))))
             v_minus = int(round(max(p["min"], min(p["max"], p["val"] - c_i * d))))
             if v_plus == v_minus:
-                v_plus = int(min(p["max"], v_plus + (1 if d > 0 else 0)))
-                v_minus = int(max(p["min"], v_minus - (1 if d < 0 else 0)))
+                v_plus = int(round(max(p["min"], min(p["max"], p["val"] + d))))
+                v_minus = int(round(max(p["min"], min(p["max"], p["val"] - d))))
             plus_opts[p["name"]] = v_plus
             minus_opts[p["name"]] = v_minus
 

@@ -191,7 +191,7 @@ bool load_bin(const std::string& path, std::vector<Sample>& out) {
                 s.black_m  = static_cast<uint8_t>(nnue::king_mirror_mask(bk, true));
             }
         }
-        s.game_id = static_cast<uint32_t>(i / 64);
+        s.game_id = static_cast<uint32_t>(out.size() / 64);
         out.push_back(s);
     }
     return true;

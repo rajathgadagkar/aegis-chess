@@ -326,7 +326,7 @@
 
   let worker = null;
   function spawnWorker() {
-    const w = new Worker("./engine-worker.js");
+    const w = new Worker("./engine-worker.js?v=3.4.1");
     w.onmessage = handleWorkerMessage;
     return w;
   }
@@ -485,6 +485,7 @@
   const shortcutsModal = document.getElementById("shortcutsModal");
   const closeShortcutsBtn = document.getElementById("closeShortcutsBtn");
   const customClockRow = document.getElementById("customClockRow");
+  const customClockOption = document.getElementById("customClockOption");
   const customMinInput = document.getElementById("customMinInput");
   const customIncInput = document.getElementById("customIncInput");
   const applyCustomClockBtn = document.getElementById("applyCustomClockBtn");
@@ -1492,19 +1493,35 @@
     }
   }
 
+  function readCustomClock() {
+    const rawMins = parseFloat(customMinInput.value);
+    const rawInc = parseInt(customIncInput.value, 10);
+    const mins = Number.isFinite(rawMins) ? Math.max(0.1, Math.min(180, rawMins)) : 5;
+    const incVal = Number.isFinite(rawInc) ? Math.max(0, Math.min(60, rawInc)) : 0;
+    return { mins, incVal };
+  }
+
+  function updateCustomOptionLabel() {
+    if (!customClockOption) return;
+    const { mins, incVal } = readCustomClock();
+    customClockOption.textContent = clockSelect.value === "custom"
+      ? `Custom (${mins}+${incVal})`
+      : "Custom...";
+  }
+
   function initClockValues() {
     let base = 0;
     let inc = 0;
     if (clockSelect.value === "custom") {
-      const mins = Math.max(0.25, Math.min(180, parseFloat(customMinInput.value) || 5));
-      const incVal = Math.max(0, Math.min(60, parseInt(customIncInput.value, 10) || 0));
-      base = Math.round(mins * 60);
+      const { mins, incVal } = readCustomClock();
+      base = Math.max(1, Math.round(mins * 60));
       inc = incVal;
     } else {
       const parts = clockSelect.value.split("|").map(x => parseInt(x, 10) || 0);
       base = parts[0];
       inc = parts[1];
     }
+    updateCustomOptionLabel();
     clockBaseSec = base;
     clockIncSec = inc;
     whiteMs = base * 1000;
@@ -1632,6 +1649,21 @@
 
   document.getElementById("newGameBtn").addEventListener("click", () => resetGame(START_FEN));
   modeSelect.addEventListener("change", () => { playMode = modeSelect.value; resetGame(START_FEN); });
+  function applyCustomClock(announce) {
+    const { mins, incVal } = readCustomClock();
+    customMinInput.value = mins;
+    customIncInput.value = incVal;
+    clockSelect.value = "custom";
+    customClockRow.classList.remove("hidden");
+    localStorage.setItem("aegis_custom_min", String(mins));
+    localStorage.setItem("aegis_custom_inc", String(incVal));
+    localStorage.setItem("aegis_tc", "custom");
+    resetGame(START_FEN);
+    if (announce) {
+      statusText.textContent = `Custom clock set: ${mins}m + ${incVal}s`;
+    }
+  }
+
   clockSelect.addEventListener("change", () => {
     const isCustom = clockSelect.value === "custom";
     customClockRow.classList.toggle("hidden", !isCustom);
@@ -1639,20 +1671,26 @@
     if (!isCustom) {
       resetGame(START_FEN);
     } else {
+      applyCustomClock(false);
       customMinInput.focus();
+      customMinInput.select();
     }
   });
-  applyCustomClockBtn.addEventListener("click", () => {
-    const mins = Math.max(0.25, Math.min(180, parseFloat(customMinInput.value) || 5));
-    const incVal = Math.max(0, Math.min(60, parseInt(customIncInput.value, 10) || 0));
-    customMinInput.value = mins;
-    customIncInput.value = incVal;
-    localStorage.setItem("aegis_custom_min", String(mins));
-    localStorage.setItem("aegis_custom_inc", String(incVal));
-    localStorage.setItem("aegis_tc", "custom");
-    resetGame(START_FEN);
-    statusText.textContent = `Custom clock set: ${mins}m + ${incVal}s`;
-  });
+  applyCustomClockBtn.addEventListener("click", () => applyCustomClock(true));
+  for (const inp of [customMinInput, customIncInput]) {
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        applyCustomClock(true);
+      }
+    });
+    inp.addEventListener("change", () => {
+      if (clockSelect.value === "custom") {
+        if (timeline.length <= 1) applyCustomClock(false);
+        else updateCustomOptionLabel();
+      }
+    });
+  }
   pauseClockBtn.addEventListener("click", togglePauseClock);
   autoPlayBtn.addEventListener("click", toggleAutoPlay);
   shortcutsBtn.addEventListener("click", () => shortcutsModal.classList.toggle("open"));
