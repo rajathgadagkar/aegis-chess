@@ -13,7 +13,7 @@ namespace nnue {
 constexpr int KING_BUCKETS    = 4;   // 0: back-rank KS, 1: back-rank QS, 2: ranks 3-4, 3: ranks 5-8
 constexpr int BASE_INPUT_SIZE = 768; // 2 perspectives * 6 piece types * 64 squares
 constexpr int INPUT_SIZE      = KING_BUCKETS * BASE_INPUT_SIZE; // 3072 king-bucketed features
-constexpr int HIDDEN_SIZE     = 256; // L1 size per perspective: (4x768 -> 256)x2 -> 8
+constexpr int HIDDEN_SIZE     = 512; // L1 size per perspective: (4x768 -> 512)x2 -> 8
 constexpr int OUTPUT_BUCKETS  = 8;   // Material-phase output heads by piece count
 constexpr int QA              = 255; // Feature transformer quantization
 constexpr int QB              = 64;  // Output layer quantization

@@ -379,6 +379,34 @@ struct FloatNet {
             }
             out_b[b] = static_cast<float>(q.out_bias[b]) * inv_qa * inv_qb;
         }
+
+        // Break symmetry on zero-padded neurons when expanding from a smaller hidden layer (e.g. 256 -> 512).
+        std::mt19937_64 rng(3401ULL);
+        std::normal_distribution<float> d_ft(0.0f, 0.04f);
+        std::normal_distribution<float> d_out(0.0f, 0.01f);
+        int expanded = 0;
+        for (int i = 0; i < HID_SZ; ++i) {
+            bool is_zero = (q.ft_biases[i] == 0);
+            if (is_zero) {
+                for (int b = 0; b < OUT_BUCKETS && is_zero; ++b) {
+                    if (q.out_weights[b][i] != 0 || q.out_weights[b][HID_SZ + i] != 0) is_zero = false;
+                }
+            }
+            if (is_zero) {
+                ++expanded;
+                ft_b[i] = 0.05f;
+                for (int f = 0; f < BASE_IN_SZ; ++f) {
+                    ft_shared[f * HID_SZ + i] = d_ft(rng);
+                }
+                for (int b = 0; b < OUT_BUCKETS; ++b) {
+                    out_w[b * 2 * HID_SZ + i]          = d_out(rng);
+                    out_w[b * 2 * HID_SZ + HID_SZ + i] = d_out(rng);
+                }
+            }
+        }
+        if (expanded > 0) {
+            std::cout << "  Expanded " << expanded << " zero-padded neurons with small symmetry-breaking weights" << std::endl;
+        }
     }
 
     nnue::Network quantize() const {
@@ -516,7 +544,7 @@ int main(int argc, char** argv) {
     std::string append_bin_path;
     std::string selfplay_net_path;
     std::string resume_net_path;
-    std::string out_nnue = "networks/aegis-v5.nnue";
+    std::string out_nnue = "networks/aegis-v6.nnue";
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];

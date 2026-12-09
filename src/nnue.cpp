@@ -28,11 +28,15 @@ std::string g_path;
 
 inline void add_side(int16_t* dst, const int16_t* w) {
 #if defined(AEGIS_USE_NEON)
-    for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+    for (int i = 0; i < HIDDEN_SIZE; i += 32) {
         int16x8_t a0 = vld1q_s16(dst + i);
         int16x8_t a1 = vld1q_s16(dst + i + 8);
-        vst1q_s16(dst + i,     vaddq_s16(a0, vld1q_s16(w + i)));
-        vst1q_s16(dst + i + 8, vaddq_s16(a1, vld1q_s16(w + i + 8)));
+        int16x8_t a2 = vld1q_s16(dst + i + 16);
+        int16x8_t a3 = vld1q_s16(dst + i + 24);
+        vst1q_s16(dst + i,      vaddq_s16(a0, vld1q_s16(w + i)));
+        vst1q_s16(dst + i + 8,  vaddq_s16(a1, vld1q_s16(w + i + 8)));
+        vst1q_s16(dst + i + 16, vaddq_s16(a2, vld1q_s16(w + i + 16)));
+        vst1q_s16(dst + i + 24, vaddq_s16(a3, vld1q_s16(w + i + 24)));
     }
 #elif defined(AEGIS_USE_AVX2)
     for (int i = 0; i < HIDDEN_SIZE; i += 16) {
@@ -49,11 +53,15 @@ inline void add_side(int16_t* dst, const int16_t* w) {
 
 inline void sub_side(int16_t* dst, const int16_t* w) {
 #if defined(AEGIS_USE_NEON)
-    for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+    for (int i = 0; i < HIDDEN_SIZE; i += 32) {
         int16x8_t a0 = vld1q_s16(dst + i);
         int16x8_t a1 = vld1q_s16(dst + i + 8);
-        vst1q_s16(dst + i,     vsubq_s16(a0, vld1q_s16(w + i)));
-        vst1q_s16(dst + i + 8, vsubq_s16(a1, vld1q_s16(w + i + 8)));
+        int16x8_t a2 = vld1q_s16(dst + i + 16);
+        int16x8_t a3 = vld1q_s16(dst + i + 24);
+        vst1q_s16(dst + i,      vsubq_s16(a0, vld1q_s16(w + i)));
+        vst1q_s16(dst + i + 8,  vsubq_s16(a1, vld1q_s16(w + i + 8)));
+        vst1q_s16(dst + i + 16, vsubq_s16(a2, vld1q_s16(w + i + 16)));
+        vst1q_s16(dst + i + 24, vsubq_s16(a3, vld1q_s16(w + i + 24)));
     }
 #elif defined(AEGIS_USE_AVX2)
     for (int i = 0; i < HIDDEN_SIZE; i += 16) {
@@ -70,13 +78,19 @@ inline void sub_side(int16_t* dst, const int16_t* w) {
 
 inline void move_side(const int16_t* src, int16_t* dst, const int16_t* w_sub, const int16_t* w_add) {
 #if defined(AEGIS_USE_NEON)
-    for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+    for (int i = 0; i < HIDDEN_SIZE; i += 32) {
         int16x8_t s0 = vld1q_s16(src + i);
         int16x8_t s1 = vld1q_s16(src + i + 8);
-        s0 = vaddq_s16(vsubq_s16(s0, vld1q_s16(w_sub + i)),     vld1q_s16(w_add + i));
-        s1 = vaddq_s16(vsubq_s16(s1, vld1q_s16(w_sub + i + 8)), vld1q_s16(w_add + i + 8));
-        vst1q_s16(dst + i,     s0);
-        vst1q_s16(dst + i + 8, s1);
+        int16x8_t s2 = vld1q_s16(src + i + 16);
+        int16x8_t s3 = vld1q_s16(src + i + 24);
+        s0 = vaddq_s16(vsubq_s16(s0, vld1q_s16(w_sub + i)),      vld1q_s16(w_add + i));
+        s1 = vaddq_s16(vsubq_s16(s1, vld1q_s16(w_sub + i + 8)),  vld1q_s16(w_add + i + 8));
+        s2 = vaddq_s16(vsubq_s16(s2, vld1q_s16(w_sub + i + 16)), vld1q_s16(w_add + i + 16));
+        s3 = vaddq_s16(vsubq_s16(s3, vld1q_s16(w_sub + i + 24)), vld1q_s16(w_add + i + 24));
+        vst1q_s16(dst + i,      s0);
+        vst1q_s16(dst + i + 8,  s1);
+        vst1q_s16(dst + i + 16, s2);
+        vst1q_s16(dst + i + 24, s3);
     }
 #elif defined(AEGIS_USE_AVX2)
     for (int i = 0; i < HIDDEN_SIZE; i += 16) {
@@ -96,13 +110,19 @@ inline void move_side(const int16_t* src, int16_t* dst, const int16_t* w_sub, co
 inline void capture_side(const int16_t* src, int16_t* dst,
                          const int16_t* w_s1, const int16_t* w_s2, const int16_t* w_ad) {
 #if defined(AEGIS_USE_NEON)
-    for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+    for (int i = 0; i < HIDDEN_SIZE; i += 32) {
         int16x8_t s0 = vld1q_s16(src + i);
         int16x8_t s1 = vld1q_s16(src + i + 8);
-        s0 = vaddq_s16(vsubq_s16(vsubq_s16(s0, vld1q_s16(w_s1 + i)),     vld1q_s16(w_s2 + i)),     vld1q_s16(w_ad + i));
-        s1 = vaddq_s16(vsubq_s16(vsubq_s16(s1, vld1q_s16(w_s1 + i + 8)), vld1q_s16(w_s2 + i + 8)), vld1q_s16(w_ad + i + 8));
-        vst1q_s16(dst + i,     s0);
-        vst1q_s16(dst + i + 8, s1);
+        int16x8_t s2 = vld1q_s16(src + i + 16);
+        int16x8_t s3 = vld1q_s16(src + i + 24);
+        s0 = vaddq_s16(vsubq_s16(vsubq_s16(s0, vld1q_s16(w_s1 + i)),      vld1q_s16(w_s2 + i)),      vld1q_s16(w_ad + i));
+        s1 = vaddq_s16(vsubq_s16(vsubq_s16(s1, vld1q_s16(w_s1 + i + 8)),  vld1q_s16(w_s2 + i + 8)),  vld1q_s16(w_ad + i + 8));
+        s2 = vaddq_s16(vsubq_s16(vsubq_s16(s2, vld1q_s16(w_s1 + i + 16)), vld1q_s16(w_s2 + i + 16)), vld1q_s16(w_ad + i + 16));
+        s3 = vaddq_s16(vsubq_s16(vsubq_s16(s3, vld1q_s16(w_s1 + i + 24)), vld1q_s16(w_s2 + i + 24)), vld1q_s16(w_ad + i + 24));
+        vst1q_s16(dst + i,      s0);
+        vst1q_s16(dst + i + 8,  s1);
+        vst1q_s16(dst + i + 16, s2);
+        vst1q_s16(dst + i + 24, s3);
     }
 #elif defined(AEGIS_USE_AVX2)
     for (int i = 0; i < HIDDEN_SIZE; i += 16) {
@@ -176,37 +196,76 @@ bool load_network(const std::string& path) {
         in.read(reinterpret_cast<char*>(&hid_sz), sizeof(hid_sz));
         in.read(reinterpret_cast<char*>(&buckets), sizeof(buckets));
         if (!in || kb != KING_BUCKETS || base_in != BASE_INPUT_SIZE ||
-            hid_sz != HIDDEN_SIZE || buckets != OUTPUT_BUCKETS) {
+            hid_sz == 0 || hid_sz > HIDDEN_SIZE || buckets != OUTPUT_BUCKETS) {
             return false;
         }
-        in.read(reinterpret_cast<char*>(tmp.ft_weights), sizeof(tmp.ft_weights));
-        in.read(reinterpret_cast<char*>(tmp.ft_biases), sizeof(tmp.ft_biases));
-        in.read(reinterpret_cast<char*>(tmp.out_weights), sizeof(tmp.out_weights));
-        in.read(reinterpret_cast<char*>(tmp.out_bias), sizeof(tmp.out_bias));
-        if (!in) return false;
+        if (hid_sz == HIDDEN_SIZE) {
+            in.read(reinterpret_cast<char*>(tmp.ft_weights), sizeof(tmp.ft_weights));
+            in.read(reinterpret_cast<char*>(tmp.ft_biases), sizeof(tmp.ft_biases));
+            in.read(reinterpret_cast<char*>(tmp.out_weights), sizeof(tmp.out_weights));
+            in.read(reinterpret_cast<char*>(tmp.out_bias), sizeof(tmp.out_bias));
+            if (!in) return false;
+        } else {
+            // Backward-compatible zero-padded expansion (e.g. 256 -> 512 hidden neurons).
+            std::vector<int16_t> old_ft_w(static_cast<size_t>(INPUT_SIZE) * hid_sz);
+            std::vector<int16_t> old_ft_b(hid_sz);
+            std::vector<int16_t> old_out_w(static_cast<size_t>(OUTPUT_BUCKETS) * 2 * hid_sz);
+            in.read(reinterpret_cast<char*>(old_ft_w.data()),
+                    static_cast<std::streamsize>(old_ft_w.size() * sizeof(int16_t)));
+            in.read(reinterpret_cast<char*>(old_ft_b.data()),
+                    static_cast<std::streamsize>(old_ft_b.size() * sizeof(int16_t)));
+            in.read(reinterpret_cast<char*>(old_out_w.data()),
+                    static_cast<std::streamsize>(old_out_w.size() * sizeof(int16_t)));
+            in.read(reinterpret_cast<char*>(tmp.out_bias), sizeof(tmp.out_bias));
+            if (!in) return false;
+
+            for (int f = 0; f < INPUT_SIZE; ++f) {
+                std::memcpy(tmp.ft_weights + static_cast<size_t>(f) * HIDDEN_SIZE,
+                            old_ft_w.data() + static_cast<size_t>(f) * hid_sz,
+                            hid_sz * sizeof(int16_t));
+            }
+            std::memcpy(tmp.ft_biases, old_ft_b.data(), hid_sz * sizeof(int16_t));
+            for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
+                const int16_t* src = old_out_w.data() + static_cast<size_t>(b) * 2 * hid_sz;
+                std::memcpy(tmp.out_weights[b],               src,          hid_sz * sizeof(int16_t));
+                std::memcpy(tmp.out_weights[b] + HIDDEN_SIZE, src + hid_sz, hid_sz * sizeof(int16_t));
+            }
+        }
         tmp.mirrored = true;
     } else if (std::memcmp(magic, MAGIC_V2, 8) == 0) {
-        // Backward-compatible loader for AEGISNN2 (768 -> 256)x2 -> 8 nets:
-        // replicate the single 768x256 feature transformer across all KING_BUCKETS.
+        // Backward-compatible loader for AEGISNN2 (768 -> old_hid)x2 -> 8 nets:
+        // replicate the single feature transformer across all KING_BUCKETS (and zero-pad if expanded).
         uint32_t in_sz = 0, hid_sz = 0, buckets = 0;
         in.read(reinterpret_cast<char*>(&in_sz), sizeof(in_sz));
         in.read(reinterpret_cast<char*>(&hid_sz), sizeof(hid_sz));
         in.read(reinterpret_cast<char*>(&buckets), sizeof(buckets));
-        if (!in || in_sz != BASE_INPUT_SIZE || hid_sz != HIDDEN_SIZE || buckets != OUTPUT_BUCKETS) {
+        if (!in || in_sz != BASE_INPUT_SIZE || hid_sz == 0 || hid_sz > HIDDEN_SIZE || buckets != OUTPUT_BUCKETS) {
             return false;
         }
         std::vector<int16_t> old_ft_w(static_cast<size_t>(in_sz) * hid_sz);
+        std::vector<int16_t> old_ft_b(hid_sz);
+        std::vector<int16_t> old_out_w(static_cast<size_t>(OUTPUT_BUCKETS) * 2 * hid_sz);
         in.read(reinterpret_cast<char*>(old_ft_w.data()),
                 static_cast<std::streamsize>(old_ft_w.size() * sizeof(int16_t)));
-        in.read(reinterpret_cast<char*>(tmp.ft_biases), sizeof(tmp.ft_biases));
-        in.read(reinterpret_cast<char*>(tmp.out_weights), sizeof(tmp.out_weights));
+        in.read(reinterpret_cast<char*>(old_ft_b.data()),
+                static_cast<std::streamsize>(old_ft_b.size() * sizeof(int16_t)));
+        in.read(reinterpret_cast<char*>(old_out_w.data()),
+                static_cast<std::streamsize>(old_out_w.size() * sizeof(int16_t)));
         in.read(reinterpret_cast<char*>(tmp.out_bias), sizeof(tmp.out_bias));
         if (!in) return false;
 
         for (int kb = 0; kb < KING_BUCKETS; ++kb) {
-            std::memcpy(tmp.ft_weights + static_cast<size_t>(kb) * BASE_INPUT_SIZE * HIDDEN_SIZE,
-                        old_ft_w.data(),
-                        old_ft_w.size() * sizeof(int16_t));
+            for (uint32_t f = 0; f < in_sz; ++f) {
+                std::memcpy(tmp.ft_weights + (static_cast<size_t>(kb) * BASE_INPUT_SIZE + f) * HIDDEN_SIZE,
+                            old_ft_w.data() + static_cast<size_t>(f) * hid_sz,
+                            hid_sz * sizeof(int16_t));
+            }
+        }
+        std::memcpy(tmp.ft_biases, old_ft_b.data(), hid_sz * sizeof(int16_t));
+        for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
+            const int16_t* src = old_out_w.data() + static_cast<size_t>(b) * 2 * hid_sz;
+            std::memcpy(tmp.out_weights[b],               src,          hid_sz * sizeof(int16_t));
+            std::memcpy(tmp.out_weights[b] + HIDDEN_SIZE, src + hid_sz, hid_sz * sizeof(int16_t));
         }
         tmp.mirrored = false;
     } else if (std::memcmp(magic, MAGIC_V1, 8) == 0) {
