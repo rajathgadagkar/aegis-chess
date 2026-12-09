@@ -284,7 +284,7 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name SyzygyPath type string default <empty>\n"
                   << "option name SyzygyProbeDepth type spin default 1 min 1 max 64\n"
                   << "option name FiftyMoveRule type check default true\n"
-                  << "option name MoveOverhead type spin default 10 min 0 max 5000\n";
+                  << "option name MoveOverhead type spin default 25 min 0 max 5000\n";
 #ifdef AEGIS_TUNE
         for (const auto& p : params::all_tunables()) {
             std::cout << "option name " << p.name << " type spin default " << p.default_val

@@ -229,7 +229,7 @@ void Searcher::pick_best_move(Move* moves, int* scores, int count, int idx) cons
 
 int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) {
     uint64_t ln = ++w.local_nodes;
-    if ((ln & 2047) == 0) {
+    if ((ln & 1023) == 0) {
         w.nodes.store(ln, std::memory_order_relaxed);
         check_time(w);
     }
@@ -365,7 +365,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     w.pv_length[ply] = ply;
 
     uint64_t ln = ++w.local_nodes;
-    if ((ln & 2047) == 0) {
+    if ((ln & 1023) == 0) {
         w.nodes.store(ln, std::memory_order_relaxed);
         check_time(w);
     }

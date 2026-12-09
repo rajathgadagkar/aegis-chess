@@ -40,25 +40,27 @@ CORE_SRCS := \
 	src/search.cpp \
 	src/uci.cpp
 
+HEADERS := $(wildcard include/*.hpp)
+
 .PHONY: all tune test bench tuner nnue-trainer clean
 
 all: $(TARGET)
 
-$(TARGET): $(CORE_SRCS) src/main.cpp
+$(TARGET): $(CORE_SRCS) $(HEADERS) src/main.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $(CORE_SRCS) src/main.cpp
 
-$(TUNE_BIN): $(CORE_SRCS) src/main.cpp
+$(TUNE_BIN): $(CORE_SRCS) $(HEADERS) src/main.cpp
 	$(CXX) $(CXXFLAGS) -DAEGIS_TUNE -o $@ $(CORE_SRCS) src/main.cpp
 
 tune: $(TUNE_BIN)
 
-$(TEST_BIN): $(CORE_SRCS) tests/test_engine.cpp
+$(TEST_BIN): $(CORE_SRCS) $(HEADERS) tests/test_engine.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $(CORE_SRCS) tests/test_engine.cpp
 
-$(TUNER_BIN): $(CORE_SRCS) tools/texel_tuner.cpp
+$(TUNER_BIN): $(CORE_SRCS) $(HEADERS) tools/texel_tuner.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $(CORE_SRCS) tools/texel_tuner.cpp
 
-$(TRAINER_BIN): $(CORE_SRCS) tools/nnue_trainer.cpp
+$(TRAINER_BIN): $(CORE_SRCS) $(HEADERS) tools/nnue_trainer.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $(CORE_SRCS) tools/nnue_trainer.cpp
 
 test: $(TEST_BIN)

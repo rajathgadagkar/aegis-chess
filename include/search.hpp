@@ -89,7 +89,7 @@ private:
     int num_threads_ = 1;
     int tb_probe_depth_ = 1;
     bool fifty_move_rule_ = true;
-    int64_t move_overhead_ms_ = 10;
+    int64_t move_overhead_ms_ = 25;
     std::vector<std::unique_ptr<Worker>> workers_;
 
     uint64_t max_nodes_ = 0;

@@ -32,6 +32,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v2.9.0` | **TT-Cached Raw Static Eval**, **Pin-Aware Fast Legality** (pinned-piece bitboard + fast non-pinned legality check), **Quiescence TT Prefetch**, **Pawn-Threat Quiet Move Ordering & LMR**, and **Web Studio Instant Analysis Switching & Premove Fixes** | `16,676` NNUE (d20 in `1,257 ms`) | **+52.5 Elo** (`+13 =20 -7`, `57.5%`) |
 | `v3.0.0` | **NNUE v3 (`AEGISNN2`)**: **`(768 -> 256)x2 -> 8` SCReLU** with **8 Material-Phase Output Buckets**, **2x-Unrolled ARM NEON SIMD** (`~2.05M nps` zero-overhead width doubling), **Backward-Compatible `AEGISNN1` Loader**, and **Residual-Expanded Trainer** (`994k` depth-6 `v2.9.0` self-play positions, `networks/aegis-v3.nnue`, `393 KB`) | `21,785` NNUE (`2.18M nps`) | **+61.4 Elo** (`+18 =11 -11`, `58.8%`) |
 | `v3.1.0` | **King-Bucketed NNUE v4 (`AEGISNN3`)**: **Horizontally-Mirrored `(4x768 -> 256)x2 -> 8` SCReLU**, **Per-Worker Finny Tables** (`2x8` cached bucket/mirror accumulators, `3.03M nps` bench, d20 in `1,373 ms`), **Factorized Shared+Residual Trainer** (`1.48M` depth-6 `v3.0.0` self-play positions, `networks/aegis-v4.nnue`, `1.5 MB`), and **Web Studio `v3.1.0`** | `21,217` NNUE (`3.03M nps`) | **+70.4 Elo** (`+16 =16 -8`, `60.0%`) |
+| `v3.2.0` | **Aegis Strength Lab & Automated SPSA Search Tuning**: **`fastchess` SPRT Harness** (`scripts/sprt.sh` with `OwnBook=false`, `8moves_v3.pgn`, STC/LTC & gainer/simplify presets), **40-Position Depth-12 `bench`**, **22-Parameter SPSA Search Tuner** (`include/search_params.hpp`, `make tune`, `scripts/spsa.py`, 60 iters / 720 games), **`MoveOverhead` UCI Option** (`25 ms` default + 1024-node time checks), **Native CPU + LTO Build Flags**, **Stockfish Gauntlet Script** (`scripts/gauntlet.sh`), and **Leak-Free Game-Level NNUE Validation Split + `--nodes` Datagen** | `5,910,870` (40 pos, d12, `2.84M nps`) | **+17.4 ± 29.2 Elo** (`fastchess` 200g `4+0.04`: `+48 =114 -38`, `87.9%` LOS) |
 
 ## Engine Architecture
 
@@ -110,14 +111,22 @@ Move generation is verified against standard Chess Programming Wiki perft counts
 | Position 4 (Promotions / Castling) | 4 | `422,333` | Verified |
 | Position 5 (Discovered Checks) | 4 | `2,103,487` | Verified |
 
-Run SPRT matches against a baseline binary using `fastchess` or `cutechess-cli` (or the zero-dependency Python fallback):
+Run SPRT matches against a baseline binary using `fastchess` (with `OwnBook=false` and a standard opening book such as `books/8moves_v3.pgn`), run automated SPSA search parameter tuning, or measure Elo against Stockfish:
 
 ```bash
-./scripts/sprt.sh /path/to/baseline-binary ./aegis-chess 4
-python3 scripts/match.py ./aegis-chess /path/to/baseline-binary --games 30 --movetime 50
+# STC SPRT (8+0.08, elo0=0 elo1=5) or simplification test (elo0=-5 elo1=0)
+./scripts/sprt.sh /path/to/baseline-binary ./aegis-chess --stc --gainer --concurrency 6
+./scripts/sprt.sh /path/to/baseline-binary ./aegis-chess --stc --simplify --concurrency 6
+
+# Automated SPSA search parameter tuning (22 parameters in include/search_params.hpp)
+make tune
+python3 scripts/spsa.py --iters 200 --games 16 --tc 4+0.04 --concurrency 6
+
+# Calibrated gauntlet vs Stockfish (UCI_LimitStrength)
+./scripts/gauntlet.sh ./aegis-chess 2500 50 8+0.08 6
 ```
 
-Run the built-in multi-threaded **Texel Evaluation Tuner** or **NNUE Trainer** (both support self-play data generation or loading external EPD datasets):
+Run the built-in multi-threaded **Texel Evaluation Tuner** or **NNUE Trainer** (supports fixed-node `--nodes` or fixed-depth self-play, binary shards, and leak-free game-level train/validation splitting):
 
 ```bash
 make tuner
@@ -125,12 +134,11 @@ make tuner
 ./aegis-tuner --load quiet-labeled.epd --epochs 1000
 
 make nnue-trainer
-./aegis-nnue-trainer --selfplay-net networks/aegis-v1.nnue --games 25000 --depth 5 --threads 6 --epochs 0 --append-bin data/gen2.bin --seed 1
-./aegis-nnue-trainer --selfplay-net networks/aegis-v1.nnue --games 25000 --depth 5 --threads 6 --epochs 0 --append-bin data/gen2.bin --seed 2
-./aegis-nnue-trainer --load-bin data/gen2.bin --resume networks/aegis-v1.nnue --epochs 8 --lr 0.0003 --wdl 0.25 --out networks/aegis-v2.nnue
+./aegis-nnue-trainer --selfplay-net networks/aegis-v4.nnue --games 10000 --nodes 5000 --threads 6 --epochs 0 --append-bin data/gen5.bin --seed 1
+./aegis-nnue-trainer --load-bin data/gen5.bin --resume networks/aegis-v4.nnue --epochs 20 --lr 0.0005 --wdl 0.25 --out networks/aegis-v5.nnue
 ```
 
-## Web Playground & Analysis Studio (`v3.1.0`)
+## Web Playground & Analysis Studio (`v3.2.0`)
 
 The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featuring:
 - **Instant-Switch Continuous Infinite Analysis & 50-Move Rule Toggle**: In **Analysis Mode**, the engine searches continuously up to depth 64 without artificial time stops and immediately respawns busy workers on move navigation for `< 5 ms` position switching, paired with a live **Enforce 50-Move Rule** toggle to switch between tournament evaluation and pure theoretical evaluation. In **Play Mode**, the 50-move rule is always enforced and `Auto (Smart Time)` allocates time from the active Fischer clock (or converges adaptively in Unlimited games), with a **Move Now** button.
@@ -163,7 +171,8 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] TT-Cached Static Eval, Pin-Aware Fast Legality, Quiescence TT Prefetch, Pawn-Threat Quiet Ordering/LMR, and Instant Analysis Mode Switching (`+52.5 Elo` over v2.8.0)
 - [x] NNUE v3 (`AEGISNN2`): `(768 -> 256)x2 -> 8` SCReLU with 8 Material-Phase Output Buckets, 2x-Unrolled NEON SIMD, and 994k Depth-6 Self-Play Residual Training (`+61.4 Elo` over v2.9.0)
 - [x] King-Bucketed NNUE v4 (`AEGISNN3`): Horizontally-Mirrored `(4x768 -> 256)x2 -> 8` SCReLU with Per-Worker Finny Tables & Factorized 1.48M Depth-6 Self-Play Training (`+70.4 Elo` over v3.0.0)
-- [ ] Scaled-Up `(8x768 -> 512)x2 -> 8` NNUE on 5M–10M+ depth-7/8 multi-gen self-play positions & automated SPSA search tuning
+- [x] Aegis Strength Lab (`fastchess` SPRT, 40-pos d12 `bench`, `MoveOverhead`, native+LTO builds), 22-parameter automated SPSA search tuning (`+17.4 ± 29.2 Elo`, 200g `4+0.04`), and leak-free game-level NNUE validation splitting + `--nodes` datagen (`v3.2.0`)
+- [ ] Scaled-Up `(8x768 -> 512)x2 -> 8` NNUE on 5M–10M+ fixed-node / teacher-labeled multi-gen positions
 - [ ] 6-piece Syzygy WDL/DTZ disk probing & full Polyglot Zobrist book compatibility
 
 ## License

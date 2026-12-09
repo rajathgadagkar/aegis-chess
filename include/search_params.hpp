@@ -9,27 +9,27 @@ namespace chess {
 // Central list of tunable search parameters.
 // Format: X(name, default_val, min_val, max_val, step)
 #define AEGIS_SEARCH_PARAMS(X)                \
-    X(RFPImprovingMult,     65,   25,  140,   8) \
-    X(RFPNonImprovingMult,  85,   35,  170,  10) \
+    X(RFPImprovingMult,     62,   25,  140,   8) \
+    X(RFPNonImprovingMult,  83,   35,  170,  10) \
     X(RFPTtPvBonus,         20,    0,   80,   6) \
-    X(RazorMargin,         300,  120,  600,  25) \
-    X(NMPEvalDiv,          200,   80,  400,  20) \
-    X(ProbCutMargin,       200,   80,  400,  20) \
-    X(ProbCutNonImp,        50,    0,  150,  12) \
-    X(FPMargin,            120,   40,  260,  15) \
+    X(RazorMargin,         295,  120,  600,  25) \
+    X(NMPEvalDiv,          198,   80,  400,  20) \
+    X(ProbCutMargin,       197,   80,  400,  20) \
+    X(ProbCutNonImp,        48,    0,  150,  12) \
+    X(FPMargin,            123,   40,  260,  15) \
     X(LMPBase,               3,    1,    8,   1) \
-    X(HistPruneMult,      4000, 1000, 9000, 400) \
-    X(CapHistPruneMult,   3500, 1000, 9000, 400) \
+    X(HistPruneMult,      3971, 1000, 9000, 400) \
+    X(CapHistPruneMult,   3622, 1000, 9000, 400) \
     X(SEEQuietMult,         50,   15,  120,   8) \
-    X(SEECapMult,           85,   25,  180,  12) \
+    X(SEECapMult,           84,   25,  180,  12) \
     X(SEDoubleMargin,       25,    5,   80,   6) \
-    X(LMRBase,              75,   20,  160,  10) \
-    X(LMRDiv,              225,  120,  400,  18) \
-    X(LMRNonImproving,     768,  128, 1536,  96) \
-    X(LMRTtCapture,        768,  128, 1536,  96) \
-    X(LMRHistDiv,         8192, 3000,16384, 600) \
+    X(LMRBase,              76,   20,  160,  10) \
+    X(LMRDiv,              226,  120,  400,  18) \
+    X(LMRNonImproving,     789,  128, 1536,  96) \
+    X(LMRTtCapture,        764,  128, 1536,  96) \
+    X(LMRHistDiv,         8280, 3000,16384, 600) \
     X(LMRDeeperMargin,      60,   15,  160,  10) \
-    X(HistBonusMult,        16,    6,   40,   3) \
+    X(HistBonusMult,        17,    6,   40,   3) \
     X(AspDelta,             25,    8,   60,   4)
 
 namespace params {
