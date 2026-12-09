@@ -12,6 +12,7 @@ Options:
   --stc                 Short time control: 8+0.08 (default)
   --ltc                 Long time control: 40+0.4
   --tc <tc>             Custom time control (e.g. 10+0.1, 0/5+0.05)
+  --nodes <n>           Fixed nodes per move (sets tc=inf, great for eval/search tests)
   --gainer              SPRT bounds elo0=0, elo1=5 (default)
   --simplify            Non-regression SPRT bounds elo0=-5, elo1=0
   --elo0 <val>          Custom H0 Elo bound
@@ -38,6 +39,7 @@ NEW_BIN="$2"
 shift 2
 
 TC="8+0.08"
+FIXED_NODES=""
 ELO0="0"
 ELO1="5"
 ALPHA="0.05"
@@ -54,6 +56,7 @@ while [[ $# -gt 0 ]]; do
         --stc)         TC="8+0.08"; shift ;;
         --ltc)         TC="40+0.4"; shift ;;
         --tc)          TC="$2"; shift 2 ;;
+        --nodes)       FIXED_NODES="$2"; TC="inf"; shift 2 ;;
         --gainer)      ELO0="0"; ELO1="5"; shift ;;
         --simplify)    ELO0="-5"; ELO1="0"; shift ;;
         --elo0)        ELO0="$2"; shift 2 ;;
@@ -104,11 +107,16 @@ if [[ "$BOOK" == *.pgn ]]; then
     BOOK_FMT="pgn"
 fi
 
+EACH_OPTS=("tc=$TC" "option.Hash=$HASH_MB" "option.Threads=$THREADS" "option.OwnBook=false")
+if [[ -n "$FIXED_NODES" ]]; then
+    EACH_OPTS+=("nodes=$FIXED_NODES")
+fi
+
 CMD=(
     "$FASTCHESS_BIN"
     -engine "cmd=$NEW_BIN" "name=New"
     -engine "cmd=$BASE_BIN" "name=Base"
-    -each "tc=$TC" "option.Hash=$HASH_MB" "option.Threads=$THREADS" "option.OwnBook=false"
+    -each "${EACH_OPTS[@]}"
     -openings "file=$BOOK" "format=$BOOK_FMT" "order=random"
     -rounds "$ROUNDS" -repeat
     -concurrency "$CONCURRENCY"
