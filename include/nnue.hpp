@@ -2,6 +2,7 @@
 
 #include "board.hpp"
 #include "types.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -9,11 +10,17 @@
 namespace chess {
 namespace nnue {
 
-constexpr int INPUT_SIZE  = 768; // 2 perspectives * 6 piece types * 64 squares
-constexpr int HIDDEN_SIZE = 128; // L1 size per perspective: (768 -> 128)x2 -> 1
-constexpr int QA          = 255; // Feature transformer quantization
-constexpr int QB          = 64;  // Output layer quantization
-constexpr int SCALE       = 400; // Centipawn output scale
+constexpr int INPUT_SIZE     = 768; // 2 perspectives * 6 piece types * 64 squares
+constexpr int HIDDEN_SIZE    = 256; // L1 size per perspective: (768 -> 256)x2 -> 8
+constexpr int OUTPUT_BUCKETS = 8;   // Material-phase output heads by piece count
+constexpr int QA             = 255; // Feature transformer quantization
+constexpr int QB             = 64;  // Output layer quantization
+constexpr int SCALE          = 400; // Centipawn output scale
+
+// Map total piece count (2..32) to output bucket (0..OUTPUT_BUCKETS-1).
+inline int output_bucket(int piece_count) {
+    return std::clamp((piece_count - 2) / 4, 0, OUTPUT_BUCKETS - 1);
+}
 
 struct alignas(64) Accumulator {
     int16_t white[HIDDEN_SIZE];
@@ -23,8 +30,8 @@ struct alignas(64) Accumulator {
 struct alignas(64) Network {
     int16_t ft_weights[INPUT_SIZE * HIDDEN_SIZE]{};
     int16_t ft_biases[HIDDEN_SIZE]{};
-    int16_t out_weights[2 * HIDDEN_SIZE]{};
-    int32_t out_bias = 0;
+    int16_t out_weights[OUTPUT_BUCKETS][2 * HIDDEN_SIZE]{};
+    int32_t out_bias[OUTPUT_BUCKETS]{};
     bool loaded = false;
 };
 
@@ -48,8 +55,8 @@ const Network& global_network();
 int evaluate_direct(const Board& board, const Network& net);
 int evaluate_direct(const Board& board);
 
-// Evaluate from an already-updated accumulator.
-int evaluate_accumulator(const Accumulator& acc, Color stm, const Network& net);
+// Evaluate from an already-updated accumulator and total piece count.
+int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, const Network& net);
 
 // Per-worker lazy incremental accumulator stack (zero lock contention for Lazy SMP).
 // push_move / push_null record O(1) dirty deltas and defer SIMD updates until evaluate().
@@ -66,12 +73,12 @@ public:
 
     void push_null(int ply);
 
-    int evaluate(Color stm, int ply, const Network& net) const {
+    int evaluate(Color stm, int piece_count, int ply, const Network& net) const {
         materialize(ply, net);
-        return evaluate_accumulator(stack_[ply], stm, net);
+        return evaluate_accumulator(stack_[ply], stm, piece_count, net);
     }
-    int evaluate(Color stm, int ply) const {
-        return evaluate(stm, ply, global_network());
+    int evaluate(Color stm, int piece_count, int ply) const {
+        return evaluate(stm, piece_count, ply, global_network());
     }
 
     const Accumulator& at(int ply, const Network& net) const {

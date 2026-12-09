@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <mutex>
 #include <random>
 #include <sstream>
@@ -27,9 +28,10 @@ using namespace chess;
 
 namespace {
 
-constexpr int IN_SZ  = nnue::INPUT_SIZE;
-constexpr int HID_SZ = nnue::HIDDEN_SIZE;
-constexpr float K_SCALE = 400.0f;
+constexpr int IN_SZ       = nnue::INPUT_SIZE;
+constexpr int HID_SZ      = nnue::HIDDEN_SIZE;
+constexpr int OUT_BUCKETS = nnue::OUTPUT_BUCKETS;
+constexpr float K_SCALE   = 400.0f;
 constexpr float OUT_SCALE = static_cast<float>(nnue::SCALE);
 
 struct Sample {
@@ -202,9 +204,10 @@ void generate_selfplay(int num_games, int depth, int threads, uint64_t base_seed
             searcher.clear_tt();
             game_positions.clear();
 
-            // 8 random opening plies for diversity
+            // 8 or 9 random opening plies for diversity across both colors
             bool aborted = false;
-            for (int r = 0; r < 8; ++r) {
+            int rand_plies = 8 + static_cast<int>(rng() & 1ULL);
+            for (int r = 0; r < rand_plies; ++r) {
                 MoveList legal;
                 generate_legal(b, legal, false);
                 if (legal.empty()) {
@@ -302,19 +305,23 @@ void generate_selfplay(int num_games, int depth, int threads, uint64_t base_seed
 struct FloatNet {
     std::vector<float> ft_w;  // IN_SZ * HID_SZ
     std::vector<float> ft_b;  // HID_SZ
-    std::vector<float> out_w; // 2 * HID_SZ
-    float out_b = 0.0f;
+    std::vector<float> out_w; // OUT_BUCKETS * 2 * HID_SZ
+    std::vector<float> out_b; // OUT_BUCKETS
 
-    FloatNet() : ft_w(IN_SZ * HID_SZ, 0.0f), ft_b(HID_SZ, 0.0f), out_w(2 * HID_SZ, 0.0f) {}
+    FloatNet()
+        : ft_w(IN_SZ * HID_SZ, 0.0f),
+          ft_b(HID_SZ, 0.0f),
+          out_w(OUT_BUCKETS * 2 * HID_SZ, 0.0f),
+          out_b(OUT_BUCKETS, 0.0f) {}
 
     void init_random(uint64_t seed = 42) {
         std::mt19937_64 rng(seed);
-        std::normal_distribution<float> d_ft(0.0f, 0.08f);
-        std::normal_distribution<float> d_out(0.0f, 0.15f);
+        std::normal_distribution<float> d_ft(0.0f, 0.06f);
+        std::normal_distribution<float> d_out(0.0f, 0.11f);
         for (float& v : ft_w) v = d_ft(rng);
         for (float& v : ft_b) v = 0.05f;
         for (float& v : out_w) v = d_out(rng);
-        out_b = 0.0f;
+        std::fill(out_b.begin(), out_b.end(), 0.0f);
     }
 
     void load_from_quantized(const nnue::Network& q) {
@@ -322,8 +329,39 @@ struct FloatNet {
         const float inv_qb = 1.0f / static_cast<float>(nnue::QB);
         for (int i = 0; i < IN_SZ * HID_SZ; ++i) ft_w[i] = static_cast<float>(q.ft_weights[i]) * inv_qa;
         for (int i = 0; i < HID_SZ; ++i) ft_b[i] = static_cast<float>(q.ft_biases[i]) * inv_qa;
-        for (int i = 0; i < 2 * HID_SZ; ++i) out_w[i] = static_cast<float>(q.out_weights[i]) * inv_qb;
-        out_b = static_cast<float>(q.out_bias) * inv_qa * inv_qb;
+        for (int b = 0; b < OUT_BUCKETS; ++b) {
+            for (int i = 0; i < 2 * HID_SZ; ++i) {
+                out_w[b * 2 * HID_SZ + i] = static_cast<float>(q.out_weights[b][i]) * inv_qb;
+            }
+            out_b[b] = static_cast<float>(q.out_bias[b]) * inv_qa * inv_qb;
+        }
+
+        // If resumed from a narrower legacy AEGISNN1 net (upper half all zeros),
+        // initialize residual neurons [HID_SZ/2 .. HID_SZ) with small symmetry-breaking weights.
+        bool upper_zero = true;
+        for (int i = HID_SZ / 2; i < HID_SZ && upper_zero; ++i) {
+            if (ft_b[i] != 0.0f) upper_zero = false;
+        }
+        if (upper_zero) {
+            std::mt19937_64 rng(0xE89A256ULL);
+            std::normal_distribution<float> d_ft(0.0f, 0.05f);
+            std::normal_distribution<float> d_out(0.0f, 0.01f);
+            for (int f = 0; f < IN_SZ; ++f) {
+                for (int i = HID_SZ / 2; i < HID_SZ; ++i) {
+                    ft_w[f * HID_SZ + i] = d_ft(rng);
+                }
+            }
+            for (int i = HID_SZ / 2; i < HID_SZ; ++i) {
+                ft_b[i] = 0.05f;
+            }
+            for (int b = 0; b < OUT_BUCKETS; ++b) {
+                for (int i = HID_SZ / 2; i < HID_SZ; ++i) {
+                    out_w[b * 2 * HID_SZ + i]          = d_out(rng);
+                    out_w[b * 2 * HID_SZ + HID_SZ + i] = d_out(rng);
+                }
+            }
+            std::cout << "  Expanded legacy 128-wide weights into 256-wide residual architecture." << std::endl;
+        }
     }
 
     nnue::Network quantize() const {
@@ -336,11 +374,13 @@ struct FloatNet {
             q.ft_biases[i] = static_cast<int16_t>(
                 std::clamp<int>(static_cast<int>(std::lround(ft_b[i] * nnue::QA)), -32000, 32000));
         }
-        for (int i = 0; i < 2 * HID_SZ; ++i) {
-            q.out_weights[i] = static_cast<int16_t>(
-                std::clamp<int>(static_cast<int>(std::lround(out_w[i] * nnue::QB)), -32000, 32000));
+        for (int b = 0; b < OUT_BUCKETS; ++b) {
+            for (int i = 0; i < 2 * HID_SZ; ++i) {
+                q.out_weights[b][i] = static_cast<int16_t>(
+                    std::clamp<int>(static_cast<int>(std::lround(out_w[b * 2 * HID_SZ + i] * nnue::QB)), -32000, 32000));
+            }
+            q.out_bias[b] = static_cast<int32_t>(std::lround(out_b[b] * nnue::QA * nnue::QB));
         }
-        q.out_bias = static_cast<int32_t>(std::lround(out_b * nnue::QA * nnue::QB));
         q.loaded = true;
         return q;
     }
@@ -350,16 +390,20 @@ struct Grads {
     std::vector<float> ft_w;
     std::vector<float> ft_b;
     std::vector<float> out_w;
-    float out_b = 0.0f;
+    std::vector<float> out_b;
     double loss = 0.0;
 
-    Grads() : ft_w(IN_SZ * HID_SZ, 0.0f), ft_b(HID_SZ, 0.0f), out_w(2 * HID_SZ, 0.0f) {}
+    Grads()
+        : ft_w(IN_SZ * HID_SZ, 0.0f),
+          ft_b(HID_SZ, 0.0f),
+          out_w(OUT_BUCKETS * 2 * HID_SZ, 0.0f),
+          out_b(OUT_BUCKETS, 0.0f) {}
 
     void zero() {
         std::fill(ft_w.begin(), ft_w.end(), 0.0f);
         std::fill(ft_b.begin(), ft_b.end(), 0.0f);
         std::fill(out_w.begin(), out_w.end(), 0.0f);
-        out_b = 0.0f;
+        std::fill(out_b.begin(), out_b.end(), 0.0f);
         loss = 0.0;
     }
 };
@@ -372,6 +416,9 @@ double eval_loss(const FloatNet& net, const std::vector<Sample>& data,
 
     for (size_t idx = begin; idx < end; ++idx) {
         const Sample& s = data[idx];
+        const int bkt = nnue::output_bucket(s.count);
+        const float* ow = net.out_w.data() + static_cast<size_t>(bkt) * (2 * HID_SZ);
+
         std::memcpy(acc_w, net.ft_b.data(), sizeof(acc_w));
         std::memcpy(acc_b, net.ft_b.data(), sizeof(acc_b));
         for (uint8_t f = 0; f < s.count; ++f) {
@@ -384,11 +431,11 @@ double eval_loss(const FloatNet& net, const std::vector<Sample>& data,
         }
         const float* us   = (s.stm == WHITE) ? acc_w : acc_b;
         const float* them = (s.stm == WHITE) ? acc_b : acc_w;
-        float out = net.out_b;
+        float out = net.out_b[bkt];
         for (int i = 0; i < HID_SZ; ++i) {
             float vu = std::clamp(us[i], 0.0f, 1.0f);
             float vt = std::clamp(them[i], 0.0f, 1.0f);
-            out += vu * vu * net.out_w[i] + vt * vt * net.out_w[HID_SZ + i];
+            out += vu * vu * ow[i] + vt * vt * ow[HID_SZ + i];
         }
         float pred = sigmoid(out * OUT_SCALE / K_SCALE);
         float score_stm = (s.stm == WHITE) ? static_cast<float>(s.score_white)
@@ -429,9 +476,9 @@ int main(int argc, char** argv) {
     int epochs = 40;
     int batch_size = 4096;
     int threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
-    float lr = 0.005f;
+    float lr = 0.004f;
     float wdl_weight = 0.25f;
-    uint64_t seed = 0xAE615001ULL;
+    uint64_t seed = 0xAE615003ULL;
     std::string load_path;
     std::vector<std::string> load_bins;
     std::string save_epd;
@@ -439,7 +486,7 @@ int main(int argc, char** argv) {
     std::string append_bin_path;
     std::string selfplay_net_path;
     std::string resume_net_path;
-    std::string out_nnue = "networks/aegis-v1.nnue";
+    std::string out_nnue = "networks/aegis-v3.nnue";
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -464,7 +511,8 @@ int main(int argc, char** argv) {
         num_games = 1200;
     }
 
-    std::cout << "=== AegisChess NNUE Trainer ((768 -> " << HID_SZ << ")x2 -> 1 SCReLU) ===" << std::endl;
+    std::cout << "=== AegisChess NNUE Trainer ((768 -> " << HID_SZ << ")x2 -> "
+              << OUT_BUCKETS << " SCReLU) ===" << std::endl;
     std::cout << "Threads: " << threads << " | Epochs: " << epochs
               << " | Batch: " << batch_size << " | LR: " << lr
               << " | WDL weight: " << wdl_weight << std::endl;
@@ -555,6 +603,8 @@ int main(int argc, char** argv) {
     }
 
     FloatNet m_state, v_state;
+    FloatNet best_net = net;
+    double best_val_mse = std::numeric_limits<double>::max();
     std::vector<Grads> tgrads(static_cast<size_t>(threads));
     int step = 0;
 
@@ -593,6 +643,11 @@ int main(int argc, char** argv) {
 
                     for (size_t idx = t_begin; idx < t_end; ++idx) {
                         const Sample& s = dataset[idx];
+                        const int bkt = nnue::output_bucket(s.count);
+                        const size_t ow_off = static_cast<size_t>(bkt) * (2 * HID_SZ);
+                        const float* ow = net.out_w.data() + ow_off;
+                        float* g_ow = g.out_w.data() + ow_off;
+
                         std::memcpy(acc_w, net.ft_b.data(), sizeof(acc_w));
                         std::memcpy(acc_b, net.ft_b.data(), sizeof(acc_b));
 
@@ -608,11 +663,11 @@ int main(int argc, char** argv) {
                         const float* us   = (s.stm == WHITE) ? acc_w : acc_b;
                         const float* them = (s.stm == WHITE) ? acc_b : acc_w;
 
-                        float out = net.out_b;
+                        float out = net.out_b[bkt];
                         for (int i = 0; i < HID_SZ; ++i) {
                             float vu = std::clamp(us[i], 0.0f, 1.0f);
                             float vt = std::clamp(them[i], 0.0f, 1.0f);
-                            out += vu * vu * net.out_w[i] + vt * vt * net.out_w[HID_SZ + i];
+                            out += vu * vu * ow[i] + vt * vt * ow[HID_SZ + i];
                         }
 
                         float pred = sigmoid(out * OUT_SCALE / K_SCALE);
@@ -625,15 +680,15 @@ int main(int argc, char** argv) {
                         g.loss += static_cast<double>(diff * diff);
 
                         float d_raw = 2.0f * diff * pred * (1.0f - pred) * (OUT_SCALE / K_SCALE);
-                        g.out_b += d_raw;
+                        g.out_b[bkt] += d_raw;
 
                         for (int i = 0; i < HID_SZ; ++i) {
                             float vu = std::clamp(us[i], 0.0f, 1.0f);
                             float vt = std::clamp(them[i], 0.0f, 1.0f);
-                            g.out_w[i]          += d_raw * vu * vu;
-                            g.out_w[HID_SZ + i] += d_raw * vt * vt;
-                            d_us[i]   = (us[i] > 0.0f && us[i] < 1.0f) ? (d_raw * net.out_w[i] * 2.0f * vu) : 0.0f;
-                            d_them[i] = (them[i] > 0.0f && them[i] < 1.0f) ? (d_raw * net.out_w[HID_SZ + i] * 2.0f * vt) : 0.0f;
+                            g_ow[i]          += d_raw * vu * vu;
+                            g_ow[HID_SZ + i] += d_raw * vt * vt;
+                            d_us[i]   = (us[i] > 0.0f && us[i] < 1.0f) ? (d_raw * ow[i] * 2.0f * vu) : 0.0f;
+                            d_them[i] = (them[i] > 0.0f && them[i] < 1.0f) ? (d_raw * ow[HID_SZ + i] * 2.0f * vt) : 0.0f;
                         }
 
                         const float* d_w = (s.stm == WHITE) ? d_us : d_them;
@@ -660,8 +715,8 @@ int main(int argc, char** argv) {
             for (int t = 1; t < threads; ++t) {
                 const Grads& gt = tgrads[static_cast<size_t>(t)];
                 agg.loss += gt.loss;
-                agg.out_b += gt.out_b;
-                for (int i = 0; i < 2 * HID_SZ; ++i) agg.out_w[i] += gt.out_w[i];
+                for (int b = 0; b < OUT_BUCKETS; ++b) agg.out_b[b] += gt.out_b[b];
+                for (int i = 0; i < OUT_BUCKETS * 2 * HID_SZ; ++i) agg.out_w[i] += gt.out_w[i];
                 for (int i = 0; i < HID_SZ; ++i) agg.ft_b[i] += gt.ft_b[i];
                 for (int i = 0; i < IN_SZ * HID_SZ; ++i) agg.ft_w[i] += gt.ft_w[i];
             }
@@ -682,16 +737,22 @@ int main(int argc, char** argv) {
                 adam_step(net.ft_b[i], m_state.ft_b[i], v_state.ft_b[i], agg.ft_b[i] * inv_n,
                           cur_lr, bc1, bc2, 1.98f);
             }
-            for (int i = 0; i < 2 * HID_SZ; ++i) {
+            for (int i = 0; i < OUT_BUCKETS * 2 * HID_SZ; ++i) {
                 adam_step(net.out_w[i], m_state.out_w[i], v_state.out_w[i], agg.out_w[i] * inv_n,
                           cur_lr, bc1, bc2, 3.98f);
             }
-            adam_step(net.out_b, m_state.out_b, v_state.out_b, agg.out_b * inv_n,
-                      cur_lr, bc1, bc2, 3.98f);
+            for (int b = 0; b < OUT_BUCKETS; ++b) {
+                adam_step(net.out_b[b], m_state.out_b[b], v_state.out_b[b], agg.out_b[b] * inv_n,
+                          cur_lr, bc1, bc2, 3.98f);
+            }
         }
 
         if (ep % 5 == 0 || ep == 1 || ep == epochs) {
             double val_mse = eval_loss(net, dataset, train_size, dataset.size(), wdl_weight);
+            if (val_mse < best_val_mse) {
+                best_val_mse = val_mse;
+                best_net = net;
+            }
             std::cout << "Epoch " << std::setw(3) << ep << "/" << epochs
                       << " | lr=" << cur_lr
                       << " | train_mse=" << (epoch_loss / static_cast<double>(std::max<size_t>(1, batches)))
@@ -699,7 +760,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    nnue::Network qnet = net.quantize();
+    nnue::Network qnet = best_net.quantize();
     if (!nnue::save_network(out_nnue, qnet)) {
         std::cerr << "Failed to save quantized NNUE to " << out_nnue << std::endl;
         return 1;
@@ -707,7 +768,7 @@ int main(int argc, char** argv) {
 
     Board sp;
     sp.set_fen(Board::STARTPOS_FEN);
-    std::cout << "Saved quantized NNUE (" << out_nnue << "). Startpos eval: "
-              << nnue::evaluate_direct(sp, qnet) << " cp" << std::endl;
+    std::cout << "Saved quantized NNUE (" << out_nnue << ", best val MSE=" << best_val_mse
+              << "). Startpos eval: " << nnue::evaluate_direct(sp, qnet) << " cp" << std::endl;
     return 0;
 }

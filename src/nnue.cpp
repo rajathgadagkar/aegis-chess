@@ -1,7 +1,9 @@
 #include "nnue.hpp"
+#include "bitboard.hpp"
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <vector>
 
 #if defined(__ARM_NEON) || defined(__aarch64__)
 #include <arm_neon.h>
@@ -16,7 +18,8 @@ namespace nnue {
 
 namespace {
 
-constexpr char MAGIC[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '1'};
+constexpr char MAGIC_V1[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '1'};
+constexpr char MAGIC_V2[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '2'};
 
 Network g_net;
 bool g_enabled = false;
@@ -26,11 +29,15 @@ inline void add_feature(Accumulator& acc, Piece p, int sq, const Network& net) {
     const int16_t* w_weights = net.ft_weights + feature_index(WHITE, p, sq) * HIDDEN_SIZE;
     const int16_t* b_weights = net.ft_weights + feature_index(BLACK, p, sq) * HIDDEN_SIZE;
 #if defined(AEGIS_USE_NEON)
-    for (int i = 0; i < HIDDEN_SIZE; i += 8) {
-        int16x8_t aw = vld1q_s16(acc.white + i);
-        int16x8_t ab = vld1q_s16(acc.black + i);
-        vst1q_s16(acc.white + i, vaddq_s16(aw, vld1q_s16(w_weights + i)));
-        vst1q_s16(acc.black + i, vaddq_s16(ab, vld1q_s16(b_weights + i)));
+    for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+        int16x8_t aw0 = vld1q_s16(acc.white + i);
+        int16x8_t aw1 = vld1q_s16(acc.white + i + 8);
+        int16x8_t ab0 = vld1q_s16(acc.black + i);
+        int16x8_t ab1 = vld1q_s16(acc.black + i + 8);
+        vst1q_s16(acc.white + i,     vaddq_s16(aw0, vld1q_s16(w_weights + i)));
+        vst1q_s16(acc.white + i + 8, vaddq_s16(aw1, vld1q_s16(w_weights + i + 8)));
+        vst1q_s16(acc.black + i,     vaddq_s16(ab0, vld1q_s16(b_weights + i)));
+        vst1q_s16(acc.black + i + 8, vaddq_s16(ab1, vld1q_s16(b_weights + i + 8)));
     }
 #elif defined(AEGIS_USE_AVX2)
     for (int i = 0; i < HIDDEN_SIZE; i += 16) {
@@ -53,11 +60,15 @@ inline void sub_feature(Accumulator& acc, Piece p, int sq, const Network& net) {
     const int16_t* w_weights = net.ft_weights + feature_index(WHITE, p, sq) * HIDDEN_SIZE;
     const int16_t* b_weights = net.ft_weights + feature_index(BLACK, p, sq) * HIDDEN_SIZE;
 #if defined(AEGIS_USE_NEON)
-    for (int i = 0; i < HIDDEN_SIZE; i += 8) {
-        int16x8_t aw = vld1q_s16(acc.white + i);
-        int16x8_t ab = vld1q_s16(acc.black + i);
-        vst1q_s16(acc.white + i, vsubq_s16(aw, vld1q_s16(w_weights + i)));
-        vst1q_s16(acc.black + i, vsubq_s16(ab, vld1q_s16(b_weights + i)));
+    for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+        int16x8_t aw0 = vld1q_s16(acc.white + i);
+        int16x8_t aw1 = vld1q_s16(acc.white + i + 8);
+        int16x8_t ab0 = vld1q_s16(acc.black + i);
+        int16x8_t ab1 = vld1q_s16(acc.black + i + 8);
+        vst1q_s16(acc.white + i,     vsubq_s16(aw0, vld1q_s16(w_weights + i)));
+        vst1q_s16(acc.white + i + 8, vsubq_s16(aw1, vld1q_s16(w_weights + i + 8)));
+        vst1q_s16(acc.black + i,     vsubq_s16(ab0, vld1q_s16(b_weights + i)));
+        vst1q_s16(acc.black + i + 8, vsubq_s16(ab1, vld1q_s16(b_weights + i + 8)));
     }
 #elif defined(AEGIS_USE_AVX2)
     for (int i = 0; i < HIDDEN_SIZE; i += 16) {
@@ -85,13 +96,19 @@ inline void move_feature(const Accumulator& src, Accumulator& dst,
     const int16_t* b_sub = net.ft_weights + feature_index(BLACK, sub_p, sub_sq) * HIDDEN_SIZE;
     const int16_t* b_add = net.ft_weights + feature_index(BLACK, add_p, add_sq) * HIDDEN_SIZE;
 #if defined(AEGIS_USE_NEON)
-    for (int i = 0; i < HIDDEN_SIZE; i += 8) {
-        int16x8_t sw = vld1q_s16(src.white + i);
-        int16x8_t sb = vld1q_s16(src.black + i);
-        sw = vaddq_s16(vsubq_s16(sw, vld1q_s16(w_sub + i)), vld1q_s16(w_add + i));
-        sb = vaddq_s16(vsubq_s16(sb, vld1q_s16(b_sub + i)), vld1q_s16(b_add + i));
-        vst1q_s16(dst.white + i, sw);
-        vst1q_s16(dst.black + i, sb);
+    for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+        int16x8_t sw0 = vld1q_s16(src.white + i);
+        int16x8_t sw1 = vld1q_s16(src.white + i + 8);
+        int16x8_t sb0 = vld1q_s16(src.black + i);
+        int16x8_t sb1 = vld1q_s16(src.black + i + 8);
+        sw0 = vaddq_s16(vsubq_s16(sw0, vld1q_s16(w_sub + i)),     vld1q_s16(w_add + i));
+        sw1 = vaddq_s16(vsubq_s16(sw1, vld1q_s16(w_sub + i + 8)), vld1q_s16(w_add + i + 8));
+        sb0 = vaddq_s16(vsubq_s16(sb0, vld1q_s16(b_sub + i)),     vld1q_s16(b_add + i));
+        sb1 = vaddq_s16(vsubq_s16(sb1, vld1q_s16(b_sub + i + 8)), vld1q_s16(b_add + i + 8));
+        vst1q_s16(dst.white + i,     sw0);
+        vst1q_s16(dst.white + i + 8, sw1);
+        vst1q_s16(dst.black + i,     sb0);
+        vst1q_s16(dst.black + i + 8, sb1);
     }
 #elif defined(AEGIS_USE_AVX2)
     for (int i = 0; i < HIDDEN_SIZE; i += 16) {
@@ -124,13 +141,19 @@ inline void capture_feature(const Accumulator& src, Accumulator& dst,
     const int16_t* b_s2 = net.ft_weights + feature_index(BLACK, sub2_p, sub2_sq) * HIDDEN_SIZE;
     const int16_t* b_ad = net.ft_weights + feature_index(BLACK, add_p, add_sq) * HIDDEN_SIZE;
 #if defined(AEGIS_USE_NEON)
-    for (int i = 0; i < HIDDEN_SIZE; i += 8) {
-        int16x8_t sw = vld1q_s16(src.white + i);
-        int16x8_t sb = vld1q_s16(src.black + i);
-        sw = vaddq_s16(vsubq_s16(vsubq_s16(sw, vld1q_s16(w_s1 + i)), vld1q_s16(w_s2 + i)), vld1q_s16(w_ad + i));
-        sb = vaddq_s16(vsubq_s16(vsubq_s16(sb, vld1q_s16(b_s1 + i)), vld1q_s16(b_s2 + i)), vld1q_s16(b_ad + i));
-        vst1q_s16(dst.white + i, sw);
-        vst1q_s16(dst.black + i, sb);
+    for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+        int16x8_t sw0 = vld1q_s16(src.white + i);
+        int16x8_t sw1 = vld1q_s16(src.white + i + 8);
+        int16x8_t sb0 = vld1q_s16(src.black + i);
+        int16x8_t sb1 = vld1q_s16(src.black + i + 8);
+        sw0 = vaddq_s16(vsubq_s16(vsubq_s16(sw0, vld1q_s16(w_s1 + i)),     vld1q_s16(w_s2 + i)),     vld1q_s16(w_ad + i));
+        sw1 = vaddq_s16(vsubq_s16(vsubq_s16(sw1, vld1q_s16(w_s1 + i + 8)), vld1q_s16(w_s2 + i + 8)), vld1q_s16(w_ad + i + 8));
+        sb0 = vaddq_s16(vsubq_s16(vsubq_s16(sb0, vld1q_s16(b_s1 + i)),     vld1q_s16(b_s2 + i)),     vld1q_s16(b_ad + i));
+        sb1 = vaddq_s16(vsubq_s16(vsubq_s16(sb1, vld1q_s16(b_s1 + i + 8)), vld1q_s16(b_s2 + i + 8)), vld1q_s16(b_ad + i + 8));
+        vst1q_s16(dst.white + i,     sw0);
+        vst1q_s16(dst.white + i + 8, sw1);
+        vst1q_s16(dst.black + i,     sb0);
+        vst1q_s16(dst.black + i + 8, sb1);
     }
 #elif defined(AEGIS_USE_AVX2)
     for (int i = 0; i < HIDDEN_SIZE; i += 16) {
@@ -163,19 +186,59 @@ bool load_network(const std::string& path) {
 
     char magic[8];
     in.read(magic, 8);
-    if (!in || std::memcmp(magic, MAGIC, 8) != 0) return false;
-
-    uint32_t in_sz = 0, hid_sz = 0;
-    in.read(reinterpret_cast<char*>(&in_sz), sizeof(in_sz));
-    in.read(reinterpret_cast<char*>(&hid_sz), sizeof(hid_sz));
-    if (!in || in_sz != INPUT_SIZE || hid_sz != HIDDEN_SIZE) return false;
-
-    Network tmp;
-    in.read(reinterpret_cast<char*>(tmp.ft_weights), sizeof(tmp.ft_weights));
-    in.read(reinterpret_cast<char*>(tmp.ft_biases), sizeof(tmp.ft_biases));
-    in.read(reinterpret_cast<char*>(tmp.out_weights), sizeof(tmp.out_weights));
-    in.read(reinterpret_cast<char*>(&tmp.out_bias), sizeof(tmp.out_bias));
     if (!in) return false;
+
+    Network tmp{};
+
+    if (std::memcmp(magic, MAGIC_V2, 8) == 0) {
+        uint32_t in_sz = 0, hid_sz = 0, buckets = 0;
+        in.read(reinterpret_cast<char*>(&in_sz), sizeof(in_sz));
+        in.read(reinterpret_cast<char*>(&hid_sz), sizeof(hid_sz));
+        in.read(reinterpret_cast<char*>(&buckets), sizeof(buckets));
+        if (!in || in_sz != INPUT_SIZE || hid_sz != HIDDEN_SIZE || buckets != OUTPUT_BUCKETS) {
+            return false;
+        }
+        in.read(reinterpret_cast<char*>(tmp.ft_weights), sizeof(tmp.ft_weights));
+        in.read(reinterpret_cast<char*>(tmp.ft_biases), sizeof(tmp.ft_biases));
+        in.read(reinterpret_cast<char*>(tmp.out_weights), sizeof(tmp.out_weights));
+        in.read(reinterpret_cast<char*>(tmp.out_bias), sizeof(tmp.out_bias));
+        if (!in) return false;
+    } else if (std::memcmp(magic, MAGIC_V1, 8) == 0) {
+        // Backward-compatible loader for legacy AEGISNN1 (768 -> 128)x2 -> 1 nets:
+        // zero-pad neurons [old_hid..HIDDEN_SIZE) and replicate the single output head across all buckets.
+        uint32_t in_sz = 0, old_hid = 0;
+        in.read(reinterpret_cast<char*>(&in_sz), sizeof(in_sz));
+        in.read(reinterpret_cast<char*>(&old_hid), sizeof(old_hid));
+        if (!in || in_sz != INPUT_SIZE || old_hid == 0 || old_hid > HIDDEN_SIZE) {
+            return false;
+        }
+        std::vector<int16_t> old_ft_w(static_cast<size_t>(in_sz) * old_hid);
+        std::vector<int16_t> old_ft_b(old_hid);
+        std::vector<int16_t> old_out_w(2 * old_hid);
+        int32_t old_out_b = 0;
+        in.read(reinterpret_cast<char*>(old_ft_w.data()),
+                static_cast<std::streamsize>(old_ft_w.size() * sizeof(int16_t)));
+        in.read(reinterpret_cast<char*>(old_ft_b.data()),
+                static_cast<std::streamsize>(old_ft_b.size() * sizeof(int16_t)));
+        in.read(reinterpret_cast<char*>(old_out_w.data()),
+                static_cast<std::streamsize>(old_out_w.size() * sizeof(int16_t)));
+        in.read(reinterpret_cast<char*>(&old_out_b), sizeof(old_out_b));
+        if (!in) return false;
+
+        for (uint32_t f = 0; f < in_sz; ++f) {
+            std::memcpy(tmp.ft_weights + f * HIDDEN_SIZE,
+                        old_ft_w.data() + f * old_hid,
+                        old_hid * sizeof(int16_t));
+        }
+        std::memcpy(tmp.ft_biases, old_ft_b.data(), old_hid * sizeof(int16_t));
+        for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
+            std::memcpy(tmp.out_weights[b],               old_out_w.data(),           old_hid * sizeof(int16_t));
+            std::memcpy(tmp.out_weights[b] + HIDDEN_SIZE, old_out_w.data() + old_hid, old_hid * sizeof(int16_t));
+            tmp.out_bias[b] = old_out_b;
+        }
+    } else {
+        return false;
+    }
 
     tmp.loaded = true;
     g_net = tmp;
@@ -187,15 +250,17 @@ bool save_network(const std::string& path, const Network& net) {
     std::ofstream out(path, std::ios::binary);
     if (!out) return false;
 
-    uint32_t in_sz = INPUT_SIZE;
-    uint32_t hid_sz = HIDDEN_SIZE;
-    out.write(MAGIC, 8);
+    uint32_t in_sz   = INPUT_SIZE;
+    uint32_t hid_sz  = HIDDEN_SIZE;
+    uint32_t buckets = OUTPUT_BUCKETS;
+    out.write(MAGIC_V2, 8);
     out.write(reinterpret_cast<const char*>(&in_sz), sizeof(in_sz));
     out.write(reinterpret_cast<const char*>(&hid_sz), sizeof(hid_sz));
+    out.write(reinterpret_cast<const char*>(&buckets), sizeof(buckets));
     out.write(reinterpret_cast<const char*>(net.ft_weights), sizeof(net.ft_weights));
     out.write(reinterpret_cast<const char*>(net.ft_biases), sizeof(net.ft_biases));
     out.write(reinterpret_cast<const char*>(net.out_weights), sizeof(net.out_weights));
-    out.write(reinterpret_cast<const char*>(&net.out_bias), sizeof(net.out_bias));
+    out.write(reinterpret_cast<const char*>(net.out_bias), sizeof(net.out_bias));
     return static_cast<bool>(out);
 }
 
@@ -205,11 +270,12 @@ void set_enabled(bool enabled) { g_enabled = enabled; }
 const std::string& loaded_path() { return g_path; }
 const Network& global_network() { return g_net; }
 
-int evaluate_accumulator(const Accumulator& acc, Color stm, const Network& net) {
-    const int16_t* us   = (stm == WHITE) ? acc.white : acc.black;
-    const int16_t* them = (stm == WHITE) ? acc.black : acc.white;
-    const int16_t* w_us   = net.out_weights;
-    const int16_t* w_them = net.out_weights + HIDDEN_SIZE;
+int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, const Network& net) {
+    const int bucket = output_bucket(piece_count);
+    const int16_t* us     = (stm == WHITE) ? acc.white : acc.black;
+    const int16_t* them   = (stm == WHITE) ? acc.black : acc.white;
+    const int16_t* w_us   = net.out_weights[bucket];
+    const int16_t* w_them = net.out_weights[bucket] + HIDDEN_SIZE;
 
     int64_t sum = 0;
 #if defined(AEGIS_USE_NEON)
@@ -217,29 +283,45 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, const Network& net) 
     const int16x8_t vqa   = vdupq_n_s16(QA);
     int64x2_t acc64_a = vdupq_n_s64(0);
     int64x2_t acc64_b = vdupq_n_s64(0);
+    int64x2_t acc64_c = vdupq_n_s64(0);
+    int64x2_t acc64_d = vdupq_n_s64(0);
 
     auto screlu_accum = [&](const int16_t* a, const int16_t* w) {
-        for (int i = 0; i < HIDDEN_SIZE; i += 8) {
-            int16x8_t v  = vminq_s16(vmaxq_s16(vld1q_s16(a + i), vzero), vqa);
-            int16x8_t vw = vld1q_s16(w + i);
+        for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+            int16x8_t v0  = vminq_s16(vmaxq_s16(vld1q_s16(a + i),     vzero), vqa);
+            int16x8_t vw0 = vld1q_s16(w + i);
+            int16x8_t v1  = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 8), vzero), vqa);
+            int16x8_t vw1 = vld1q_s16(w + i + 8);
 
-            int16x4_t v_lo = vget_low_s16(v);
-            int16x4_t v_hi = vget_high_s16(v);
-            int32x4_t p_lo = vmull_s16(v_lo, vget_low_s16(vw));
-            int32x4_t p_hi = vmull_s16(v_hi, vget_high_s16(vw));
-            int32x4_t v32_lo = vmovl_s16(v_lo);
-            int32x4_t v32_hi = vmovl_s16(v_hi);
+            int16x4_t v0_lo = vget_low_s16(v0);
+            int16x4_t v0_hi = vget_high_s16(v0);
+            int32x4_t p0_lo = vmull_s16(v0_lo, vget_low_s16(vw0));
+            int32x4_t p0_hi = vmull_s16(v0_hi, vget_high_s16(vw0));
+            int32x4_t v0_32_lo = vmovl_s16(v0_lo);
+            int32x4_t v0_32_hi = vmovl_s16(v0_hi);
 
-            acc64_a = vmlal_s32(acc64_a, vget_low_s32(p_lo),  vget_low_s32(v32_lo));
-            acc64_b = vmlal_s32(acc64_b, vget_high_s32(p_lo), vget_high_s32(v32_lo));
-            acc64_a = vmlal_s32(acc64_a, vget_low_s32(p_hi),  vget_low_s32(v32_hi));
-            acc64_b = vmlal_s32(acc64_b, vget_high_s32(p_hi), vget_high_s32(v32_hi));
+            acc64_a = vmlal_s32(acc64_a, vget_low_s32(p0_lo),  vget_low_s32(v0_32_lo));
+            acc64_b = vmlal_s32(acc64_b, vget_high_s32(p0_lo), vget_high_s32(v0_32_lo));
+            acc64_a = vmlal_s32(acc64_a, vget_low_s32(p0_hi),  vget_low_s32(v0_32_hi));
+            acc64_b = vmlal_s32(acc64_b, vget_high_s32(p0_hi), vget_high_s32(v0_32_hi));
+
+            int16x4_t v1_lo = vget_low_s16(v1);
+            int16x4_t v1_hi = vget_high_s16(v1);
+            int32x4_t p1_lo = vmull_s16(v1_lo, vget_low_s16(vw1));
+            int32x4_t p1_hi = vmull_s16(v1_hi, vget_high_s16(vw1));
+            int32x4_t v1_32_lo = vmovl_s16(v1_lo);
+            int32x4_t v1_32_hi = vmovl_s16(v1_hi);
+
+            acc64_c = vmlal_s32(acc64_c, vget_low_s32(p1_lo),  vget_low_s32(v1_32_lo));
+            acc64_d = vmlal_s32(acc64_d, vget_high_s32(p1_lo), vget_high_s32(v1_32_lo));
+            acc64_c = vmlal_s32(acc64_c, vget_low_s32(p1_hi),  vget_low_s32(v1_32_hi));
+            acc64_d = vmlal_s32(acc64_d, vget_high_s32(p1_hi), vget_high_s32(v1_32_hi));
         }
     };
 
     screlu_accum(us, w_us);
     screlu_accum(them, w_them);
-    int64x2_t total = vaddq_s64(acc64_a, acc64_b);
+    int64x2_t total = vaddq_s64(vaddq_s64(acc64_a, acc64_b), vaddq_s64(acc64_c, acc64_d));
     sum = vgetq_lane_s64(total, 0) + vgetq_lane_s64(total, 1);
 #elif defined(AEGIS_USE_AVX2)
     const __m256i vzero = _mm256_setzero_si256();
@@ -284,7 +366,7 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, const Network& net) 
     }
 #endif
 
-    int64_t out = (sum / QA + net.out_bias) * SCALE / (QA * QB);
+    int64_t out = (sum / QA + net.out_bias[bucket]) * SCALE / (QA * QB);
     return static_cast<int>(std::clamp<int64_t>(out, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1));
 }
 
@@ -294,11 +376,12 @@ int evaluate_direct(const Board& board, const Network& net) {
     std::memcpy(acc.black, net.ft_biases, sizeof(acc.black));
 
     Bitboard occ = board.all_occ();
+    const int piece_count = popcount(occ);
     while (occ) {
         int sq = pop_lsb(occ);
         add_feature(acc, board.piece_on(sq), sq, net);
     }
-    return evaluate_accumulator(acc, board.side(), net);
+    return evaluate_accumulator(acc, board.side(), piece_count, net);
 }
 
 int evaluate_direct(const Board& board) {

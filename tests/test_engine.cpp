@@ -193,8 +193,10 @@ void test_nnue() {
     };
     for (int i = 0; i < nnue::INPUT_SIZE * nnue::HIDDEN_SIZE; ++i) net.ft_weights[i] = next_i16(60);
     for (int i = 0; i < nnue::HIDDEN_SIZE; ++i) net.ft_biases[i] = next_i16(40);
-    for (int i = 0; i < 2 * nnue::HIDDEN_SIZE; ++i) net.out_weights[i] = next_i16(40);
-    net.out_bias = 17;
+    for (int b = 0; b < nnue::OUTPUT_BUCKETS; ++b) {
+        for (int i = 0; i < 2 * nnue::HIDDEN_SIZE; ++i) net.out_weights[b][i] = next_i16(40);
+        net.out_bias[b] = static_cast<int32_t>(next_i16(40));
+    }
     net.loaded = true;
 
     // 1. Incremental accumulator exact equivalence across castling, captures, promotions, EP
@@ -215,7 +217,7 @@ void test_nnue() {
             stack.push_move(b, legal[i], 0, net);
             UndoState u;
             b.make_move(legal[i], u);
-            int inc_eval = stack.evaluate(b.side(), 1, net);
+            int inc_eval = stack.evaluate(b.side(), popcount(b.all_occ()), 1, net);
             int dir_eval = nnue::evaluate_direct(b, net);
             if (inc_eval != dir_eval) inc_ok = false;
             b.unmake_move(legal[i], u);
@@ -247,12 +249,12 @@ void test_nnue() {
         Move m3(D5, E6, CAPTURE);
         stack.push_move(b, m3, 2, net);
         b.make_move(m3, u3);
-        int lazy_ev = stack.evaluate(b.side(), 3, net);
+        int lazy_ev = stack.evaluate(b.side(), popcount(b.all_occ()), 3, net);
         int dir_ev = nnue::evaluate_direct(b, net);
         check(lazy_ev == dir_ev, "NNUE: Multi-ply lazy accumulator + null move matches direct eval");
     }
 
-    // 3. Binary AEGISNN1 save/load round-trip
+    // 3. Binary AEGISNN2 save/load round-trip
     {
         const std::string tmp_path = "/tmp/aegis_test_net.nnue";
         bool saved = nnue::save_network(tmp_path, net);
@@ -261,7 +263,7 @@ void test_nnue() {
         sp.set_fen(Board::STARTPOS_FEN);
         bool match = loaded && (nnue::evaluate_direct(sp, net) == nnue::evaluate_direct(sp));
         std::remove(tmp_path.c_str());
-        check(match, "NNUE: Binary AEGISNN1 save/load round-trip matches exact eval");
+        check(match, "NNUE: Binary AEGISNN2 save/load round-trip matches exact eval");
     }
 }
 
