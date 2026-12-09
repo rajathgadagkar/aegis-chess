@@ -61,6 +61,8 @@ void Board::clear() {
     fullmove_number_ = 1;
     hash_ = 0;
     pawn_hash_ = 0;
+    non_pawn_hash_[WHITE] = 0;
+    non_pawn_hash_[BLACK] = 0;
     history_.clear();
 }
 
@@ -69,8 +71,10 @@ void Board::put_piece(Piece p, int sq) {
     pieces_[p] |= b;
     occ_[color_of(p)] |= b;
     mailbox_[sq] = p;
-    hash_ ^= zobrist::PIECE_KEYS[p][sq];
-    if (type_of(p) == PAWN) pawn_hash_ ^= zobrist::PIECE_KEYS[p][sq];
+    Key k = zobrist::PIECE_KEYS[p][sq];
+    hash_ ^= k;
+    if (type_of(p) == PAWN) pawn_hash_ ^= k;
+    else                    non_pawn_hash_[color_of(p)] ^= k;
 }
 
 void Board::remove_piece(Piece p, int sq) {
@@ -78,8 +82,10 @@ void Board::remove_piece(Piece p, int sq) {
     pieces_[p] ^= b;
     occ_[color_of(p)] ^= b;
     mailbox_[sq] = NO_PIECE;
-    hash_ ^= zobrist::PIECE_KEYS[p][sq];
-    if (type_of(p) == PAWN) pawn_hash_ ^= zobrist::PIECE_KEYS[p][sq];
+    Key k = zobrist::PIECE_KEYS[p][sq];
+    hash_ ^= k;
+    if (type_of(p) == PAWN) pawn_hash_ ^= k;
+    else                    non_pawn_hash_[color_of(p)] ^= k;
 }
 
 void Board::move_piece(Piece p, int from, int to) {
@@ -91,6 +97,7 @@ void Board::move_piece(Piece p, int from, int to) {
     Key delta = zobrist::PIECE_KEYS[p][from] ^ zobrist::PIECE_KEYS[p][to];
     hash_ ^= delta;
     if (type_of(p) == PAWN) pawn_hash_ ^= delta;
+    else                    non_pawn_hash_[color_of(p)] ^= delta;
 }
 
 Key Board::compute_hash() const {
@@ -226,6 +233,8 @@ void Board::make_move(Move m, UndoState& undo) {
     undo.halfmove_clock = halfmove_clock_;
     undo.hash = hash_;
     undo.pawn_hash = pawn_hash_;
+    undo.non_pawn_hash[WHITE] = non_pawn_hash_[WHITE];
+    undo.non_pawn_hash[BLACK] = non_pawn_hash_[BLACK];
 
     if (ep_square_ != NO_SQ) {
         hash_ ^= zobrist::EP_KEYS[file_of(ep_square_)];
@@ -324,6 +333,8 @@ void Board::unmake_move(Move m, const UndoState& undo) {
     halfmove_clock_ = undo.halfmove_clock;
     hash_ = undo.hash;
     pawn_hash_ = undo.pawn_hash;
+    non_pawn_hash_[WHITE] = undo.non_pawn_hash[WHITE];
+    non_pawn_hash_[BLACK] = undo.non_pawn_hash[BLACK];
 }
 
 void Board::make_null_move(UndoState& undo) {

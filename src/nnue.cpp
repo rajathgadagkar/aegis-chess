@@ -3,6 +3,14 @@
 #include <cstring>
 #include <fstream>
 
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#include <arm_neon.h>
+#define AEGIS_USE_NEON 1
+#elif defined(__AVX2__)
+#include <immintrin.h>
+#define AEGIS_USE_AVX2 1
+#endif
+
 namespace chess {
 namespace nnue {
 
@@ -15,25 +23,57 @@ bool g_enabled = false;
 std::string g_path;
 
 inline void add_feature(Accumulator& acc, Piece p, int sq, const Network& net) {
-    const int w_idx = feature_index(WHITE, p, sq) * HIDDEN_SIZE;
-    const int b_idx = feature_index(BLACK, p, sq) * HIDDEN_SIZE;
-    const int16_t* w_weights = net.ft_weights + w_idx;
-    const int16_t* b_weights = net.ft_weights + b_idx;
+    const int16_t* w_weights = net.ft_weights + feature_index(WHITE, p, sq) * HIDDEN_SIZE;
+    const int16_t* b_weights = net.ft_weights + feature_index(BLACK, p, sq) * HIDDEN_SIZE;
+#if defined(AEGIS_USE_NEON)
+    for (int i = 0; i < HIDDEN_SIZE; i += 8) {
+        int16x8_t aw = vld1q_s16(acc.white + i);
+        int16x8_t ab = vld1q_s16(acc.black + i);
+        vst1q_s16(acc.white + i, vaddq_s16(aw, vld1q_s16(w_weights + i)));
+        vst1q_s16(acc.black + i, vaddq_s16(ab, vld1q_s16(b_weights + i)));
+    }
+#elif defined(AEGIS_USE_AVX2)
+    for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+        __m256i aw = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(acc.white + i));
+        __m256i ab = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(acc.black + i));
+        __m256i ww = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_weights + i));
+        __m256i bw = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b_weights + i));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(acc.white + i), _mm256_add_epi16(aw, ww));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(acc.black + i), _mm256_add_epi16(ab, bw));
+    }
+#else
     for (int i = 0; i < HIDDEN_SIZE; ++i) {
         acc.white[i] = static_cast<int16_t>(acc.white[i] + w_weights[i]);
         acc.black[i] = static_cast<int16_t>(acc.black[i] + b_weights[i]);
     }
+#endif
 }
 
 inline void sub_feature(Accumulator& acc, Piece p, int sq, const Network& net) {
-    const int w_idx = feature_index(WHITE, p, sq) * HIDDEN_SIZE;
-    const int b_idx = feature_index(BLACK, p, sq) * HIDDEN_SIZE;
-    const int16_t* w_weights = net.ft_weights + w_idx;
-    const int16_t* b_weights = net.ft_weights + b_idx;
+    const int16_t* w_weights = net.ft_weights + feature_index(WHITE, p, sq) * HIDDEN_SIZE;
+    const int16_t* b_weights = net.ft_weights + feature_index(BLACK, p, sq) * HIDDEN_SIZE;
+#if defined(AEGIS_USE_NEON)
+    for (int i = 0; i < HIDDEN_SIZE; i += 8) {
+        int16x8_t aw = vld1q_s16(acc.white + i);
+        int16x8_t ab = vld1q_s16(acc.black + i);
+        vst1q_s16(acc.white + i, vsubq_s16(aw, vld1q_s16(w_weights + i)));
+        vst1q_s16(acc.black + i, vsubq_s16(ab, vld1q_s16(b_weights + i)));
+    }
+#elif defined(AEGIS_USE_AVX2)
+    for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+        __m256i aw = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(acc.white + i));
+        __m256i ab = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(acc.black + i));
+        __m256i ww = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_weights + i));
+        __m256i bw = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b_weights + i));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(acc.white + i), _mm256_sub_epi16(aw, ww));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(acc.black + i), _mm256_sub_epi16(ab, bw));
+    }
+#else
     for (int i = 0; i < HIDDEN_SIZE; ++i) {
         acc.white[i] = static_cast<int16_t>(acc.white[i] - w_weights[i]);
         acc.black[i] = static_cast<int16_t>(acc.black[i] - b_weights[i]);
     }
+#endif
 }
 
 inline void move_feature(const Accumulator& src, Accumulator& dst,
@@ -44,10 +84,32 @@ inline void move_feature(const Accumulator& src, Accumulator& dst,
     const int16_t* w_add = net.ft_weights + feature_index(WHITE, add_p, add_sq) * HIDDEN_SIZE;
     const int16_t* b_sub = net.ft_weights + feature_index(BLACK, sub_p, sub_sq) * HIDDEN_SIZE;
     const int16_t* b_add = net.ft_weights + feature_index(BLACK, add_p, add_sq) * HIDDEN_SIZE;
+#if defined(AEGIS_USE_NEON)
+    for (int i = 0; i < HIDDEN_SIZE; i += 8) {
+        int16x8_t sw = vld1q_s16(src.white + i);
+        int16x8_t sb = vld1q_s16(src.black + i);
+        sw = vaddq_s16(vsubq_s16(sw, vld1q_s16(w_sub + i)), vld1q_s16(w_add + i));
+        sb = vaddq_s16(vsubq_s16(sb, vld1q_s16(b_sub + i)), vld1q_s16(b_add + i));
+        vst1q_s16(dst.white + i, sw);
+        vst1q_s16(dst.black + i, sb);
+    }
+#elif defined(AEGIS_USE_AVX2)
+    for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+        __m256i sw = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src.white + i));
+        __m256i sb = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src.black + i));
+        sw = _mm256_add_epi16(_mm256_sub_epi16(sw, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_sub + i))),
+                              _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_add + i)));
+        sb = _mm256_add_epi16(_mm256_sub_epi16(sb, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b_sub + i))),
+                              _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b_add + i)));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst.white + i), sw);
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst.black + i), sb);
+    }
+#else
     for (int i = 0; i < HIDDEN_SIZE; ++i) {
         dst.white[i] = static_cast<int16_t>(src.white[i] - w_sub[i] + w_add[i]);
         dst.black[i] = static_cast<int16_t>(src.black[i] - b_sub[i] + b_add[i]);
     }
+#endif
 }
 
 inline void capture_feature(const Accumulator& src, Accumulator& dst,
@@ -61,10 +123,36 @@ inline void capture_feature(const Accumulator& src, Accumulator& dst,
     const int16_t* b_s1 = net.ft_weights + feature_index(BLACK, sub1_p, sub1_sq) * HIDDEN_SIZE;
     const int16_t* b_s2 = net.ft_weights + feature_index(BLACK, sub2_p, sub2_sq) * HIDDEN_SIZE;
     const int16_t* b_ad = net.ft_weights + feature_index(BLACK, add_p, add_sq) * HIDDEN_SIZE;
+#if defined(AEGIS_USE_NEON)
+    for (int i = 0; i < HIDDEN_SIZE; i += 8) {
+        int16x8_t sw = vld1q_s16(src.white + i);
+        int16x8_t sb = vld1q_s16(src.black + i);
+        sw = vaddq_s16(vsubq_s16(vsubq_s16(sw, vld1q_s16(w_s1 + i)), vld1q_s16(w_s2 + i)), vld1q_s16(w_ad + i));
+        sb = vaddq_s16(vsubq_s16(vsubq_s16(sb, vld1q_s16(b_s1 + i)), vld1q_s16(b_s2 + i)), vld1q_s16(b_ad + i));
+        vst1q_s16(dst.white + i, sw);
+        vst1q_s16(dst.black + i, sb);
+    }
+#elif defined(AEGIS_USE_AVX2)
+    for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+        __m256i sw = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src.white + i));
+        __m256i sb = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src.black + i));
+        sw = _mm256_add_epi16(
+            _mm256_sub_epi16(_mm256_sub_epi16(sw, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_s1 + i))),
+                             _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_s2 + i))),
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_ad + i)));
+        sb = _mm256_add_epi16(
+            _mm256_sub_epi16(_mm256_sub_epi16(sb, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b_s1 + i))),
+                             _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b_s2 + i))),
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b_ad + i)));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst.white + i), sw);
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst.black + i), sb);
+    }
+#else
     for (int i = 0; i < HIDDEN_SIZE; ++i) {
         dst.white[i] = static_cast<int16_t>(src.white[i] - w_s1[i] - w_s2[i] + w_ad[i]);
         dst.black[i] = static_cast<int16_t>(src.black[i] - b_s1[i] - b_s2[i] + b_ad[i]);
     }
+#endif
 }
 
 } // namespace
@@ -124,12 +212,77 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, const Network& net) 
     const int16_t* w_them = net.out_weights + HIDDEN_SIZE;
 
     int64_t sum = 0;
+#if defined(AEGIS_USE_NEON)
+    const int16x8_t vzero = vdupq_n_s16(0);
+    const int16x8_t vqa   = vdupq_n_s16(QA);
+    int64x2_t acc64_a = vdupq_n_s64(0);
+    int64x2_t acc64_b = vdupq_n_s64(0);
+
+    auto screlu_accum = [&](const int16_t* a, const int16_t* w) {
+        for (int i = 0; i < HIDDEN_SIZE; i += 8) {
+            int16x8_t v  = vminq_s16(vmaxq_s16(vld1q_s16(a + i), vzero), vqa);
+            int16x8_t vw = vld1q_s16(w + i);
+
+            int16x4_t v_lo = vget_low_s16(v);
+            int16x4_t v_hi = vget_high_s16(v);
+            int32x4_t p_lo = vmull_s16(v_lo, vget_low_s16(vw));
+            int32x4_t p_hi = vmull_s16(v_hi, vget_high_s16(vw));
+            int32x4_t v32_lo = vmovl_s16(v_lo);
+            int32x4_t v32_hi = vmovl_s16(v_hi);
+
+            acc64_a = vmlal_s32(acc64_a, vget_low_s32(p_lo),  vget_low_s32(v32_lo));
+            acc64_b = vmlal_s32(acc64_b, vget_high_s32(p_lo), vget_high_s32(v32_lo));
+            acc64_a = vmlal_s32(acc64_a, vget_low_s32(p_hi),  vget_low_s32(v32_hi));
+            acc64_b = vmlal_s32(acc64_b, vget_high_s32(p_hi), vget_high_s32(v32_hi));
+        }
+    };
+
+    screlu_accum(us, w_us);
+    screlu_accum(them, w_them);
+    int64x2_t total = vaddq_s64(acc64_a, acc64_b);
+    sum = vgetq_lane_s64(total, 0) + vgetq_lane_s64(total, 1);
+#elif defined(AEGIS_USE_AVX2)
+    const __m256i vzero = _mm256_setzero_si256();
+    const __m256i vqa   = _mm256_set1_epi16(QA);
+    __m256i acc64 = _mm256_setzero_si256();
+
+    auto screlu_accum = [&](const int16_t* a, const int16_t* w) {
+        for (int i = 0; i < HIDDEN_SIZE; i += 16) {
+            __m256i v  = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + i)), vzero), vqa);
+            __m256i vw = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w + i));
+
+            __m128i v_lo  = _mm256_castsi256_si128(v);
+            __m128i v_hi  = _mm256_extracti128_si256(v, 1);
+            __m128i w_lo  = _mm256_castsi256_si128(vw);
+            __m128i w_hi  = _mm256_extracti128_si256(vw, 1);
+
+            __m256i v32_0 = _mm256_cvtepi16_epi32(v_lo);
+            __m256i w32_0 = _mm256_cvtepi16_epi32(w_lo);
+            __m256i p32_0 = _mm256_mullo_epi32(v32_0, w32_0);
+            acc64 = _mm256_add_epi64(acc64, _mm256_mul_epi32(p32_0, v32_0));
+            acc64 = _mm256_add_epi64(acc64, _mm256_mul_epi32(_mm256_srli_epi64(p32_0, 32), _mm256_srli_epi64(v32_0, 32)));
+
+            __m256i v32_1 = _mm256_cvtepi16_epi32(v_hi);
+            __m256i w32_1 = _mm256_cvtepi16_epi32(w_hi);
+            __m256i p32_1 = _mm256_mullo_epi32(v32_1, w32_1);
+            acc64 = _mm256_add_epi64(acc64, _mm256_mul_epi32(p32_1, v32_1));
+            acc64 = _mm256_add_epi64(acc64, _mm256_mul_epi32(_mm256_srli_epi64(p32_1, 32), _mm256_srli_epi64(v32_1, 32)));
+        }
+    };
+
+    screlu_accum(us, w_us);
+    screlu_accum(them, w_them);
+    alignas(32) int64_t lanes[4];
+    _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), acc64);
+    sum = lanes[0] + lanes[1] + lanes[2] + lanes[3];
+#else
     for (int i = 0; i < HIDDEN_SIZE; ++i) {
         int32_t vu = std::clamp<int32_t>(us[i], 0, QA);
         int32_t vt = std::clamp<int32_t>(them[i], 0, QA);
         sum += static_cast<int64_t>(vu * vu) * w_us[i];
         sum += static_cast<int64_t>(vt * vt) * w_them[i];
     }
+#endif
 
     int64_t out = (sum / QA + net.out_bias) * SCALE / (QA * QB);
     return static_cast<int>(std::clamp<int64_t>(out, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1));

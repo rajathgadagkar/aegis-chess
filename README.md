@@ -1,6 +1,8 @@
 # AegisChess
 
-**AegisChess** is a UCI chess engine written from scratch in modern C++17 with zero external dependencies. It is an actively developed engine focused on clean architecture, perft-verified move generation, and measurable Elo progression through self-play and SPRT testing.
+**AegisChess** is a high-performance, zero-dependency UCI chess engine written from scratch in modern C++17, paired with a browser-based **Play & Analysis Studio** hosted on GitHub Pages. Designed around clean, readable systems engineering and strict empirical validation, every search heuristic, evaluation term, and neural network iteration in AegisChess is tested head-to-head against its predecessor before merging — growing by nearly **+500 Elo** single-threaded since its `v1.0.0` baseline.
+
+Under the hood, AegisChess combines **Plain Magic Bitboards** (perft-verified across all Chess Programming Wiki suites), a **Lazy SMP** multi-threaded Principal Variation Search over a **64-byte cache-line-aligned 4-way Transposition Table**, modern selectivity (**Singular Extensions/Multi-Cut**, **ProbCut**, **Pawn & Non-Pawn Correction History**, **History Leaf Pruning**, **LMP/RFP/SEE/IIR/LMR**), a built-in **341-position GM Opening Book**, and **dual evaluation backends**: a Texel-tuned tapered Handcrafted Evaluation (HCE) alongside a SIMD-accelerated (**ARM NEON / x86 AVX2**) `(768 -> 128)x2 -> 1` SCReLU **NNUE** with its own built-in multi-threaded C++17 self-play trainer. Everything compiles cleanly with zero external libraries and zero warnings under `-Wall -Wextra -Wpedantic`.
 
 ## Development Progression
 
@@ -19,13 +21,14 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v1.8.0` | **NNUE Evaluation Foundation** (`(768 -> 128)x2 -> 1` SCReLU, incremental per-worker accumulator stack, `AEGISNN1` format, `UseNNUE` / `EvalFile` UCI options, C++17 `aegis-nnue-trainer`, starter `networks/aegis-v1.nnue`) | `23,672` HCE / `26,105` NNUE (`3.73M nps`) | Opt-in (`UseNNUE`, 0-overhead HCE default) |
 | `v1.9.0` | **Pawn Correction History** (`64 KB` per-worker damped EMA eval correction) + **Scaled-Up NNUE** (`680,599` quiet positions, 45 epochs) | `24,724` nodes (`7 ms`, `3.53M nps`) | **+46.6 Elo** HCE (`+9 =16 -5`), **+88.7 Elo** NNUE (`+12 =1 -7`) |
 | `v2.0.0` | **Built-In GM Opening Book** (`341` positions, `OwnBook` / `BookBestMove`), **Singular Multi-Cut**, **Negative Singular Extensions**, **History Leaf Pruning**, **1.02M-Pos NNUE** (`15,000` d5 games, 50 epochs), **Web Studio v2.0** | `24,724` nodes (`6 ms`, `4.12M nps`) | **+11.6 Elo** HCE (`+8 =15 -7`, book off), **+107.5 Elo** NNUE (`+12 =2 -6`) |
+| `v2.1.0` | **ARM NEON / x86 AVX2 SIMD NNUE** (`+59%` deeper-search NPS), **ProbCut**, **Non-Pawn Correction History**, **2.06M-Pos NNUE** (`30,000` d5 games, 60 epochs) | `24,993` HCE (`3.57M nps`) / `27,736` NNUE (`3.96M nps`) | **+58.5 Elo** HCE (`+11 =13 -6`), **+269.4 Elo** NNUE (`+14 =5 -1`), **+17.4 Elo** NNUE vs HCE (`+8 =5 -7`) |
 
 ## Engine Architecture
 
 ### Board Representation & Move Generation
 - 64-bit bitboard representation with redundant mailbox array for O(1) piece-on-square queries.
 - O(1) **Plain Magic Bitboards** initialized deterministically at startup via Carry-Rippler subset enumeration.
-- Incremental **SplitMix64 Zobrist hashing** for both full position keys (`hash`) and dedicated pawn-structure keys (`pawn_hash`).
+- Incremental **SplitMix64 Zobrist hashing** for full position keys (`hash`), pawn-structure keys (`pawn_hash`), and per-color non-pawn material keys (`non_pawn_hash[2]`).
 - Full FIDE draw detection: threefold repetition, 50-move clock, and insufficient material.
 
 ### Search
@@ -34,8 +37,9 @@ Every major search and evaluation milestone is tracked against its immediate pre
 - **Built-In Opening Book**: Zero-dependency Zobrist-keyed GM opening repertoire (`include/book.hpp`, `src/book.cpp`, **341 unique positions** across 33 major lines) with weighted random or deterministic best-move probing (`OwnBook` / `BookBestMove` UCI options).
 - **Selectivity, Extensions & Pruning**:
   - **Singular Extensions** (`depth >= 8`) with **Singular Multi-Cut** (`s_beta >= beta`) and **Negative Singular Extensions** (`-1` ply when the TT move is not singular above beta)
+  - **ProbCut** (`depth >= 5` non-PV nodes, SEE-filtered shallow capture verification at `beta + 200 + 50 * !improving`)
   - Quiescence search with **TT probing**, **Delta Pruning**, and **SEE** capture pruning
-  - **Reverse Futility Pruning (RFP)**, **Razoring**, **Futility Pruning**, **Late Move Pruning (LMP)**, **History Leaf Pruning** (`depth <= 2` quiet moves with deep negative history), and **Main-Search SEE Pruning** scaled by the **Improving Heuristic**, **Pawn Correction History** (`16,384`-entry damped EMA table per side), and TT-refined static eval
+  - **Reverse Futility Pruning (RFP)**, **Razoring**, **Futility Pruning**, **Late Move Pruning (LMP)**, **History Leaf Pruning** (`depth <= 2` quiet moves with deep negative history), and **Main-Search SEE Pruning** scaled by the **Improving Heuristic**, **Pawn & Non-Pawn Correction History** (per-worker damped EMA tables), and TT-refined static eval
   - **Internal Iterative Reductions (IIR)**, adaptive **Null-Move Pruning (NMP)**, and check extensions
   - Precomputed logarithmic **Late Move Reductions (LMR)** modulated by quiet history
 - **Move Ordering**: TT move -> Winning/Equal Captures (SEE + MVV-LVA + **Capture History**) -> Promotions -> Killers -> Countermove Heuristic -> **From-To + Piece-To History Gravity with Malus** -> Losing Captures.
@@ -43,7 +47,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 ### Evaluation
 - **Dual Evaluation Backends** (selectable via UCI `UseNNUE` & `EvalFile`):
   - **Handcrafted Evaluation (Default)**: Tapered middlegame/endgame evaluation interpolated across 24 game-phase units with **PeSTO** material/PST anchors and **Texel-calibrated** structural weights.
-  - **Perspective NNUE (`(768 -> 128)x2 -> 1` SCReLU)**: Quantized `int16`/`int32` (`QA=255, QB=64`) dual-perspective neural network with per-worker incremental accumulator stack (`3.73M nps`), portable `AEGISNN1` binary format (`networks/aegis-v1.nnue`, ~193 KB), and a built-in multi-threaded C++17 trainer (`tools/nnue_trainer.cpp`).
+  - **SIMD-Accelerated Perspective NNUE (`(768 -> 128)x2 -> 1` SCReLU)**: Quantized `int16`/`int32` (`QA=255, QB=64`) dual-perspective neural network with **ARM NEON / x86 AVX2** vectorized accumulator updates & SCReLU inference (`3.96M nps` bench, `+59%` deeper-search NPS over scalar), portable `AEGISNN1` binary format (`networks/aegis-v1.nnue`, ~193 KB), and a built-in multi-threaded C++17 trainer (`tools/nnue_trainer.cpp`).
 - **Thread-Local Pawn Hash Table** (16,384 entries per worker, zero lock contention) caching pawn PSTs, **connected/phalanx pawns**, **passed pawns**, **isolated** and **doubled** pawn penalties, and pawn attack bitboards.
 - **Non-linear Concave Mobility Tables** for Knights, Bishops, Rooks, and Queens over enemy-pawn-filtered safe squares.
 - Positional & endgame terms: **unblocked passed pawn** bonus, **pawn threats** on enemy minor pieces, **rook battery** (doubled rooks), **king open / semi-open file** penalties (when enemy majors are present), quadratic **king-zone attack safety**, **knight outposts**, **rooks on the 7th rank**, endgame king proximity to passed pawns, **endgame mop-up** evaluation, **opposite-colored bishop** drawishness scaling, **bishop pair**, **open / semi-open rook files**, **king pawn shield**, and side-to-move tempo.
@@ -131,7 +135,8 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] NNUE evaluation foundation (`(768 -> 128)x2 -> 1` SCReLU, incremental accumulators, C++17 trainer & `networks/aegis-v1.nnue`)
 - [x] Pawn Correction History (`+46.6 Elo`) & scaled-up 680k-position NNUE (`+88.7 Elo` over v1.8.0 net)
 - [x] Built-in GM Opening Book (`341` positions), Singular Multi-Cut / Negative Extensions, History Leaf Pruning, 1.02M-position NNUE (`+107.5 Elo` over v1.9.0 net), and Web Studio v2.0
-- [ ] Large-scale NNUE training (5M+ positions / Bullet) to surpass HCE as default eval
+- [x] ARM NEON / x86 AVX2 SIMD NNUE, ProbCut (`+58.5 Elo` HCE), Non-Pawn Correction History, and 2.06M-position NNUE (`+269.4 Elo` over v2.0.0 NNUE, `+17.4 Elo` over v2.1.0 HCE)
+- [ ] Wider NNUE (`(768 -> 256)x2 -> 1` with output buckets) + 100-game SPRT to make NNUE the default eval
 - [ ] External Polyglot `.bin` loader & Syzygy endgame tablebases
 
 ## License

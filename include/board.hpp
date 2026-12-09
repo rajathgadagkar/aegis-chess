@@ -15,6 +15,7 @@ struct UndoState {
     int halfmove_clock = 0;
     Key hash = 0;
     Key pawn_hash = 0;
+    Key non_pawn_hash[COLOR_NB]{};
 };
 
 class Board {
@@ -58,6 +59,7 @@ public:
     int fullmove_number() const { return fullmove_number_; }
     Key hash() const { return hash_; }
     Key pawn_hash() const { return pawn_hash_; }
+    Key non_pawn_hash(Color c) const { return non_pawn_hash_[c]; }
     int king_sq(Color c) const { return lsb(pieces_[make_piece(c, KING)]); }
 
 private:
@@ -72,6 +74,7 @@ private:
     int fullmove_number_ = 1;
     Key hash_ = 0;
     Key pawn_hash_ = 0;
+    Key non_pawn_hash_[COLOR_NB]{};
 
     std::vector<Key> history_;
 
