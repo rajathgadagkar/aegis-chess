@@ -28,6 +28,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v2.5.0` | **TT-PV Bit**, **TT-Capture LMR**, **Capture LMR**, **LMR Deeper Re-Search**, **Double Singular Extensions**, **4-Ply Continuation History**, **Continuation Correction History** (`cont_corr`), and **Stronger Adaptive NMP** (`R = 3 + d/3 + min((ev-beta)/200, 3)`) | `15,383` NNUE (`-5.4%` nodes) | **+94.9 Elo** (`+11 =16 -3`, `63.3%`) |
 | `v2.6.0` | **50-Move Rule Eval Dampening**, **Null-Move Verification Search** (`depth >= 12`), **Capture History Pruning**, **LMR Shallow Re-Search**, **Eval-Based History Bonus Scaling**, **Aspiration Fail-High Depth Reduction**, and **Web Studio v2.6.0** | `16,642` NNUE (`1.85M nps`) | **+11.6 Elo** (`+7 =17 -6`, `51.7%`) |
 | `v2.7.0` | **Lazy Dirty-Flag NNUE Accumulator Stack**, **TT-First Deferred Move Generation** (`Board::is_pseudo_legal`), **Non-Atomic Per-Worker Node Counting**, **5-Piece Syzygy WDL/DTZ Disk Probing & Root DTZ**, and **Web Studio v2.7.0** (Infinite Analysis, Resign, 3-Fold/50-Move Claim Draw) | `15,230` NNUE (`-8.5%` nodes) | **+94.9 Elo** (`+11 =16 -3`, `63.3%`) |
+| `v2.8.0` | **5-Stage MovePicker** (`generate_quiets`, deferred quiet gen after killers/countermove), **In-Check Quiescence Evasions + Per-Capture Delta Pruning**, **1024-Scaled Fractional LMR**, **6-Ply Continuation History**, **2-Ply Continuation Correction History**, **Improving Fallback Across Checks**, `FiftyMoveRule` UCI option & **Web Studio v2.8.0** (Premoves + 50-Move Rule toggle) | `16,676` NNUE (`2.38M nps`) | **+46.6 Elo** (`+8 =18 -4`, `56.7%`) |
 
 ## Engine Architecture
 
@@ -126,7 +127,7 @@ make nnue-trainer
 ./aegis-nnue-trainer --load-bin data/gen2.bin --resume networks/aegis-v1.nnue --epochs 8 --lr 0.0003 --wdl 0.25 --out networks/aegis-v2.nnue
 ```
 
-## Web Playground & Analysis Studio (`v2.7.0`)
+## Web Playground & Analysis Studio (`v2.8.0`)
 
 The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featuring:
 - **Continuous Infinite Analysis & 50-Move Rule Toggle**: In **Analysis Mode**, the engine searches continuously up to depth 64 without artificial time stops, with a live **Enforce 50-Move Rule** toggle so you can switch between tournament evaluation and pure theoretical evaluation. In **Play Mode**, the 50-move rule is always enforced and `Auto (Smart Time)` allocates time from the active Fischer clock (or converges adaptively in Unlimited games), with a **Move Now** button.
@@ -155,6 +156,7 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] TT-PV Bit, TT-Capture & Capture LMR, LMR Deeper Re-Search, Double Singular Extensions, 4-Ply Continuation History, Continuation Correction History & Stronger NMP (`+94.9 Elo` over v2.4.0)
 - [x] 50-Move Rule Eval Dampening, Null-Move Verification Search, Capture History Pruning, LMR Shallow Re-Search, Eval-Based History Bonus Scaling, Aspiration Fail-High Reduction & Web Studio `v2.6.0` (`+11.6 Elo` over v2.5.0)
 - [x] Lazy Dirty-Flag NNUE Accumulator Stack, TT-First Deferred Move Generation, Non-Atomic Node Counting, 5-Piece Syzygy WDL/DTZ Disk Probing & Root DTZ, and Web Studio `v2.7.0` (`+94.9 Elo` over v2.6.0)
+- [x] 5-Stage MovePicker (`generate_quiets`), In-Check Quiescence Evasions & Delta Pruning, 1024-Scaled Fractional LMR, 6-Ply Continuation History, 2-Ply Continuation Correction History, `FiftyMoveRule` UCI option, and Web Studio `v2.8.0` Premoves (`+46.6 Elo` over v2.7.0)
 - [ ] 6-piece Syzygy WDL/DTZ disk probing & full Polyglot Zobrist book compatibility
 - [ ] 10M+ position anchored multi-gen NNUE training run & wider L1 architecture (`256x2` / `512x2`)
 

@@ -229,6 +229,140 @@ void generate_pseudo_legal(const Board& board, MoveList& list, bool captures_onl
     }
 }
 
+void generate_quiets(const Board& board, MoveList& list) {
+    list.count = 0;
+
+    Color us = board.side();
+    Bitboard all_occ = board.all_occ();
+    Bitboard empty = ~all_occ;
+
+    // 1. Quiet pawn pushes + non-capture underpromotions (PROMO_Q is generated in captures_only)
+    Bitboard pawns = board.piece_bb(us, PAWN);
+    if (us == WHITE) {
+        Bitboard single_push = (pawns << 8) & empty;
+        Bitboard promo_push = single_push & RANK_8_BB;
+        Bitboard quiet_push = single_push & ~RANK_8_BB;
+        Bitboard double_push = ((quiet_push & RANK_3_BB) << 8) & empty;
+
+        while (quiet_push) {
+            int to = pop_lsb(quiet_push);
+            list.push(Move(to - 8, to, QUIET));
+        }
+        while (double_push) {
+            int to = pop_lsb(double_push);
+            list.push(Move(to - 16, to, DOUBLE_PAWN_PUSH));
+        }
+        while (promo_push) {
+            int to = pop_lsb(promo_push);
+            list.push(Move(to - 8, to, PROMO_R));
+            list.push(Move(to - 8, to, PROMO_B));
+            list.push(Move(to - 8, to, PROMO_N));
+        }
+    } else {
+        constexpr Bitboard RANK_6_BB = RANK_1_BB << 40;
+        Bitboard single_push = (pawns >> 8) & empty;
+        Bitboard promo_push = single_push & RANK_1_BB;
+        Bitboard quiet_push = single_push & ~RANK_1_BB;
+        Bitboard double_push = ((quiet_push & RANK_6_BB) >> 8) & empty;
+
+        while (quiet_push) {
+            int to = pop_lsb(quiet_push);
+            list.push(Move(to + 8, to, QUIET));
+        }
+        while (double_push) {
+            int to = pop_lsb(double_push);
+            list.push(Move(to + 16, to, DOUBLE_PAWN_PUSH));
+        }
+        while (promo_push) {
+            int to = pop_lsb(promo_push);
+            list.push(Move(to + 8, to, PROMO_R));
+            list.push(Move(to + 8, to, PROMO_B));
+            list.push(Move(to + 8, to, PROMO_N));
+        }
+    }
+
+    // 2. Knights
+    Bitboard knights = board.piece_bb(us, KNIGHT);
+    while (knights) {
+        int from = pop_lsb(knights);
+        Bitboard att = attacks::KNIGHT_ATTACKS[from] & empty;
+        while (att) {
+            list.push(Move(from, pop_lsb(att), QUIET));
+        }
+    }
+
+    // 3. Bishops
+    Bitboard bishops = board.piece_bb(us, BISHOP);
+    while (bishops) {
+        int from = pop_lsb(bishops);
+        Bitboard att = attacks::bishop_attacks(from, all_occ) & empty;
+        while (att) {
+            list.push(Move(from, pop_lsb(att), QUIET));
+        }
+    }
+
+    // 4. Rooks
+    Bitboard rooks = board.piece_bb(us, ROOK);
+    while (rooks) {
+        int from = pop_lsb(rooks);
+        Bitboard att = attacks::rook_attacks(from, all_occ) & empty;
+        while (att) {
+            list.push(Move(from, pop_lsb(att), QUIET));
+        }
+    }
+
+    // 5. Queens
+    Bitboard queens = board.piece_bb(us, QUEEN);
+    while (queens) {
+        int from = pop_lsb(queens);
+        Bitboard att = attacks::queen_attacks(from, all_occ) & empty;
+        while (att) {
+            list.push(Move(from, pop_lsb(att), QUIET));
+        }
+    }
+
+    // 6. King
+    int ksq = board.king_sq(us);
+    Bitboard king_att = attacks::KING_ATTACKS[ksq] & empty;
+    while (king_att) {
+        list.push(Move(ksq, pop_lsb(king_att), QUIET));
+    }
+
+    // 7. Castling
+    uint8_t cr = board.castling();
+    if (us == WHITE) {
+        if ((cr & WHITE_OO) &&
+            !(all_occ & (sq_bb(F1) | sq_bb(G1))) &&
+            !board.is_square_attacked(E1, BLACK) &&
+            !board.is_square_attacked(F1, BLACK) &&
+            !board.is_square_attacked(G1, BLACK)) {
+            list.push(Move(E1, G1, KING_CASTLE));
+        }
+        if ((cr & WHITE_OOO) &&
+            !(all_occ & (sq_bb(D1) | sq_bb(C1) | sq_bb(B1))) &&
+            !board.is_square_attacked(E1, BLACK) &&
+            !board.is_square_attacked(D1, BLACK) &&
+            !board.is_square_attacked(C1, BLACK)) {
+            list.push(Move(E1, C1, QUEEN_CASTLE));
+        }
+    } else {
+        if ((cr & BLACK_OO) &&
+            !(all_occ & (sq_bb(F8) | sq_bb(G8))) &&
+            !board.is_square_attacked(E8, WHITE) &&
+            !board.is_square_attacked(F8, WHITE) &&
+            !board.is_square_attacked(G8, WHITE)) {
+            list.push(Move(E8, G8, KING_CASTLE));
+        }
+        if ((cr & BLACK_OOO) &&
+            !(all_occ & (sq_bb(D8) | sq_bb(C8) | sq_bb(B8))) &&
+            !board.is_square_attacked(E8, WHITE) &&
+            !board.is_square_attacked(D8, WHITE) &&
+            !board.is_square_attacked(C8, WHITE)) {
+            list.push(Move(E8, C8, QUEEN_CASTLE));
+        }
+    }
+}
+
 void generate_legal(Board& board, MoveList& list, bool captures_only) {
     MoveList pseudo;
     generate_pseudo_legal(board, pseudo, captures_only);

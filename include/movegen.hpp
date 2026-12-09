@@ -19,6 +19,7 @@ struct MoveList {
 };
 
 void generate_pseudo_legal(const Board& board, MoveList& list, bool captures_only = false);
+void generate_quiets(const Board& board, MoveList& list);
 void generate_legal(Board& board, MoveList& list, bool captures_only = false);
 
 uint64_t perft(Board& board, int depth);

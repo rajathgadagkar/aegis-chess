@@ -66,6 +66,7 @@ private:
         int16_t pawn_corr[COLOR_NB][CORR_SIZE]{};
         int16_t non_pawn_corr[COLOR_NB][COLOR_NB][NP_CORR_SIZE]{};
         int16_t cont_corr[COLOR_NB][PIECE_NB][SQUARE_NB]{};
+        int16_t cont_corr2[COLOR_NB][PIECE_NB][SQUARE_NB]{};
         Move countermoves[COLOR_NB][SQUARE_NB][SQUARE_NB]{};
         Move prev_move[MAX_PLY]{};
         Piece prev_piece[MAX_PLY]{};

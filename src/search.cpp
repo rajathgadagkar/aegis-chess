@@ -21,13 +21,18 @@ constexpr int MVV_LVA[PIECE_TYPE_NB][PIECE_TYPE_NB] = {
     { 10, 20, 30, 40, 50, 0 }  // K
 };
 
+constexpr int Q_PIECE_VAL[PIECE_TYPE_NB] = { 100, 325, 335, 520, 980, 0 };
+
+constexpr int LMR_SCALE = 1024;
+
 struct LMRTable {
     int table[64][64]{};
     LMRTable() {
         for (int d = 1; d < 64; ++d) {
             for (int m = 1; m < 64; ++m) {
-                table[d][m] = static_cast<int>(0.75 + std::log(static_cast<double>(d)) *
-                                                         std::log(static_cast<double>(m)) / 2.25);
+                double base = 0.75 + std::log(static_cast<double>(d)) *
+                                     std::log(static_cast<double>(m)) / 2.25;
+                table[d][m] = static_cast<int>(base * LMR_SCALE);
             }
         }
     }
@@ -52,6 +57,7 @@ void Searcher::clear_tt() {
         std::memset(w->pawn_corr, 0, sizeof(w->pawn_corr));
         std::memset(w->non_pawn_corr, 0, sizeof(w->non_pawn_corr));
         std::memset(w->cont_corr, 0, sizeof(w->cont_corr));
+        std::memset(w->cont_corr2, 0, sizeof(w->cont_corr2));
         std::memset(w->countermoves, 0, sizeof(w->countermoves));
     }
 }
@@ -124,6 +130,9 @@ void Searcher::update_quiet_histories(Worker& w, const Board& board, Move m, int
         if (ply >= 4 && w.prev_piece[ply - 4] != NO_PIECE && !w.prev_move[ply - 4].is_null()) {
             update_stat(w.conthist[w.prev_piece[ply - 4]][w.prev_move[ply - 4].to()][moved][m.to()], bonus / 2);
         }
+        if (ply >= 6 && w.prev_piece[ply - 6] != NO_PIECE && !w.prev_move[ply - 6].is_null()) {
+            update_stat(w.conthist[w.prev_piece[ply - 6]][w.prev_move[ply - 6].to()][moved][m.to()], bonus / 4);
+        }
     }
 }
 
@@ -148,6 +157,9 @@ int Searcher::get_quiet_history(const Worker& w, const Board& board, Move m, int
         }
         if (ply >= 4 && w.prev_piece[ply - 4] != NO_PIECE && !w.prev_move[ply - 4].is_null()) {
             h += w.conthist[w.prev_piece[ply - 4]][w.prev_move[ply - 4].to()][moved][m.to()] / 2;
+        }
+        if (ply >= 6 && w.prev_piece[ply - 6] != NO_PIECE && !w.prev_move[ply - 6].is_null()) {
+            h += w.conthist[w.prev_piece[ply - 6]][w.prev_move[ply - 6].to()][moved][m.to()] / 4;
         }
     }
     return h;
@@ -207,6 +219,10 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) 
     }
     if (stop_.load(std::memory_order_relaxed)) return 0;
 
+    if ((fifty_move_rule_ && board.is_fifty_move_draw()) || board.is_insufficient_material()) {
+        return 0;
+    }
+
     if (ply >= MAX_PLY - 1) return eval_node(w, board, ply);
 
     if (popcount(board.all_occ()) <= tb::max_pieces()) {
@@ -216,6 +232,7 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) 
 
     int orig_alpha = alpha;
     bool is_pv = (beta - alpha > 1);
+    bool in_chk = board.in_check();
 
     TTEntry tt_entry;
     Move tt_move{};
@@ -229,38 +246,60 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) 
         }
     }
 
-    int stand_pat = eval_node(w, board, ply);
-    if (stand_pat >= beta) return beta;
-    if (stand_pat > alpha) alpha = stand_pat;
+    int stand_pat = -SCORE_INF;
+    int best_score = -SCORE_INF;
+    if (!in_chk) {
+        stand_pat = eval_node(w, board, ply);
+        best_score = stand_pat;
+        if (stand_pat >= beta) return beta;
+        if (stand_pat > alpha) alpha = stand_pat;
 
-    if (stand_pat + 1050 < alpha && board.has_non_pawn_material(board.side())) {
-        return alpha;
+        if (stand_pat + 1050 < alpha && board.has_non_pawn_material(board.side())) {
+            return alpha;
+        }
     }
 
     MoveList list;
-    generate_pseudo_legal(board, list, true);
+    generate_pseudo_legal(board, list, !in_chk);
 
     int scores[256];
     for (int i = 0; i < list.size(); ++i) {
-        if (list[i] == tt_move) {
+        Move lm = list[i];
+        if (lm == tt_move) {
             scores[i] = 2000000;
+        } else if (lm.is_capture() || lm.is_promotion()) {
+            Piece moved = board.piece_on(lm.from());
+            PieceType attacker = type_of(moved);
+            PieceType victim = lm.is_ep() ? PAWN : (lm.is_capture() ? type_of(board.piece_on(lm.to())) : PAWN);
+            int cap_h = (lm.is_capture() && moved != NO_PIECE && victim < PIECE_TYPE_NB)
+                            ? w.cap_history[moved][lm.to()][victim] / 4
+                            : 0;
+            scores[i] = 100000 + MVV_LVA[attacker][victim] * 100 + (lm.is_promotion() ? 9000 : 0) + cap_h;
         } else {
-            PieceType attacker = type_of(board.piece_on(list[i].from()));
-            PieceType victim = list[i].is_ep() ? PAWN : type_of(board.piece_on(list[i].to()));
-            scores[i] = MVV_LVA[attacker][victim] * 100 + (list[i].is_promotion() ? 9000 : 0);
+            scores[i] = get_quiet_history(w, board, lm, ply);
         }
     }
 
     Color us = board.side();
-    int best_score = stand_pat;
     Move best_move{};
+    int legal_moves = 0;
 
     for (int i = 0; i < list.size(); ++i) {
         pick_best_move(list.moves.data(), scores, list.size(), i);
         Move m = list[i];
 
-        if (!m.is_promotion() && !board.see_ge(m, 0)) {
-            continue;
+        if (!in_chk) {
+            if (!m.is_promotion()) {
+                PieceType vic = m.is_ep() ? PAWN : type_of(board.piece_on(m.to()));
+                if (vic < PIECE_TYPE_NB && stand_pat + Q_PIECE_VAL[vic] + 200 < alpha) {
+                    continue;
+                }
+                if (!board.see_ge(m, 0)) {
+                    continue;
+                }
+            }
+        } else if (legal_moves > 0 && !m.is_capture() && !m.is_promotion() && best_score > -SCORE_MATE_IN_MAX) {
+            if (legal_moves >= 4 && scores[i] < -4000) continue;
         }
 
         UndoState undo;
@@ -270,6 +309,7 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) 
             board.unmake_move(m, undo);
             continue;
         }
+        ++legal_moves;
 
         int score = -quiescence(w, board, -beta, -alpha, ply + 1);
         board.unmake_move(m, undo);
@@ -284,6 +324,10 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) 
                 if (alpha >= beta) break;
             }
         }
+    }
+
+    if (in_chk && legal_moves == 0) {
+        return -SCORE_MATE + ply;
     }
 
     TTFlag flag = (best_score >= beta) ? TT_LOWER : (best_score > orig_alpha ? TT_EXACT : TT_UPPER);
@@ -365,11 +409,21 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         if (ply >= 1 && w.prev_piece[ply - 1] != NO_PIECE && !w.prev_move[ply - 1].is_null()) {
             corr += w.cont_corr[side][w.prev_piece[ply - 1]][w.prev_move[ply - 1].to()] / (3 * Worker::CORR_GRAIN);
         }
+        if (ply >= 2 && w.prev_piece[ply - 2] != NO_PIECE && !w.prev_move[ply - 2].is_null()) {
+            corr += w.cont_corr2[side][w.prev_piece[ply - 2]][w.prev_move[ply - 2].to()] / (4 * Worker::CORR_GRAIN);
+        }
         static_ev = std::clamp(raw_eval + corr, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1);
     }
     w.static_eval[ply] = static_ev;
-    bool improving = (!in_chk && ply >= 2 && w.static_eval[ply - 2] != -SCORE_INF &&
-                      static_ev > w.static_eval[ply - 2]);
+
+    bool improving = false;
+    if (!in_chk) {
+        if (ply >= 2 && w.static_eval[ply - 2] != -SCORE_INF) {
+            improving = (static_ev > w.static_eval[ply - 2]);
+        } else if (ply >= 4 && w.static_eval[ply - 4] != -SCORE_INF) {
+            improving = (static_ev > w.static_eval[ply - 4]);
+        }
+    }
 
     int eval = static_ev;
     if (!in_chk && tt_hit && std::abs(tt_score) < SCORE_MATE_IN_MAX) {
@@ -477,41 +531,153 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                                eval + 120 * depth <= alpha);
     int lmp_limit = (3 + depth * depth) / (improving ? 1 : 2);
 
-    // TT-first deferred move generation: try valid TT move before generating all moves
-    bool try_tt_first = !tt_move.is_null() && tt_move != excluded && board.is_pseudo_legal(tt_move);
-    bool tried_tt = false;
-    bool generated = false;
-    MoveList list;
-    int scores[256];
-    int move_idx = 0;
+    // 5-Stage MovePicker: TT -> Good Captures/Q-Promos -> Killers/Countermove -> Quiets -> Bad Captures
+    enum Stage : int {
+        STAGE_TT = 0,
+        STAGE_GEN_CAPS,
+        STAGE_GOOD_CAPS,
+        STAGE_KILLERS,
+        STAGE_GEN_QUIETS,
+        STAGE_QUIETS,
+        STAGE_BAD_CAPS,
+        STAGE_DONE
+    };
 
-    while (true) {
-        Move m{};
-        int move_score = 0;
-        if (try_tt_first) {
-            m = tt_move;
-            move_score = 2000000;
-            try_tt_first = false;
-            tried_tt = true;
-        } else {
-            if (!generated) {
-                generate_pseudo_legal(board, list, false);
-                for (int k = 0; k < list.size(); ++k) {
-                    scores[k] = score_move(w, board, list[k], tt_move, ply);
+    Stage stage = STAGE_TT;
+    Move tried_tt_move{};
+    MoveList caps;
+    int cap_scores[256];
+    int cap_idx = 0;
+
+    Move bad_caps[256];
+    int bad_cap_count = 0;
+    int bad_cap_idx = 0;
+
+    Move killer_cands[3]{};
+    int killer_cand_count = 0;
+    int killer_idx = 0;
+    Move tried_killers[3]{};
+    int tried_killer_count = 0;
+
+    MoveList quiets;
+    int quiet_scores[256];
+    int quiet_idx = 0;
+
+    auto next_move = [&](Move& out_m, int& out_score, bool& out_is_killer) -> bool {
+        out_is_killer = false;
+        while (stage != STAGE_DONE) {
+            if (stage == STAGE_TT) {
+                stage = STAGE_GEN_CAPS;
+                if (!tt_move.is_null() && tt_move != excluded && board.is_pseudo_legal(tt_move)) {
+                    tried_tt_move = tt_move;
+                    out_m = tt_move;
+                    out_score = 2000000;
+                    return true;
                 }
-                generated = true;
+            } else if (stage == STAGE_GEN_CAPS) {
+                generate_pseudo_legal(board, caps, true);
+                for (int k = 0; k < caps.size(); ++k) {
+                    Move cm = caps[k];
+                    Piece mp = board.piece_on(cm.from());
+                    PieceType att = type_of(mp);
+                    PieceType vic = cm.is_ep() ? PAWN : (cm.is_capture() ? type_of(board.piece_on(cm.to())) : PAWN);
+                    int cap_h = (cm.is_capture() && mp != NO_PIECE && vic < PIECE_TYPE_NB)
+                                    ? w.cap_history[mp][cm.to()][vic]
+                                    : 0;
+                    cap_scores[k] = MVV_LVA[att][vic] * 100 + (cm.is_promotion() ? 9000 : 0) + cap_h;
+                }
+                cap_idx = 0;
+                stage = STAGE_GOOD_CAPS;
+            } else if (stage == STAGE_GOOD_CAPS) {
+                while (cap_idx < caps.size()) {
+                    pick_best_move(caps.moves.data(), cap_scores, caps.size(), cap_idx);
+                    Move cm = caps[cap_idx];
+                    int cs = cap_scores[cap_idx];
+                    ++cap_idx;
+                    if (cm == tried_tt_move || cm == excluded) continue;
+                    if (cm.is_promotion() || board.see_ge(cm, 0)) {
+                        out_m = cm;
+                        out_score = 1000000 + cs;
+                        return true;
+                    }
+                    bad_caps[bad_cap_count++] = cm;
+                }
+                // Prepare killer & countermove candidates before generating all quiets
+                killer_cand_count = 0;
+                if (ply < MAX_PLY) {
+                    if (!w.killers[ply][0].is_null()) killer_cands[killer_cand_count++] = w.killers[ply][0];
+                    if (!w.killers[ply][1].is_null()) killer_cands[killer_cand_count++] = w.killers[ply][1];
+                    if (ply > 0 && !w.prev_move[ply - 1].is_null()) {
+                        Move pm = w.prev_move[ply - 1];
+                        Move cm = w.countermoves[us][pm.from()][pm.to()];
+                        if (!cm.is_null()) killer_cands[killer_cand_count++] = cm;
+                    }
+                }
+                killer_idx = 0;
+                stage = STAGE_KILLERS;
+            } else if (stage == STAGE_KILLERS) {
+                while (killer_idx < killer_cand_count) {
+                    Move km = killer_cands[killer_idx++];
+                    if (km == tried_tt_move || km == excluded || km.is_capture() || km.is_promotion()) continue;
+                    bool dup = false;
+                    for (int t = 0; t < tried_killer_count; ++t) {
+                        if (tried_killers[t] == km) { dup = true; break; }
+                    }
+                    if (dup) continue;
+                    if (board.is_pseudo_legal(km)) {
+                        tried_killers[tried_killer_count++] = km;
+                        out_m = km;
+                        out_score = 800000 - tried_killer_count * 100000;
+                        out_is_killer = true;
+                        return true;
+                    }
+                }
+                stage = STAGE_GEN_QUIETS;
+            } else if (stage == STAGE_GEN_QUIETS) {
+                generate_quiets(board, quiets);
+                for (int k = 0; k < quiets.size(); ++k) {
+                    Move qm = quiets[k];
+                    quiet_scores[k] = qm.is_promotion()
+                                          ? (500000 + static_cast<int>(qm.promo_piece()) * 100)
+                                          : get_quiet_history(w, board, qm, ply);
+                }
+                quiet_idx = 0;
+                stage = STAGE_QUIETS;
+            } else if (stage == STAGE_QUIETS) {
+                while (quiet_idx < quiets.size()) {
+                    pick_best_move(quiets.moves.data(), quiet_scores, quiets.size(), quiet_idx);
+                    Move qm = quiets[quiet_idx];
+                    int qs = quiet_scores[quiet_idx];
+                    ++quiet_idx;
+                    if (qm == tried_tt_move || qm == excluded) continue;
+                    bool dup = false;
+                    for (int t = 0; t < tried_killer_count; ++t) {
+                        if (tried_killers[t] == qm) { dup = true; break; }
+                    }
+                    if (dup) continue;
+                    out_m = qm;
+                    out_score = qs;
+                    return true;
+                }
+                bad_cap_idx = 0;
+                stage = STAGE_BAD_CAPS;
+            } else if (stage == STAGE_BAD_CAPS) {
+                if (bad_cap_idx < bad_cap_count) {
+                    out_m = bad_caps[bad_cap_idx++];
+                    out_score = -100000;
+                    return true;
+                }
+                stage = STAGE_DONE;
             }
-            if (move_idx >= list.size()) break;
-            pick_best_move(list.moves.data(), scores, list.size(), move_idx);
-            m = list[move_idx];
-            move_score = scores[move_idx];
-            ++move_idx;
-            if (tried_tt && m == tt_move) continue;
         }
-        if (m == excluded) continue;
+        return false;
+    };
 
+    Move m{};
+    int move_score = 0;
+    bool is_killer_move = false;
+    while (next_move(m, move_score, is_killer_move)) {
         bool is_quiet = !m.is_capture() && !m.is_promotion();
-
         int move_hist = is_quiet ? (move_score < 500000 ? move_score : get_quiet_history(w, board, m, ply)) : 0;
 
         // Main-search LMP, History, Capture-History & SEE pruning
@@ -523,12 +689,11 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             if (is_quiet && depth <= 2 && legal_moves >= 4 && move_hist < -4000 * depth) {
                 continue;
             }
-            if (m.is_capture() && !m.is_promotion() && depth <= 4) {
+            if (m.is_capture() && !m.is_promotion() && depth <= 4 && stage == STAGE_BAD_CAPS) {
                 Piece mp = board.piece_on(m.from());
                 PieceType vic = m.is_ep() ? PAWN : type_of(board.piece_on(m.to()));
                 if (mp != NO_PIECE && vic < PIECE_TYPE_NB &&
-                    w.cap_history[mp][m.to()][vic] < -3500 * depth &&
-                    !board.see_ge(m, 0)) {
+                    w.cap_history[mp][m.to()][vic] < -3500 * depth) {
                     continue;
                 }
             }
@@ -600,21 +765,21 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                 int d_idx = std::min(depth, 63);
                 int m_idx = std::min(legal_moves, 63);
                 if (is_quiet) {
-                    reduction = LMR.table[d_idx][m_idx];
-                    if (tt_pv) --reduction;
-                    if (cut_node) ++reduction;
-                    if (!improving) ++reduction;
-                    if (tt_capture) ++reduction;
-                    if (m == w.killers[ply][0] || m == w.killers[ply][1]) --reduction;
-                    reduction -= std::clamp(move_hist / 8192, -2, 2);
-                    reduction = std::clamp(reduction, 0, new_depth - 1);
+                    int r = LMR.table[d_idx][m_idx];
+                    if (tt_pv) r -= LMR_SCALE;
+                    if (cut_node) r += LMR_SCALE;
+                    if (!improving) r += 768;
+                    if (tt_capture) r += 768;
+                    if (is_killer_move) r -= LMR_SCALE;
+                    r -= std::clamp((move_hist * LMR_SCALE) / 8192, -2 * LMR_SCALE, 2 * LMR_SCALE);
+                    reduction = std::clamp(r / LMR_SCALE, 0, new_depth - 1);
                 } else if (m.is_capture() && !m.is_promotion() && !is_pv && moved_piece != NO_PIECE && cap_victim < PIECE_TYPE_NB) {
                     int cap_h = w.cap_history[moved_piece][m.to()][cap_victim];
-                    reduction = LMR.table[d_idx][m_idx] / 2;
-                    if (tt_pv) --reduction;
-                    if (cut_node) ++reduction;
-                    reduction -= std::clamp(cap_h / 8192, -1, 1);
-                    reduction = std::clamp(reduction, 0, new_depth - 1);
+                    int r = LMR.table[d_idx][m_idx] / 2;
+                    if (tt_pv) r -= LMR_SCALE;
+                    if (cut_node) r += LMR_SCALE;
+                    r -= std::clamp((cap_h * LMR_SCALE) / 8192, -LMR_SCALE, LMR_SCALE);
+                    reduction = std::clamp(r / LMR_SCALE, 0, new_depth - 1);
                 }
             }
 
@@ -713,6 +878,9 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             update_corr(w.non_pawn_corr[us][BLACK][board.non_pawn_hash(BLACK) & (Worker::NP_CORR_SIZE - 1)], err, weight);
             if (ply >= 1 && w.prev_piece[ply - 1] != NO_PIECE && !w.prev_move[ply - 1].is_null()) {
                 update_corr(w.cont_corr[us][w.prev_piece[ply - 1]][w.prev_move[ply - 1].to()], err, weight);
+            }
+            if (ply >= 2 && w.prev_piece[ply - 2] != NO_PIECE && !w.prev_move[ply - 2].is_null()) {
+                update_corr(w.cont_corr2[us][w.prev_piece[ply - 2]][w.prev_move[ply - 2].to()], err, weight);
             }
         }
     }

@@ -439,6 +439,27 @@ void test_pseudo_legal() {
                        !sp.is_pseudo_legal(Move(E7, E5, DOUBLE_PAWN_PUSH)) &&
                        !sp.is_pseudo_legal(Move(D1, D5, QUIET));
     check(rejects_bad, "Board: is_pseudo_legal rejects null, wrong-side, blocked, and illegal TT moves");
+
+    bool partition_ok = true;
+    for (const auto& fen : fens) {
+        Board b;
+        b.set_fen(fen);
+        MoveList all, caps, quiets;
+        generate_pseudo_legal(b, all, false);
+        generate_pseudo_legal(b, caps, true);
+        generate_quiets(b, quiets);
+        if (caps.size() + quiets.size() != all.size()) {
+            partition_ok = false;
+            continue;
+        }
+        for (int i = 0; i < all.size(); ++i) {
+            int found = 0;
+            for (int j = 0; j < caps.size(); ++j) if (caps[j] == all[i]) ++found;
+            for (int j = 0; j < quiets.size(); ++j) if (quiets[j] == all[i]) ++found;
+            if (found != 1) partition_ok = false;
+        }
+    }
+    check(partition_ok, "Movegen: captures + generate_quiets is an exact partition of all pseudo-legal moves");
 }
 
 } // namespace
