@@ -55,6 +55,7 @@ def run_fastchess_batch(
     engine_bin: str,
     book_path: str,
     tc: str,
+    fixed_nodes: int,
     games: int,
     concurrency: int,
     hash_mb: int,
@@ -81,12 +82,17 @@ def run_fastchess_batch(
     for k, v in minus_opts.items():
         cmd.append(f"option.{k}={v}")
 
-    cmd += [
+    each_args = [
         "-each",
-        f"tc={tc}",
+        f"tc={'inf' if fixed_nodes > 0 else tc}",
         f"option.Hash={hash_mb}",
         "option.Threads=1",
         "option.OwnBook=false",
+    ]
+    if fixed_nodes > 0:
+        each_args.append(f"nodes={fixed_nodes}")
+
+    cmd += each_args + [
         "-openings",
         f"file={book_path}",
         f"format={book_fmt}",
@@ -139,6 +145,7 @@ def main():
     parser.add_argument("--iters", type=int, default=200)
     parser.add_argument("--games", type=int, default=16, help="Paired games per iteration (even)")
     parser.add_argument("--tc", default="4+0.04")
+    parser.add_argument("--nodes", type=int, default=0, help="Fixed nodes/move (overrides --tc with tc=inf)")
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--hash", type=int, default=16)
     parser.add_argument("--alpha", type=float, default=0.602)
@@ -189,6 +196,7 @@ def main():
             args.engine,
             args.book,
             args.tc,
+            args.nodes,
             args.games,
             args.concurrency,
             args.hash,
