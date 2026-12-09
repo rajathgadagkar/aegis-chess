@@ -8,6 +8,7 @@ tools/bin/
 books/
 sprt_games/
 spsa_state.json
+config.json
 *.pgn
 *.o
 *.dSYM/
