@@ -47,6 +47,7 @@ struct Sample {
     uint8_t black_m = 0;     // 0 or 7 horizontal mirror mask
     int16_t score_white = 0; // centipawns from White's POV
     float wdl_white = 0.5f;  // 1.0 = White win, 0.5 = draw, 0.0 = Black win
+    uint32_t game_id = 0;    // Game identifier for leak-free train/val splitting
 };
 
 inline float sigmoid(float x) {
@@ -99,6 +100,7 @@ bool load_epd(const std::string& path, std::vector<Sample>& out) {
             score_w = (b.side() == WHITE ? evaluate(b) : -evaluate(b));
         }
         out.push_back(extract_sample(b, score_w, wdl_w));
+        out.back().game_id = static_cast<uint32_t>(out.size() / 64);
     }
     return !out.empty();
 }
@@ -189,12 +191,13 @@ bool load_bin(const std::string& path, std::vector<Sample>& out) {
                 s.black_m  = static_cast<uint8_t>(nnue::king_mirror_mask(bk, true));
             }
         }
+        s.game_id = static_cast<uint32_t>(i / 64);
         out.push_back(s);
     }
     return true;
 }
 
-void generate_selfplay(int num_games, int depth, int threads, uint64_t base_seed,
+void generate_selfplay(int num_games, int depth, uint64_t fixed_nodes, int threads, uint64_t base_seed,
                        const std::string& save_epd, std::vector<Sample>& dataset) {
     std::atomic<int> games_done{0};
     std::mutex ds_mtx;
@@ -261,7 +264,12 @@ void generate_selfplay(int num_games, int depth, int threads, uint64_t base_seed
                 }
 
                 SearchLimits lim;
-                lim.max_depth = depth;
+                if (fixed_nodes > 0) {
+                    lim.max_nodes = fixed_nodes;
+                    lim.max_depth = 32;
+                } else {
+                    lim.max_depth = depth;
+                }
                 lim.silent = true;
                 SearchResult res = searcher.search(b, lim);
                 if (res.best_move.is_null()) break;
@@ -301,8 +309,10 @@ void generate_selfplay(int num_games, int depth, int threads, uint64_t base_seed
             }
 
             std::lock_guard<std::mutex> lock(ds_mtx);
+            uint32_t gid = static_cast<uint32_t>(g + 1);
             for (auto& pp : game_positions) {
                 pp.sample.wdl_white = result_white;
+                pp.sample.game_id = gid;
                 dataset.push_back(pp.sample);
                 if (epd_out.is_open()) {
                     epd_out << pp.fen << " | " << pp.sample.score_white << " | " << result_white << "\n";
@@ -492,6 +502,7 @@ int main(int argc, char** argv) {
     int num_games = 0;
     bool games_set = false;
     int depth = 6;
+    uint64_t fixed_nodes = 0;
     int epochs = 35;
     int batch_size = 4096;
     int threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
@@ -511,6 +522,7 @@ int main(int argc, char** argv) {
         std::string arg = argv[i];
         if (arg == "--games" && i + 1 < argc) { num_games = std::stoi(argv[++i]); games_set = true; }
         else if (arg == "--depth" && i + 1 < argc) depth = std::stoi(argv[++i]);
+        else if (arg == "--nodes" && i + 1 < argc) fixed_nodes = std::stoull(argv[++i]);
         else if (arg == "--epochs" && i + 1 < argc) epochs = std::stoi(argv[++i]);
         else if (arg == "--batch" && i + 1 < argc) batch_size = std::stoi(argv[++i]);
         else if (arg == "--threads" && i + 1 < argc) threads = std::stoi(argv[++i]);
@@ -569,8 +581,12 @@ int main(int argc, char** argv) {
             std::cout << "Self-play eval: HCE" << std::endl;
         }
         size_t before_gen = dataset.size();
-        std::cout << "Generating " << num_games << " self-play games at depth " << depth << "..." << std::endl;
-        generate_selfplay(num_games, depth, threads, seed, save_epd, dataset);
+        if (fixed_nodes > 0) {
+            std::cout << "Generating " << num_games << " self-play games at " << fixed_nodes << " nodes/move..." << std::endl;
+        } else {
+            std::cout << "Generating " << num_games << " self-play games at depth " << depth << "..." << std::endl;
+        }
+        generate_selfplay(num_games, depth, fixed_nodes, threads, seed, save_epd, dataset);
 
         if (!save_bin_path.empty()) {
             if (save_bin(save_bin_path, dataset, before_gen, false)) {
@@ -603,11 +619,24 @@ int main(int argc, char** argv) {
                       .count();
     std::cout << "Dataset ready: " << dataset.size() << " positions (" << t_data << " s)" << std::endl;
 
-    std::mt19937_64 shuffle_rng(20261209ULL);
-    std::shuffle(dataset.begin(), dataset.end(), shuffle_rng);
+    // Game-level train/validation split (~90% train / 10% val) so positions from
+    // the same game never leak across splits.
+    auto is_train_game = [](const Sample& s) {
+        uint64_t h = static_cast<uint64_t>(s.game_id) * 0x9E3779B97F4A7C15ULL;
+        h ^= h >> 30;
+        return (h % 10ULL) != 0ULL;
+    };
+    auto split_it = std::partition(dataset.begin(), dataset.end(), is_train_game);
+    size_t train_size = static_cast<size_t>(std::distance(dataset.begin(), split_it));
+    size_t val_size = dataset.size() - train_size;
+    if (val_size < 100 || train_size < 100) {
+        val_size = std::max<size_t>(100, dataset.size() / 10);
+        train_size = dataset.size() - val_size;
+    }
 
-    size_t val_size = std::max<size_t>(100, dataset.size() / 10);
-    size_t train_size = dataset.size() - val_size;
+    std::mt19937_64 shuffle_rng(20261209ULL);
+    std::shuffle(dataset.begin(), dataset.begin() + static_cast<std::ptrdiff_t>(train_size), shuffle_rng);
+    std::cout << "Game-level split: " << train_size << " train / " << val_size << " val positions" << std::endl;
 
     FloatNet net;
     if (!resume_net_path.empty()) {
