@@ -21,6 +21,7 @@ struct TTEntry {
     int8_t depth = 0;
     uint8_t flag = TT_NONE;
     uint8_t gen = 0;
+    bool pv = false;
 };
 
 // Lockless XOR-verified atomic transposition table entry (16 bytes, safe for Lazy SMP).
@@ -52,7 +53,7 @@ public:
     }
 
     bool probe(Key key, TTEntry& out) const;
-    void store(Key key, int depth, int score, TTFlag flag, Move best_move, int ply);
+    void store(Key key, int depth, int score, TTFlag flag, Move best_move, int ply, bool pv = false);
 
     static int score_to_tt(int score, int ply);
     static int score_from_tt(int score, int ply);
@@ -65,7 +66,7 @@ private:
     size_t mask_ = 0;
     uint8_t gen_ = 0;
 
-    static uint64_t pack(Move best_move, int16_t score, int8_t depth, uint8_t flag, uint8_t gen);
+    static uint64_t pack(Move best_move, int16_t score, int8_t depth, uint8_t flag, uint8_t gen, bool pv);
     static TTEntry unpack(Key key, uint64_t data);
 };
 

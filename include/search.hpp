@@ -62,11 +62,13 @@ private:
         static constexpr int CORR_GRAIN = 64;
         int16_t pawn_corr[COLOR_NB][CORR_SIZE]{};
         int16_t non_pawn_corr[COLOR_NB][COLOR_NB][NP_CORR_SIZE]{};
+        int16_t cont_corr[COLOR_NB][PIECE_NB][SQUARE_NB]{};
         Move countermoves[COLOR_NB][SQUARE_NB][SQUARE_NB]{};
         Move prev_move[MAX_PLY]{};
         Piece prev_piece[MAX_PLY]{};
         Move excluded_move[MAX_PLY]{};
         int static_eval[MAX_PLY]{};
+        int double_ext[MAX_PLY]{};
         Move pv_table[MAX_PLY][MAX_PLY]{};
         int pv_length[MAX_PLY]{};
         uint64_t root_nodes[SQUARE_NB][SQUARE_NB]{};

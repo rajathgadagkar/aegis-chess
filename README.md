@@ -25,6 +25,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v2.2.0` | **1-Ply & 2-Ply Continuation History** (`conthist`), **Cut-Node LMR**, **Smooth History LMR**, **NNUE Default** (`UseNNUE=true` with graceful HCE fallback) | `24,987` HCE (`3.12M nps`) | **+94.9 Elo** NNUE (`+13 =12 -5`) |
 | `v2.3.0` | **External Opening Books** (`BookFile`, `AEGISBK1` 16-byte binary + text UCI), **Exact Retrograde KPK Bitbase** (`196,608` states, `SyzygyPath`/`SyzygyProbeDepth`), **Multi-Gen 10M+ Binary Shard NNUE Trainer** (`AEGISDS1`) & **Gen-2 NNUE** (`829k` NNUE self-play fine-tune) | `16,265` NNUE (`2.71M nps`) | **+23.2 Elo** NNUE (`+11 =10 -9`) |
 | `v2.4.0` | **Engine-Grade Opening Book** (`92` deep lines, `889` positions + `scripts/pgn_to_book.py`), **Best-Move Node-Fraction Time Management** & forced-move fast exit, **KBPK Wrong-Bishop & 4-Piece Minor TB Draws**, **Web Studio v2.4.0** (Adaptive Smart Time, Killers/History/Aspiration/RFP, JS KPK Bitbase, 46-line engine book) | `16,265` NNUE (`3.25M nps`) | 44/44 unit tests, zero-regression search + smarter timed play |
+| `v2.5.0` | **TT-PV Bit**, **TT-Capture LMR**, **Capture LMR**, **LMR Deeper Re-Search**, **Double Singular Extensions**, **4-Ply Continuation History**, **Continuation Correction History** (`cont_corr`), and **Stronger Adaptive NMP** (`R = 3 + d/3 + min((ev-beta)/200, 3)`) | `15,383` NNUE (`-5.4%` nodes) | **+94.9 Elo** (`+11 =16 -3`, `63.3%`) |
 
 ## Engine Architecture
 
@@ -40,13 +41,13 @@ Every major search and evaluation milestone is tracked against its immediate pre
 - **Built-In & External Engine Opening Books**: Zero-dependency Zobrist-keyed modern engine repertoire (`include/book.hpp`, `src/book.cpp`, **889 unique positions** across 92 deep 16-ply lines) plus external `BookFile` support for sorted 16-byte big-endian `AEGISBK1` binary books (Polyglot 15-bit move encoding, `O(log N)` binary search, `save_binary()` export), plain-text UCI repertoire files, and a zero-dependency PGN-to-book compiler (`scripts/pgn_to_book.py`), with weighted random or deterministic best-move probing (`OwnBook` / `BookBestMove` / `BookFile`).
 - **Endgame Tablebases & Exact KPK Bitbase**: Built-in retrograde-analyzed exact **KPK bitbase** (`include/tb.hpp`, `src/tb.cpp`, all `196,608` states solved at startup in `< 5 ms`) plus exact **KBPK wrong-colored bishop rook-pawn draws** and **3/4-piece theoretical draws** (KNK, KBK, KNNK, KBvKB, KNvKN, KBvKN) probed in both `negamax` and `quiescence`, alongside `SyzygyPath` and `SyzygyProbeDepth` UCI configuration.
 - **Selectivity, Extensions & Pruning**:
-  - **Singular Extensions** (`depth >= 8`) with **Singular Multi-Cut** (`s_beta >= beta`) and **Negative Singular Extensions** (`-1` ply when the TT move is not singular above beta)
+  - **Singular Extensions** (`depth >= 8`) with **Double Singular Extensions** (`+2` ply when deeply singular on non-PV nodes), **Singular Multi-Cut** (`s_beta >= beta`), and **Negative Singular Extensions** (`-1` ply when not singular above beta)
   - **ProbCut** (`depth >= 5` non-PV nodes, SEE-filtered shallow capture verification at `beta + 200 + 50 * !improving`)
   - Quiescence search with **TT probing**, **Delta Pruning**, and **SEE** capture pruning
-  - **Reverse Futility Pruning (RFP)**, **Razoring**, **Futility Pruning**, **Late Move Pruning (LMP)**, **History Leaf Pruning** (`depth <= 2` quiet moves with deep negative history), and **Main-Search SEE Pruning** scaled by the **Improving Heuristic**, **Pawn & Non-Pawn Correction History** (per-worker damped EMA tables), and TT-refined static eval
-  - **Internal Iterative Reductions (IIR)**, adaptive **Null-Move Pruning (NMP)**, and check extensions
-  - Precomputed logarithmic **Late Move Reductions (LMR)** with **Cut-Node LMR** and smooth **Continuation History** modulation
-- **Move Ordering**: TT move -> Winning/Equal Captures (SEE + MVV-LVA + **Capture History**) -> Promotions -> Killers -> Countermove Heuristic -> **From-To + Piece-To + 1-Ply & 2-Ply Continuation History Gravity with Malus** -> Losing Captures.
+  - **Reverse Futility Pruning (RFP)**, **Razoring**, **Futility Pruning**, **Late Move Pruning (LMP)**, **History Leaf Pruning** (`depth <= 2` quiet moves with deep negative history), and **Main-Search SEE Pruning** scaled by the **Improving Heuristic**, **TT-PV Bit** tracking, **Pawn / Non-Pawn / Continuation Correction History** (per-worker damped EMA tables), and TT-refined static eval
+  - **Internal Iterative Reductions (IIR)**, aggressive adaptive **Null-Move Pruning (NMP)** (`R = 3 + d/3 + min((eval-beta)/200, 3)`), and check extensions
+  - Precomputed logarithmic **Late Move Reductions (LMR)** with **TT-PV**, **TT-Capture LMR**, **Capture LMR**, **Cut-Node LMR**, **LMR Deeper Re-Search**, and smooth **1/2/4-Ply Continuation History** modulation
+- **Move Ordering**: TT move -> Winning/Equal Captures (SEE + MVV-LVA + **Capture History**) -> Promotions -> Killers -> Countermove Heuristic -> **From-To + Piece-To + 1/2/4-Ply Continuation History Gravity with Malus** -> Losing Captures.
 
 ### Evaluation
 - **Dual Evaluation Backends** (selectable via UCI `UseNNUE` & `EvalFile`):
@@ -147,6 +148,7 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] 1-Ply & 2-Ply Continuation History, Cut-Node LMR, Smooth History LMR, and NNUE enabled by default (`UseNNUE=true` with graceful HCE fallback)
 - [x] External Opening Book support (`BookFile`, `AEGISBK1` 16-byte binary + plain-text UCI), Exact Retrograde KPK Bitbase (`196,608` states, `SyzygyPath`/`SyzygyProbeDepth`), and Multi-Gen `AEGISDS1` Binary Shard NNUE Trainer + Gen-2 NNUE (`+23.2 Elo` over v2.2.0)
 - [x] Engine-Grade 889-Position Book + `scripts/pgn_to_book.py`, Best-Move Node-Fraction Time Management, KBPK/4-Piece TB Draws, and Web Studio `v2.4.0` (Adaptive Smart Time + JS KPK Bitbase)
+- [x] TT-PV Bit, TT-Capture & Capture LMR, LMR Deeper Re-Search, Double Singular Extensions, 4-Ply Continuation History, Continuation Correction History & Stronger NMP (`+94.9 Elo` over v2.4.0)
 - [ ] Full 5/6-piece Syzygy WDL/DTZ disk probing & full Polyglot Zobrist book compatibility
 - [ ] 10M+ position multi-gen NNUE training run & wider L1 architecture (`256x2` / `512x2`)
 
