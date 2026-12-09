@@ -17,6 +17,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v1.6.0` | **Texel Evaluation Tuner** (`tools/texel_tuner.cpp`, Adam), **Concave Mobility Tables**, Unblocked Passed Pawns, Pawn Threats, Rook Battery, King Open-File Penalty | `23,672` nodes (`6 ms`, `3.95M nps`) | **+34.9 Elo** (`+14 =5 -11`) |
 | `v1.7.0` | **4-Way Cache-Line-Aligned TT** (`alignas(64)` buckets, 8-bit generation aging, quality replacement), **Hardware Prefetch**, **Dynamic Time Management** | `23,672` nodes (`6 ms`, `3.95M nps`) | **+46.6 Elo** (`+12 =10 -8`) |
 | `v1.8.0` | **NNUE Evaluation Foundation** (`(768 -> 128)x2 -> 1` SCReLU, incremental per-worker accumulator stack, `AEGISNN1` format, `UseNNUE` / `EvalFile` UCI options, C++17 `aegis-nnue-trainer`, starter `networks/aegis-v1.nnue`) | `23,672` HCE / `26,105` NNUE (`3.73M nps`) | Opt-in (`UseNNUE`, 0-overhead HCE default) |
+| `v1.9.0` | **Pawn Correction History** (`64 KB` per-worker damped EMA eval correction) + **Scaled-Up NNUE** (`680,599` quiet positions, 45 epochs) | `24,724` nodes (`7 ms`, `3.53M nps`) | **+46.6 Elo** HCE (`+9 =16 -5`), **+88.7 Elo** NNUE (`+12 =1 -7`) |
 
 ## Engine Architecture
 
@@ -32,7 +33,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 - **Selectivity, Extensions & Pruning**:
   - **Singular Extensions** on strong TT moves at depth `>= 8`
   - Quiescence search with **TT probing**, **Delta Pruning**, and **SEE** capture pruning
-  - **Reverse Futility Pruning (RFP)**, **Razoring**, **Futility Pruning**, **Late Move Pruning (LMP)**, and **Main-Search SEE Pruning** scaled by the **Improving Heuristic** and TT-refined static eval
+  - **Reverse Futility Pruning (RFP)**, **Razoring**, **Futility Pruning**, **Late Move Pruning (LMP)**, and **Main-Search SEE Pruning** scaled by the **Improving Heuristic**, **Pawn Correction History** (`16,384`-entry damped EMA table per side), and TT-refined static eval
   - **Internal Iterative Reductions (IIR)**, adaptive **Null-Move Pruning (NMP)**, and check extensions
   - Precomputed logarithmic **Late Move Reductions (LMR)** modulated by quiet history
 - **Move Ordering**: TT move -> Winning/Equal Captures (SEE + MVV-LVA + **Capture History**) -> Promotions -> Killers -> Countermove Heuristic -> **From-To + Piece-To History Gravity with Malus** -> Losing Captures.
@@ -123,6 +124,7 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] Texel evaluation tuner (`tools/texel_tuner.cpp`, Adam) & concave mobility / structural eval tuning
 - [x] 4-way cache-line-aligned generation-aware TT, hardware prefetch & dynamic time management
 - [x] NNUE evaluation foundation (`(768 -> 128)x2 -> 1` SCReLU, incremental accumulators, C++17 trainer & `networks/aegis-v1.nnue`)
+- [x] Pawn Correction History (`+46.6 Elo`) & scaled-up 680k-position NNUE (`+88.7 Elo` over v1.8.0 net)
 - [ ] Large-scale NNUE training (5M+ positions / Bullet) to surpass HCE as default eval
 - [ ] Polyglot opening book support & Syzygy endgame tablebases
 

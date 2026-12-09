@@ -47,6 +47,7 @@ void Searcher::clear_tt() {
         std::memset(w->history, 0, sizeof(w->history));
         std::memset(w->piece_history, 0, sizeof(w->piece_history));
         std::memset(w->cap_history, 0, sizeof(w->cap_history));
+        std::memset(w->pawn_corr, 0, sizeof(w->pawn_corr));
         std::memset(w->countermoves, 0, sizeof(w->countermoves));
     }
 }
@@ -306,11 +307,16 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     }
 
     int raw_eval = in_chk ? -SCORE_INF : eval_node(w, board, ply);
-    w.static_eval[ply] = raw_eval;
+    int static_ev = raw_eval;
+    if (!in_chk) {
+        int corr = w.pawn_corr[board.side()][board.pawn_hash() & (Worker::CORR_SIZE - 1)] / Worker::CORR_GRAIN;
+        static_ev = std::clamp(raw_eval + corr, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1);
+    }
+    w.static_eval[ply] = static_ev;
     bool improving = (!in_chk && ply >= 2 && w.static_eval[ply - 2] != -SCORE_INF &&
-                      raw_eval > w.static_eval[ply - 2]);
+                      static_ev > w.static_eval[ply - 2]);
 
-    int eval = raw_eval;
+    int eval = static_ev;
     if (!in_chk && tt_hit && std::abs(tt_score) < SCORE_MATE_IN_MAX) {
         if (tt_entry.flag == TT_EXACT ||
             (tt_entry.flag == TT_LOWER && tt_score > eval) ||
@@ -526,6 +532,19 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         if (best_score <= orig_alpha) flag = TT_UPPER;
         else if (best_score >= beta)  flag = TT_LOWER;
         tt_.store(board.hash(), depth, best_score, flag, best_move, ply);
+
+        if (!in_chk && std::abs(best_score) < SCORE_MATE_IN_MAX &&
+            (best_move.is_null() || (!best_move.is_capture() && !best_move.is_promotion())) &&
+            (flag == TT_EXACT ||
+             (flag == TT_LOWER && best_score > static_ev) ||
+             (flag == TT_UPPER && best_score < static_ev))) {
+            size_t cidx = board.pawn_hash() & (Worker::CORR_SIZE - 1);
+            int err = std::clamp(best_score - static_ev, -256, 256) * Worker::CORR_GRAIN;
+            int weight = std::min(depth + 1, 16);
+            int cur = w.pawn_corr[us][cidx];
+            int next = (cur * (256 - weight) + err * weight) / 256;
+            w.pawn_corr[us][cidx] = static_cast<int16_t>(std::clamp(next, -16384, 16384));
+        }
     }
 
     return best_score;

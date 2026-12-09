@@ -55,6 +55,9 @@ private:
         int16_t history[COLOR_NB][SQUARE_NB][SQUARE_NB]{};
         int16_t piece_history[PIECE_NB][SQUARE_NB]{};
         int16_t cap_history[PIECE_NB][SQUARE_NB][PIECE_TYPE_NB]{};
+        static constexpr size_t CORR_SIZE = 16384;
+        static constexpr int CORR_GRAIN = 64;
+        int16_t pawn_corr[COLOR_NB][CORR_SIZE]{};
         Move countermoves[COLOR_NB][SQUARE_NB][SQUARE_NB]{};
         Move prev_move[MAX_PLY]{};
         Piece prev_piece[MAX_PLY]{};
