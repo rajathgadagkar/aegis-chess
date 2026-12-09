@@ -757,8 +757,18 @@ function negamax(s, depth, alpha, beta, ply, pvOut, allowNull) {
   return bestScore;
 }
 
+let activeSearchId = 0;
+
 self.onmessage = (e) => {
-  const { id, fen, movetime, mode, clockMs, incMs, useBook } = e.data;
+  const data = e.data;
+  if (data.type === "stop") {
+    activeSearchId++;
+    aborted = true;
+    return;
+  }
+
+  const { id, fen, movetime, mode, clockMs, incMs, useBook } = data;
+  activeSearchId = id;
   const state = parseFEN(fen);
   const legal = generateMoves(state, false);
   if (!legal.length) { self.postMessage({ type: "done", id, move: null }); return; }
@@ -790,12 +800,81 @@ self.onmessage = (e) => {
 
   const isAuto = mode === "auto";
   const isAnalyze = mode === "analyze";
-  let softLimit, hardLimit;
+  const t0 = performance.now();
 
+  // Analysis mode: continuous infinite iterative deepening (no time management cutoff)
   if (isAnalyze) {
-    softLimit = 3500;
-    hardLimit = 5000;
-  } else if (isAuto) {
+    stopTime = Infinity;
+    let bestMove = legal[0], bestScore = 0, bestPv = [legal[0]], bestDepth = 1;
+    let prevScore = 0;
+    let d = 1;
+
+    function stepAnalyzeDepth() {
+      if (id !== activeSearchId) return;
+      aborted = false;
+
+      let alpha = -32000, beta = 32000, delta = 35;
+      if (d >= 4 && Math.abs(prevScore) < 19000) {
+        alpha = prevScore - delta;
+        beta  = prevScore + delta;
+      }
+
+      let pv = [], score = 0;
+      while (true) {
+        pv = [];
+        score = negamax(state, d, alpha, beta, 0, pv, true);
+        if (id !== activeSearchId || aborted) return;
+        if (score <= alpha) {
+          alpha = Math.max(-32000, score - delta);
+          delta *= 2;
+          if (delta > 1200) alpha = -32000;
+        } else if (score >= beta) {
+          beta = Math.min(32000, score + delta);
+          delta *= 2;
+          if (delta > 1200) beta = -32000;
+        } else {
+          break;
+        }
+      }
+
+      if (id !== activeSearchId) return;
+      prevScore = score;
+      if (pv.length) {
+        bestMove = pv[0];
+        bestPv = pv;
+        bestScore = score;
+        bestDepth = d;
+        const ms = Math.max(1, performance.now() - t0);
+        self.postMessage({
+          type: "info", id, depth: d, score, nodes,
+          nps: Math.round((nodes * 1000) / ms),
+          pv: pv.slice(0, 12),
+          ms: Math.round(ms),
+          tb: rootTB ? rootTB.wdl : null
+        });
+      }
+
+      if (Math.abs(score) > 29000 || d >= 64) {
+        self.postMessage({
+          type: "done", id, move: bestMove, score: bestScore,
+          depth: bestDepth, nodes, pv: bestPv.slice(0, 12),
+          ms: Math.round(performance.now() - t0),
+          tb: rootTB ? rootTB.wdl : null
+        });
+        return;
+      }
+
+      d++;
+      setTimeout(stepAnalyzeDepth, 0);
+    }
+
+    stepAnalyzeDepth();
+    return;
+  }
+
+  // Play / Hint mode: smart time management
+  let softLimit, hardLimit;
+  if (isAuto) {
     if (clockMs && clockMs > 0) {
       const base = clockMs / 28 + (incMs || 0) * 0.75;
       softLimit = Math.max(120, Math.min(base, clockMs * 0.25));
@@ -810,7 +889,6 @@ self.onmessage = (e) => {
     hardLimit = Math.round(fixed * 1.15);
   }
 
-  const t0 = performance.now();
   stopTime = t0 + hardLimit;
 
   let bestMove = legal[0], bestScore = 0, bestPv = [legal[0]], bestDepth = 1;
@@ -866,7 +944,7 @@ self.onmessage = (e) => {
 
     // Immediate exit on forced mate or single legal move in play mode
     if (Math.abs(score) > 29000) break;
-    if (!isAnalyze && legal.length === 1 && d >= 3) break;
+    if (legal.length === 1 && d >= 3) break;
 
     const elapsed = performance.now() - t0;
     if (isAuto) {
@@ -880,9 +958,6 @@ self.onmessage = (e) => {
       if (bestFrac < 0.40 && d >= 6) factor *= 1.3;
       const dynSoft = Math.min(hardLimit, Math.max(250, softLimit * factor));
       if (elapsed >= dynSoft) break;
-    } else if (isAnalyze) {
-      if (elapsed >= softLimit && bestStability >= 2) break;
-      if (elapsed >= hardLimit) break;
     } else {
       if (elapsed >= softLimit * 0.85) break;
     }

@@ -500,4 +500,92 @@ bool Board::has_non_pawn_material(Color c) const {
             piece_bb(c, ROOK) | piece_bb(c, QUEEN)) != 0;
 }
 
+bool Board::is_pseudo_legal(Move m) const {
+    if (m.is_null()) return false;
+    const int from = m.from();
+    const int to = m.to();
+    const uint16_t flag = m.flag();
+
+    const Piece p = mailbox_[from];
+    if (p == NO_PIECE || color_of(p) != side_) return false;
+    const PieceType pt = type_of(p);
+    const Piece target = mailbox_[to];
+    const Color them = ~side_;
+
+    if (flag == EP_CAPTURE) {
+        if (pt != PAWN || to != ep_square_ || target != NO_PIECE) return false;
+        if ((attacks::PAWN_ATTACKS[side_][from] & sq_bb(to)) == 0) return false;
+        int cap_sq = (side_ == WHITE) ? (to - 8) : (to + 8);
+        return mailbox_[cap_sq] == make_piece(them, PAWN);
+    }
+
+    if (flag == KING_CASTLE) {
+        if (pt != KING) return false;
+        if (side_ == WHITE) {
+            return from == E1 && to == G1 && (castling_ & WHITE_OO) &&
+                   mailbox_[F1] == NO_PIECE && mailbox_[G1] == NO_PIECE &&
+                   mailbox_[H1] == W_ROOK &&
+                   !is_square_attacked(E1, BLACK) && !is_square_attacked(F1, BLACK) &&
+                   !is_square_attacked(G1, BLACK);
+        }
+        return from == E8 && to == G8 && (castling_ & BLACK_OO) &&
+               mailbox_[F8] == NO_PIECE && mailbox_[G8] == NO_PIECE &&
+               mailbox_[H8] == B_ROOK &&
+               !is_square_attacked(E8, WHITE) && !is_square_attacked(F8, WHITE) &&
+               !is_square_attacked(G8, WHITE);
+    }
+
+    if (flag == QUEEN_CASTLE) {
+        if (pt != KING) return false;
+        if (side_ == WHITE) {
+            return from == E1 && to == C1 && (castling_ & WHITE_OOO) &&
+                   mailbox_[D1] == NO_PIECE && mailbox_[C1] == NO_PIECE &&
+                   mailbox_[B1] == NO_PIECE && mailbox_[A1] == W_ROOK &&
+                   !is_square_attacked(E1, BLACK) && !is_square_attacked(D1, BLACK) &&
+                   !is_square_attacked(C1, BLACK);
+        }
+        return from == E8 && to == C8 && (castling_ & BLACK_OOO) &&
+               mailbox_[D8] == NO_PIECE && mailbox_[C8] == NO_PIECE &&
+               mailbox_[B8] == NO_PIECE && mailbox_[A8] == B_ROOK &&
+               !is_square_attacked(E8, WHITE) && !is_square_attacked(D8, WHITE) &&
+               !is_square_attacked(C8, WHITE);
+    }
+
+    if (m.is_capture()) {
+        if (target == NO_PIECE || color_of(target) != them || type_of(target) == KING) return false;
+    } else {
+        if (target != NO_PIECE) return false;
+    }
+
+    if (pt == PAWN) {
+        const int promo_rank = (side_ == WHITE) ? 7 : 0;
+        if (m.is_promotion() != (rank_of(to) == promo_rank)) return false;
+        if (flag == DOUBLE_PAWN_PUSH) {
+            const int start_rank = (side_ == WHITE) ? 1 : 6;
+            const int step = (side_ == WHITE) ? 8 : -8;
+            return rank_of(from) == start_rank && to == from + 2 * step &&
+                   mailbox_[from + step] == NO_PIECE;
+        }
+        if (m.is_capture()) {
+            return (attacks::PAWN_ATTACKS[side_][from] & sq_bb(to)) != 0;
+        }
+        const int step = (side_ == WHITE) ? 8 : -8;
+        return to == from + step;
+    }
+
+    if (flag == DOUBLE_PAWN_PUSH || m.is_promotion()) return false;
+
+    const Bitboard occ = all_occ();
+    Bitboard att = 0;
+    switch (pt) {
+        case KNIGHT: att = attacks::KNIGHT_ATTACKS[from]; break;
+        case BISHOP: att = attacks::bishop_attacks(from, occ); break;
+        case ROOK:   att = attacks::rook_attacks(from, occ); break;
+        case QUEEN:  att = attacks::queen_attacks(from, occ); break;
+        case KING:   att = attacks::KING_ATTACKS[from]; break;
+        default:     return false;
+    }
+    return (att & sq_bb(to)) != 0;
+}
+
 } // namespace chess

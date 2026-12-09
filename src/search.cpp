@@ -198,13 +198,16 @@ void Searcher::pick_best_move(Move* moves, int* scores, int count, int idx) cons
 }
 
 int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) {
-    uint64_t local_nodes = w.nodes.fetch_add(1, std::memory_order_relaxed) + 1;
-    if ((local_nodes & 2047) == 0) check_time(w);
+    uint64_t ln = ++w.local_nodes;
+    if ((ln & 2047) == 0) {
+        w.nodes.store(ln, std::memory_order_relaxed);
+        check_time(w);
+    }
     if (stop_.load(std::memory_order_relaxed)) return 0;
 
     if (ply >= MAX_PLY - 1) return eval_node(w, board, ply);
 
-    if (popcount(board.all_occ()) <= 4) {
+    if (popcount(board.all_occ()) <= tb::max_pieces()) {
         int tb_sc = tb::probe_score(board, ply);
         if (tb_sc != SCORE_NONE) return tb_sc;
     }
@@ -289,8 +292,11 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) 
 int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, int ply, bool allow_null, bool cut_node) {
     w.pv_length[ply] = ply;
 
-    uint64_t local_nodes = w.nodes.fetch_add(1, std::memory_order_relaxed) + 1;
-    if ((local_nodes & 2047) == 0) check_time(w);
+    uint64_t ln = ++w.local_nodes;
+    if ((ln & 2047) == 0) {
+        w.nodes.store(ln, std::memory_order_relaxed);
+        check_time(w);
+    }
     if (stop_.load(std::memory_order_relaxed)) return 0;
 
     bool is_root = (ply == 0);
@@ -301,7 +307,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         if (board.is_repetition() || board.is_fifty_move_draw() || board.is_insufficient_material()) {
             return 0;
         }
-        if (depth >= tb_probe_depth_ && popcount(board.all_occ()) <= 4) {
+        if (depth >= tb_probe_depth_ && popcount(board.all_occ()) <= tb::max_pieces()) {
             int tb_sc = tb::probe_score(board, ply);
             if (tb_sc != SCORE_NONE) {
                 tt_.store(board.hash(), depth, tb_sc, TT_EXACT, Move{}, ply);
@@ -454,14 +460,6 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         }
     }
 
-    MoveList list;
-    generate_pseudo_legal(board, list, false);
-
-    int scores[256];
-    for (int i = 0; i < list.size(); ++i) {
-        scores[i] = score_move(w, board, list[i], tt_move, ply);
-    }
-
     Color us = board.side();
     Move best_move{};
     int best_score = -SCORE_INF;
@@ -477,14 +475,42 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                                eval + 120 * depth <= alpha);
     int lmp_limit = (3 + depth * depth) / (improving ? 1 : 2);
 
-    for (int i = 0; i < list.size(); ++i) {
-        pick_best_move(list.moves.data(), scores, list.size(), i);
-        Move m = list[i];
+    // TT-first deferred move generation: try valid TT move before generating all moves
+    bool try_tt_first = !tt_move.is_null() && tt_move != excluded && board.is_pseudo_legal(tt_move);
+    bool tried_tt = false;
+    bool generated = false;
+    MoveList list;
+    int scores[256];
+    int move_idx = 0;
+
+    while (true) {
+        Move m{};
+        int move_score = 0;
+        if (try_tt_first) {
+            m = tt_move;
+            move_score = 2000000;
+            try_tt_first = false;
+            tried_tt = true;
+        } else {
+            if (!generated) {
+                generate_pseudo_legal(board, list, false);
+                for (int k = 0; k < list.size(); ++k) {
+                    scores[k] = score_move(w, board, list[k], tt_move, ply);
+                }
+                generated = true;
+            }
+            if (move_idx >= list.size()) break;
+            pick_best_move(list.moves.data(), scores, list.size(), move_idx);
+            m = list[move_idx];
+            move_score = scores[move_idx];
+            ++move_idx;
+            if (tried_tt && m == tt_move) continue;
+        }
         if (m == excluded) continue;
 
         bool is_quiet = !m.is_capture() && !m.is_promotion();
 
-        int move_hist = is_quiet ? (scores[i] < 500000 ? scores[i] : get_quiet_history(w, board, m, ply)) : 0;
+        int move_hist = is_quiet ? (move_score < 500000 ? move_score : get_quiet_history(w, board, m, ply)) : 0;
 
         // Main-search LMP, History, Capture-History & SEE pruning
         if (!is_root && !is_pv && !in_chk && excluded.is_null() &&
@@ -560,7 +586,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         w.prev_move[ply] = m;
         w.prev_piece[ply] = moved_piece;
         if (ply + 1 < MAX_PLY) w.double_ext[ply + 1] = w.double_ext[ply] + (extension == 2 ? 1 : 0);
-        uint64_t nodes_before = is_root ? w.nodes.load(std::memory_order_relaxed) : 0;
+        uint64_t nodes_before = is_root ? w.local_nodes : 0;
 
         int new_depth = depth - 1 + extension;
         int score;
@@ -604,7 +630,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
         board.unmake_move(m, undo);
         if (is_root) {
-            w.root_nodes[m.from()][m.to()] += w.nodes.load(std::memory_order_relaxed) - nodes_before;
+            w.root_nodes[m.from()][m.to()] += w.local_nodes - nodes_before;
         }
 
         if (stop_.load(std::memory_order_relaxed)) return 0;
@@ -697,6 +723,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
     if (w.use_nnue) {
         w.nnue_stack.refresh(board, 0);
     }
+    w.local_nodes = 0;
     w.nodes.store(0, std::memory_order_relaxed);
     std::memset(w.killers, 0, sizeof(w.killers));
     std::memset(w.prev_move, 0, sizeof(w.prev_move));
@@ -780,6 +807,8 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
             best_stability = 0;
         }
 
+        w.nodes.store(w.local_nodes, std::memory_order_relaxed);
+
         if (is_main && !limits.silent) {
             uint64_t nodes_all = total_nodes();
             int64_t ms = std::max<int64_t>(1, elapsed_ms());
@@ -812,7 +841,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
                 }
                 int64_t dyn_soft = soft_limit_ms_;
                 if (!fixed_movetime_ && depth >= 6) {
-                    uint64_t total_w = w.nodes.load(std::memory_order_relaxed);
+                    uint64_t total_w = w.local_nodes;
                     uint64_t best_w = w.root_nodes[result.best_move.from()][result.best_move.to()];
                     double best_frac = total_w > 0 ? static_cast<double>(best_w) / static_cast<double>(total_w) : 0.5;
                     double factor = 1.0;
@@ -837,6 +866,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
         }
     }
 
+    w.nodes.store(w.local_nodes, std::memory_order_relaxed);
     return result;
 }
 
@@ -845,6 +875,27 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
     stop_.store(false, std::memory_order_relaxed);
     max_nodes_ = limits.max_nodes;
     start_time_ = std::chrono::steady_clock::now();
+
+    // Root DTZ tablebase probe (instant optimal move when in 3/4/5-piece Syzygy or KPK)
+    if (!limits.infinite && popcount(board.all_occ()) <= tb::max_pieces()) {
+        Move tb_move{};
+        int tb_score = 0;
+        if (tb::probe_root_dtz(board, tb_move, tb_score) && !tb_move.is_null()) {
+            SearchResult tb_res;
+            tb_res.best_move = tb_move;
+            tb_res.score = tb_score;
+            tb_res.depth = 1;
+            tb_res.nodes = 1;
+            tb_res.elapsed_ms = 0;
+            tb_res.pv.push_back(tb_move);
+            if (!limits.silent) {
+                std::cout << "info depth 1 score cp " << tb_score
+                          << " nodes 1 nps 1000 hashfull " << tt_.hashfull_permille()
+                          << " time 0 pv " << tb_move.to_uci() << std::endl;
+            }
+            return tb_res;
+        }
+    }
 
     time_managed_ = false;
     fixed_movetime_ = false;

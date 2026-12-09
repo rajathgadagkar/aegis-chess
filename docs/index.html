@@ -269,6 +269,17 @@
       padding: 3px 8px; font-size: 0.72rem; border-radius: 5px;
       background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.45); color: var(--accent);
     }
+    .draw-prompt-bar {
+      padding: 8px 10px; border-radius: 8px;
+      background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45);
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      font-size: 0.78rem; color: #fde68a;
+    }
+    .draw-prompt-actions { display: flex; gap: 6px; flex-shrink: 0; }
+    .draw-prompt-actions button { padding: 4px 8px; font-size: 0.74rem; }
+    button.danger { color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.1); }
+    button.danger:hover { border-color: #ef4444; background: rgba(239, 68, 68, 0.22); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     .q-blunder { color: #f87171; font-weight: 700; margin-left: 2px; font-size: 0.74rem; }
     .q-mistake { color: #fb923c; font-weight: 700; margin-left: 2px; font-size: 0.74rem; }
     .q-inacc   { color: #facc15; font-weight: 700; margin-left: 2px; font-size: 0.74rem; }
@@ -384,7 +395,7 @@
   <header>
     <div class="brand">
       <h1 style="background:linear-gradient(90deg,#f8fafc,#38bdf8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">AegisChess</h1>
-      <span class="badge">v2.6.0 Studio</span>
+      <span class="badge">v2.7.0 Studio</span>
     </div>
     <div class="header-right">
       <select id="themeSelect" aria-label="Board theme" title="Board Theme">
@@ -446,6 +457,14 @@
         <div class="status-actions">
           <span id="thinkingPill" class="thinking-pill">Searching...</span>
           <button id="moveNowBtn" class="move-now-btn hidden" title="Play current best move immediately">Move Now</button>
+        </div>
+      </div>
+
+      <div id="drawPromptBar" class="draw-prompt-bar hidden">
+        <span id="drawPromptText">Draw can be claimed</span>
+        <div class="draw-prompt-actions">
+          <button id="claimDrawBtn" class="primary">Claim Draw</button>
+          <button id="dismissDrawBtn">Continue</button>
         </div>
       </div>
 
@@ -531,6 +550,7 @@
         <button id="newGameBtn" class="primary">New Game</button>
         <button id="undoBtn">Undo</button>
         <button id="flipBtn">Flip</button>
+        <button id="resignBtn" class="danger">Resign</button>
         <button id="pgnBtn">Copy PGN</button>
         <button id="importPgnBtn">Import PGN</button>
         <button id="soundBtn">Sound: On</button>

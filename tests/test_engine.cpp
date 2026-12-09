@@ -214,6 +214,25 @@ void test_nnue() {
         check(ew == eb, "NNUE: Perspective symmetry on vertically mirrored position");
     }
 
+    // 2b. Multi-ply lazy accumulator materialization (including null move + normal moves)
+    {
+        Board b;
+        b.set_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1");
+        stack.refresh(b, 0, net);
+        UndoState u1, u2, u3;
+        Move m1(E1, G1, KING_CASTLE);
+        stack.push_move(b, m1, 0, net);
+        b.make_move(m1, u1);
+        stack.push_null(1);
+        b.make_null_move(u2);
+        Move m3(D5, E6, CAPTURE);
+        stack.push_move(b, m3, 2, net);
+        b.make_move(m3, u3);
+        int lazy_ev = stack.evaluate(b.side(), 3, net);
+        int dir_ev = nnue::evaluate_direct(b, net);
+        check(lazy_ev == dir_ev, "NNUE: Multi-ply lazy accumulator + null move matches direct eval");
+    }
+
     // 3. Binary AEGISNN1 save/load round-trip
     {
         const std::string tmp_path = "/tmp/aegis_test_net.nnue";
@@ -352,6 +371,55 @@ void test_tb() {
         check(!res.best_move.is_null() && res.score > tb::SCORE_TB_WIN - 500,
               "TB: Search returns exact TB win score in KPK (" + res.best_move.to_uci() + ")");
     }
+
+    // 7. Syzygy canonical table names (3/4/5-piece) & root DTZ probe
+    {
+        Board b3, b4, b5;
+        b3.set_fen("4k3/8/8/8/8/8/4Q3/4K3 w - - 0 1");
+        b4.set_fen("4k3/4p3/8/8/8/8/4R3/4K3 w - - 0 1");
+        b5.set_fen("4k3/3r4/8/8/8/8/3QR3/4K3 w - - 0 1");
+        check(tb::canonical_table_name(b3) == "KQvK" &&
+              tb::canonical_table_name(b4) == "KRvKP" &&
+              tb::canonical_table_name(b5) == "KQRvKR",
+              "TB: Canonical Syzygy table names for 3/4/5-piece positions");
+
+        Board kpk;
+        kpk.set_fen("4k3/8/4K3/4P3/8/8/8/8 w - - 0 1");
+        Move rmove{};
+        int rscore = 0;
+        bool ok = tb::probe_root_dtz(kpk, rmove, rscore);
+        check(ok && !rmove.is_null() && rscore > tb::SCORE_TB_WIN - 500,
+              "TB: Root DTZ probe selects winning KPK move (" + rmove.to_uci() + ")");
+    }
+}
+
+void test_pseudo_legal() {
+    const std::vector<std::string> fens = {
+        Board::STARTPOS_FEN,
+        "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+        "rnbqkbnr/ppp1pppp/8/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 2"
+    };
+    bool all_gen_ok = true;
+    for (const auto& fen : fens) {
+        Board b;
+        b.set_fen(fen);
+        MoveList pl;
+        generate_pseudo_legal(b, pl, false);
+        for (int i = 0; i < pl.size(); ++i) {
+            if (!b.is_pseudo_legal(pl[i])) all_gen_ok = false;
+        }
+    }
+    check(all_gen_ok, "Board: is_pseudo_legal accepts all generated moves across complex positions");
+
+    Board sp;
+    sp.set_fen(Board::STARTPOS_FEN);
+    bool rejects_bad = !sp.is_pseudo_legal(Move{}) &&
+                       !sp.is_pseudo_legal(Move(E1, G1, KING_CASTLE)) &&
+                       !sp.is_pseudo_legal(Move(E2, E5, QUIET)) &&
+                       !sp.is_pseudo_legal(Move(E7, E5, DOUBLE_PAWN_PUSH)) &&
+                       !sp.is_pseudo_legal(Move(D1, D5, QUIET));
+    check(rejects_bad, "Board: is_pseudo_legal rejects null, wrong-side, blocked, and illegal TT moves");
 }
 
 } // namespace
@@ -364,6 +432,7 @@ int main() {
     std::cout << "=== AegisChess Test Suite ===\n";
     test_fen_and_zobrist();
     test_perft_suite();
+    test_pseudo_legal();
     test_see();
     test_nnue();
     test_book();

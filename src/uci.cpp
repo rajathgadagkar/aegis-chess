@@ -152,6 +152,7 @@ void UCIEngine::handle_setoption(const std::string& args) {
         searcher_.clear_tt();
     } else if (name == "EvalFile" && !value.empty()) {
         if (nnue::load_network(value)) {
+            nnue::set_enabled(true);
             searcher_.clear_tt();
         } else {
             std::cout << "info string Failed to load NNUE file: " << value << std::endl;

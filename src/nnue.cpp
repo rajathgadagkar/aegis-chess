@@ -315,15 +315,23 @@ void AccumulatorStack::refresh(const Board& board, int ply, const Network& net) 
         int sq = pop_lsb(occ);
         add_feature(acc, board.piece_on(sq), sq, net);
     }
+    dirty_[ply].dirty = false;
 }
 
 void AccumulatorStack::push_null(int ply) {
-    stack_[ply + 1] = stack_[ply];
+    DirtyMove& dm = dirty_[ply + 1];
+    dm.dirty = true;
+    dm.is_null = true;
+    dm.has_sub2 = false;
+    dm.has_add2 = false;
 }
 
-void AccumulatorStack::push_move(const Board& before_board, Move m, int ply, const Network& net) {
-    const Accumulator& src = stack_[ply];
-    Accumulator& dst = stack_[ply + 1];
+void AccumulatorStack::push_move(const Board& before_board, Move m, int ply, const Network&) {
+    DirtyMove& dm = dirty_[ply + 1];
+    dm.dirty = true;
+    dm.is_null = false;
+    dm.has_sub2 = false;
+    dm.has_add2 = false;
 
     const int from = m.from();
     const int to   = m.to();
@@ -331,39 +339,73 @@ void AccumulatorStack::push_move(const Board& before_board, Move m, int ply, con
     const Color us = before_board.side();
     const Piece moving = before_board.piece_on(from);
 
+    dm.sub1_p  = moving;
+    dm.sub1_sq = static_cast<int8_t>(from);
+
     if (flag == KING_CASTLE) {
         const Piece rook = make_piece(us, ROOK);
-        const int r_from = (us == WHITE) ? H1 : H8;
-        const int r_to   = (us == WHITE) ? F1 : F8;
-        move_feature(src, dst, moving, from, moving, to, net);
-        sub_feature(dst, rook, r_from, net);
-        add_feature(dst, rook, r_to, net);
+        dm.add1_p  = moving;
+        dm.add1_sq = static_cast<int8_t>(to);
+        dm.has_sub2 = true;
+        dm.has_add2 = true;
+        dm.sub2_p  = rook;
+        dm.sub2_sq = static_cast<int8_t>((us == WHITE) ? H1 : H8);
+        dm.add2_p  = rook;
+        dm.add2_sq = static_cast<int8_t>((us == WHITE) ? F1 : F8);
         return;
     }
 
     if (flag == QUEEN_CASTLE) {
         const Piece rook = make_piece(us, ROOK);
-        const int r_from = (us == WHITE) ? A1 : A8;
-        const int r_to   = (us == WHITE) ? D1 : D8;
-        move_feature(src, dst, moving, from, moving, to, net);
-        sub_feature(dst, rook, r_from, net);
-        add_feature(dst, rook, r_to, net);
+        dm.add1_p  = moving;
+        dm.add1_sq = static_cast<int8_t>(to);
+        dm.has_sub2 = true;
+        dm.has_add2 = true;
+        dm.sub2_p  = rook;
+        dm.sub2_sq = static_cast<int8_t>((us == WHITE) ? A1 : A8);
+        dm.add2_p  = rook;
+        dm.add2_sq = static_cast<int8_t>((us == WHITE) ? D1 : D8);
         return;
     }
 
     if (flag == EP_CAPTURE) {
-        const int cap_sq = (us == WHITE) ? (to - 8) : (to + 8);
-        const Piece cap_pawn = make_piece(~us, PAWN);
-        capture_feature(src, dst, moving, from, cap_pawn, cap_sq, moving, to, net);
+        dm.add1_p  = moving;
+        dm.add1_sq = static_cast<int8_t>(to);
+        dm.has_sub2 = true;
+        dm.sub2_p  = make_piece(~us, PAWN);
+        dm.sub2_sq = static_cast<int8_t>((us == WHITE) ? (to - 8) : (to + 8));
         return;
     }
 
     const Piece placed = m.is_promotion() ? make_piece(us, m.promo_piece()) : moving;
+    dm.add1_p  = placed;
+    dm.add1_sq = static_cast<int8_t>(to);
     if (m.is_capture()) {
-        const Piece captured = before_board.piece_on(to);
-        capture_feature(src, dst, moving, from, captured, to, placed, to, net);
-    } else {
-        move_feature(src, dst, moving, from, placed, to, net);
+        dm.has_sub2 = true;
+        dm.sub2_p  = before_board.piece_on(to);
+        dm.sub2_sq = static_cast<int8_t>(to);
+    }
+}
+
+void AccumulatorStack::materialize(int ply, const Network& net) const {
+    if (!dirty_[ply].dirty) return;
+    int clean = ply - 1;
+    while (clean > 0 && dirty_[clean].dirty) --clean;
+
+    for (int j = clean + 1; j <= ply; ++j) {
+        const DirtyMove& dm = dirty_[j];
+        const Accumulator& src = stack_[j - 1];
+        Accumulator& dst = stack_[j];
+        if (dm.is_null) {
+            dst = src;
+        } else if (dm.has_sub2 && !dm.has_add2) {
+            capture_feature(src, dst, dm.sub1_p, dm.sub1_sq, dm.sub2_p, dm.sub2_sq, dm.add1_p, dm.add1_sq, net);
+        } else {
+            move_feature(src, dst, dm.sub1_p, dm.sub1_sq, dm.add1_p, dm.add1_sq, net);
+            if (dm.has_sub2) sub_feature(dst, dm.sub2_p, dm.sub2_sq, net);
+            if (dm.has_add2) add_feature(dst, dm.add2_p, dm.add2_sq, net);
+        }
+        dirty_[j].dirty = false;
     }
 }
 

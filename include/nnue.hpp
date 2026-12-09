@@ -51,7 +51,8 @@ int evaluate_direct(const Board& board);
 // Evaluate from an already-updated accumulator.
 int evaluate_accumulator(const Accumulator& acc, Color stm, const Network& net);
 
-// Per-worker incremental accumulator stack (zero lock contention for Lazy SMP).
+// Per-worker lazy incremental accumulator stack (zero lock contention for Lazy SMP).
+// push_move / push_null record O(1) dirty deltas and defer SIMD updates until evaluate().
 class AccumulatorStack {
 public:
     void refresh(const Board& board, int ply, const Network& net);
@@ -66,16 +67,39 @@ public:
     void push_null(int ply);
 
     int evaluate(Color stm, int ply, const Network& net) const {
+        materialize(ply, net);
         return evaluate_accumulator(stack_[ply], stm, net);
     }
     int evaluate(Color stm, int ply) const {
-        return evaluate_accumulator(stack_[ply], stm, global_network());
+        return evaluate(stm, ply, global_network());
     }
 
-    const Accumulator& at(int ply) const { return stack_[ply]; }
+    const Accumulator& at(int ply, const Network& net) const {
+        materialize(ply, net);
+        return stack_[ply];
+    }
+    const Accumulator& at(int ply) const { return at(ply, global_network()); }
 
 private:
-    std::array<Accumulator, MAX_PLY + 2> stack_{};
+    struct DirtyMove {
+        bool dirty = false;
+        bool is_null = false;
+        bool has_sub2 = false;
+        bool has_add2 = false;
+        Piece sub1_p = NO_PIECE;
+        Piece add1_p = NO_PIECE;
+        Piece sub2_p = NO_PIECE;
+        Piece add2_p = NO_PIECE;
+        int8_t sub1_sq = 0;
+        int8_t add1_sq = 0;
+        int8_t sub2_sq = 0;
+        int8_t add2_sq = 0;
+    };
+
+    void materialize(int ply, const Network& net) const;
+
+    mutable std::array<Accumulator, MAX_PLY + 2> stack_{};
+    mutable std::array<DirtyMove, MAX_PLY + 2> dirty_{};
 };
 
 } // namespace nnue

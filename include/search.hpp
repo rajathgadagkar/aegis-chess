@@ -51,6 +51,7 @@ private:
     struct Worker {
         int id = 0;
         bool use_nnue = false;
+        uint64_t local_nodes = 0;
         std::atomic<uint64_t> nodes{0};
         Move killers[MAX_PLY][2]{};
         int16_t history[COLOR_NB][SQUARE_NB][SQUARE_NB]{};

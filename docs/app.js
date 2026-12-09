@@ -324,7 +324,12 @@
     };
   })();
 
-  const worker = new Worker("./engine-worker.js");
+  let worker = null;
+  function spawnWorker() {
+    const w = new Worker("./engine-worker.js");
+    w.onmessage = handleWorkerMessage;
+    return w;
+  }
 
   let soundEnabled = localStorage.getItem("aegis_sound") !== "0";
   let audioCtx = null;
@@ -422,6 +427,9 @@
   let latestBestMove = null;
   let gameOver = false;
   let timeoutWinner = null;
+  let resignedWinner = null;
+  let drawClaimedReason = null;
+  let dismissedDrawPly = -1;
 
   // ---- Clocks State ----
   let clockBaseSec = 0;
@@ -461,6 +469,11 @@
   const statusText = document.getElementById("statusText");
   const thinkingPill = document.getElementById("thinkingPill");
   const moveNowBtn = document.getElementById("moveNowBtn");
+  const drawPromptBar = document.getElementById("drawPromptBar");
+  const drawPromptText = document.getElementById("drawPromptText");
+  const claimDrawBtn = document.getElementById("claimDrawBtn");
+  const dismissDrawBtn = document.getElementById("dismissDrawBtn");
+  const resignBtn = document.getElementById("resignBtn");
   const presetSelect = document.getElementById("presetSelect");
   const copyFenBtn = document.getElementById("copyFenBtn");
   const mDepth = document.getElementById("mDepth");
@@ -562,6 +575,7 @@
     evalBar.classList.toggle("hidden", !show);
     telemetryBox.classList.toggle("hidden", !show);
     hintBtn.classList.toggle("hidden", activeTab === "analysis" || !showEvalInPlay);
+    resignBtn.classList.toggle("hidden", activeTab === "analysis");
     playEvalToggleRow.classList.toggle("hidden", activeTab === "analysis");
     playControls.classList.toggle("hidden", activeTab === "analysis");
     analysisControls.classList.toggle("hidden", activeTab !== "analysis");
@@ -587,7 +601,20 @@
     return cnt;
   }
 
+  function getClaimableDrawReason() {
+    if (countRepetitions(viewPly) >= 3) return "Threefold Repetition";
+    if (curState().halfmove >= 100) return "50-Move Rule";
+    return null;
+  }
+
   function getGameStatus() {
+    if (resignedWinner) {
+      const loser = resignedWinner === "White" ? "Black" : "White";
+      return { over: true, text: `${loser} resigned — ${resignedWinner} wins` };
+    }
+    if (drawClaimedReason) {
+      return { over: true, text: `Draw claimed (${drawClaimedReason})` };
+    }
     if (timeoutWinner) {
       return { over: true, text: `Time out — ${timeoutWinner} wins` };
     }
@@ -599,8 +626,8 @@
         ? { over: true, text: `Checkmate — ${s.turn === "w" ? "Black" : "White"} wins` }
         : { over: true, text: "Draw by Stalemate" };
     }
-    if (countRepetitions(viewPly) >= 3) return { over: true, text: "Draw by Threefold Repetition" };
-    if (s.halfmove >= 100) return { over: true, text: "Draw by 50-Move Rule" };
+    if (countRepetitions(viewPly) >= 5) return { over: true, text: "Draw by Fivefold Repetition" };
+    if (s.halfmove >= 150) return { over: true, text: "Draw by 75-Move Rule" };
     if (isInsufficientMaterial(s)) return { over: true, text: "Draw by Insufficient Material" };
     return {
       over: false,
@@ -764,6 +791,16 @@
     const kSq = kingSq(s.board, s.turn);
     statusBanner.classList.toggle("status-over", gameOver);
     statusBanner.classList.toggle("status-check", !gameOver && inChk);
+    resignBtn.disabled = gameOver;
+    const drawReason = (!gameOver && activeTab === "play" && dismissedDrawPly !== viewPly)
+      ? getClaimableDrawReason()
+      : null;
+    if (drawReason) {
+      drawPromptText.textContent = `${drawReason} detected`;
+      drawPromptBar.classList.remove("hidden");
+    } else {
+      drawPromptBar.classList.add("hidden");
+    }
 
     for (let idx = 0; idx < 64; idx++) {
       const sq = flipped ? 63 - idx : idx;
@@ -1023,17 +1060,28 @@
 
   // ---- Web Worker Engine Bridge ----
   function cancelSearch() {
+    const wasAnalyzing = pendingPurpose === "analyze";
     searchId++;
     pendingPurpose = null;
     latestBestMove = null;
     thinkingPill.classList.remove("show");
     moveNowBtn.classList.add("hidden");
+    if (worker) {
+      if (wasAnalyzing) {
+        worker.terminate();
+        worker = spawnWorker();
+      } else {
+        worker.postMessage({ type: "stop" });
+      }
+    }
   }
 
   function startEngineSearch(purpose) {
+    if (!worker) worker = spawnWorker();
     searchId++;
     pendingPurpose = purpose;
     latestBestMove = null;
+    thinkingPill.textContent = purpose === "analyze" ? "Analyzing ∞" : "Searching...";
     thinkingPill.classList.add("show");
     moveNowBtn.classList.add("hidden");
     const s = curState();
@@ -1054,7 +1102,7 @@
     });
   }
 
-  worker.onmessage = (e) => {
+  function handleWorkerMessage(e) {
     const msg = e.data;
     if (msg.id !== searchId) return;
 
@@ -1114,7 +1162,8 @@
         commitMove(msg.move);
       }
     }
-  };
+  }
+  worker = spawnWorker();
 
   function jumpToPly(ply) {
     const clamped = Math.max(0, Math.min(timeline.length - 1, ply));
@@ -1164,6 +1213,9 @@
     whiteMs = base * 1000;
     blackMs = base * 1000;
     timeoutWinner = null;
+    resignedWinner = null;
+    drawClaimedReason = null;
+    dismissedDrawPly = -1;
   }
 
   function resetGame(fen = START_FEN) {
@@ -1225,6 +1277,9 @@
     cancelSearch();
     stopClock();
     timeoutWinner = null;
+    resignedWinner = null;
+    drawClaimedReason = null;
+    dismissedDrawPly = -1;
     timeline = nextTimeline;
     viewPly = timeline.length - 1;
     activeTab = "analysis";
@@ -1264,10 +1319,37 @@
     if (!gameOver && evalVisible() && pendingPurpose !== "play") startEngineSearch("hint");
   });
 
+  resignBtn.addEventListener("click", () => {
+    if (gameOver || activeTab !== "play") return;
+    if (playMode === "w") resignedWinner = "Black";
+    else if (playMode === "b") resignedWinner = "White";
+    else resignedWinner = curState().turn === "w" ? "Black" : "White";
+    cancelSearch();
+    stopClock();
+    render();
+  });
+
+  claimDrawBtn.addEventListener("click", () => {
+    const reason = getClaimableDrawReason();
+    if (!reason || gameOver) return;
+    drawClaimedReason = reason;
+    cancelSearch();
+    stopClock();
+    render();
+  });
+
+  dismissDrawBtn.addEventListener("click", () => {
+    dismissedDrawPly = viewPly;
+    drawPromptBar.classList.add("hidden");
+  });
+
   document.getElementById("undoBtn").addEventListener("click", () => {
     if (viewPly === 0) return;
     cancelSearch();
     timeoutWinner = null;
+    resignedWinner = null;
+    drawClaimedReason = null;
+    dismissedDrawPly = -1;
     const steps = (activeTab === "play" && playMode !== "ai" && viewPly >= 2 && curState().turn === playMode) ? 2 : 1;
     const newLen = Math.max(1, timeline.length - steps);
     timeline.length = newLen;
