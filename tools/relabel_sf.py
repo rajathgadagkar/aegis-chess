@@ -32,10 +32,11 @@ SCORE_MATE_RE = re.compile(r"\bscore mate (-?\d+)\b")
 def find_stockfish(explicit: str) -> str:
     if explicit and os.path.isfile(explicit):
         return explicit
-    for cand in [shutil.which("stockfish"), "/opt/homebrew/bin/stockfish", "/usr/local/bin/stockfish"]:
+    repo_sf = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin", "stockfish")
+    for cand in [repo_sf, shutil.which("stockfish"), "/opt/homebrew/bin/stockfish", "/usr/local/bin/stockfish"]:
         if cand and os.path.isfile(cand):
             return cand
-    raise FileNotFoundError("Stockfish binary not found. Install with: brew install stockfish")
+    raise FileNotFoundError("Stockfish binary not found. Place it in tools/bin/stockfish or install with: brew install stockfish")
 
 
 class StockfishWorker:

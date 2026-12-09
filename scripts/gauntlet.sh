@@ -19,7 +19,10 @@ if [[ -z "$FASTCHESS_BIN" ]]; then
     exit 1
 fi
 
-SF_BIN="$(command -v stockfish || echo /opt/homebrew/bin/stockfish)"
+SF_BIN="$REPO_ROOT/tools/bin/stockfish"
+if [[ ! -x "$SF_BIN" ]]; then
+    SF_BIN="$(command -v stockfish || echo /opt/homebrew/bin/stockfish)"
+fi
 if [[ ! -x "$SF_BIN" ]]; then
     echo "Error: stockfish not found. Install with: brew install stockfish" >&2
     exit 1
