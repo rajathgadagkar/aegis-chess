@@ -1,5 +1,6 @@
 #include "bitboard.hpp"
 #include "board.hpp"
+#include "book.hpp"
 #include "eval.hpp"
 #include "movegen.hpp"
 #include "nnue.hpp"
@@ -224,6 +225,24 @@ void test_nnue() {
     }
 }
 
+void test_book() {
+    OpeningBook book;
+    book.init();
+    check(book.is_initialized() && book.position_count() >= 200,
+          "Book: Initialized with " + std::to_string(book.position_count()) + " unique positions");
+
+    Board sp;
+    sp.set_fen(Board::STARTPOS_FEN);
+    Move bm = book.probe(sp, true);
+    MoveList legal;
+    generate_legal(sp, legal, false);
+    bool is_legal = false;
+    for (int i = 0; i < legal.size(); ++i) {
+        if (legal[i] == bm) is_legal = true;
+    }
+    check(!bm.is_null() && is_legal, "Book: Startpos probe returns legal move (" + bm.to_uci() + ")");
+}
+
 } // namespace
 
 int main() {
@@ -235,6 +254,7 @@ int main() {
     test_perft_suite();
     test_see();
     test_nnue();
+    test_book();
     test_tactics();
 
     std::cout << "\nSummary: " << g_passed << " passed, " << g_failed << " failed.\n";

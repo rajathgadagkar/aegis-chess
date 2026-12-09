@@ -18,6 +18,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v1.7.0` | **4-Way Cache-Line-Aligned TT** (`alignas(64)` buckets, 8-bit generation aging, quality replacement), **Hardware Prefetch**, **Dynamic Time Management** | `23,672` nodes (`6 ms`, `3.95M nps`) | **+46.6 Elo** (`+12 =10 -8`) |
 | `v1.8.0` | **NNUE Evaluation Foundation** (`(768 -> 128)x2 -> 1` SCReLU, incremental per-worker accumulator stack, `AEGISNN1` format, `UseNNUE` / `EvalFile` UCI options, C++17 `aegis-nnue-trainer`, starter `networks/aegis-v1.nnue`) | `23,672` HCE / `26,105` NNUE (`3.73M nps`) | Opt-in (`UseNNUE`, 0-overhead HCE default) |
 | `v1.9.0` | **Pawn Correction History** (`64 KB` per-worker damped EMA eval correction) + **Scaled-Up NNUE** (`680,599` quiet positions, 45 epochs) | `24,724` nodes (`7 ms`, `3.53M nps`) | **+46.6 Elo** HCE (`+9 =16 -5`), **+88.7 Elo** NNUE (`+12 =1 -7`) |
+| `v2.0.0` | **Built-In GM Opening Book** (`341` positions, `OwnBook` / `BookBestMove`), **Singular Multi-Cut**, **Negative Singular Extensions**, **History Leaf Pruning**, **1.02M-Pos NNUE** (`15,000` d5 games, 50 epochs), **Web Studio v2.0** | `24,724` nodes (`6 ms`, `4.12M nps`) | **+11.6 Elo** HCE (`+8 =15 -7`, book off), **+107.5 Elo** NNUE (`+12 =2 -6`) |
 
 ## Engine Architecture
 
@@ -30,10 +31,11 @@ Every major search and evaluation milestone is tracked against its immediate pre
 ### Search
 - **Iterative Deepening** with **Aspiration Windows** (`±25 cp` initial window, exponential widening on fail-low/high) and **Dynamic Time Management** (soft time extensions on score drops or best-move instability, early stop on stable best moves).
 - **Principal Variation Search (PVS)** with **Lazy SMP** parallel search over a **4-way set-associative, 64-byte cache-line-aligned** lockless XOR-verified atomic Transposition Table with 8-bit **generation aging**, depth/age/bound quality replacement, and **hardware cache prefetching**.
+- **Built-In Opening Book**: Zero-dependency Zobrist-keyed GM opening repertoire (`include/book.hpp`, `src/book.cpp`, **341 unique positions** across 33 major lines) with weighted random or deterministic best-move probing (`OwnBook` / `BookBestMove` UCI options).
 - **Selectivity, Extensions & Pruning**:
-  - **Singular Extensions** on strong TT moves at depth `>= 8`
+  - **Singular Extensions** (`depth >= 8`) with **Singular Multi-Cut** (`s_beta >= beta`) and **Negative Singular Extensions** (`-1` ply when the TT move is not singular above beta)
   - Quiescence search with **TT probing**, **Delta Pruning**, and **SEE** capture pruning
-  - **Reverse Futility Pruning (RFP)**, **Razoring**, **Futility Pruning**, **Late Move Pruning (LMP)**, and **Main-Search SEE Pruning** scaled by the **Improving Heuristic**, **Pawn Correction History** (`16,384`-entry damped EMA table per side), and TT-refined static eval
+  - **Reverse Futility Pruning (RFP)**, **Razoring**, **Futility Pruning**, **Late Move Pruning (LMP)**, **History Leaf Pruning** (`depth <= 2` quiet moves with deep negative history), and **Main-Search SEE Pruning** scaled by the **Improving Heuristic**, **Pawn Correction History** (`16,384`-entry damped EMA table per side), and TT-refined static eval
   - **Internal Iterative Reductions (IIR)**, adaptive **Null-Move Pruning (NMP)**, and check extensions
   - Precomputed logarithmic **Late Move Reductions (LMR)** modulated by quiet history
 - **Move Ordering**: TT move -> Winning/Equal Captures (SEE + MVV-LVA + **Capture History**) -> Promotions -> Killers -> Countermove Heuristic -> **From-To + Piece-To History Gravity with Malus** -> Losing Captures.
@@ -70,6 +72,8 @@ ctest --test-dir build --output-on-failure
 | :--- | :---: | :---: | :---: | :--- |
 | `Hash` | `spin` | `32` | `1 - 1024` | Transposition table size in MB |
 | `Threads` | `spin` | `1` | `1 - 64` | Number of Lazy SMP search threads |
+| `OwnBook` | `check` | `true` | `true / false` | Use built-in Zobrist GM opening book |
+| `BookBestMove` | `check` | `false` | `true / false` | Always play the highest-weight book move |
 | `UseNNUE` | `check` | `false` | `true / false` | Enable `(768 -> 128)x2 -> 1` NNUE evaluation |
 | `EvalFile` | `string` | `networks/aegis-v1.nnue` | file path | Path to an `AEGISNN1` quantized NNUE network |
 
@@ -106,11 +110,12 @@ make nnue-trainer
 ./aegis-nnue-trainer --load massive-dataset.epd --epochs 40 --out networks/aegis-v2.nnue
 ```
 
-## Web Playground & Analysis Studio
+## Web Playground & Analysis Studio (`v2.0.0`)
 
 The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featuring:
-- **Play Mode**: Spoiler-free gameplay by default (eval bar, PV, and hints hidden during play) with an opt-in **"Show Eval, Analysis & PV during play"** toggle.
-- **Analysis Mode**: Dedicated analysis board with full move timeline navigation (`|<`, `<`, `>`, `>|`, keyboard arrows, clickable SAN move list), live Web Worker evaluation, SAN Principal Variation, best-move arrow overlay, and free line exploration from any move or FEN.
+- **Play Mode**: Spoiler-free gameplay by default (eval bar, PV, and hints hidden during play) with an opt-in **"Show Eval, Analysis & PV during play"** toggle, live **Fischer chess clocks** (Bullet / Blitz / Rapid / Unlimited), and instant opening book replies.
+- **Analysis Mode**: Full move timeline navigation (`|<`, `<`, `>`, `>|`, keyboard arrows, clickable SAN move list), **clickable SVG Evaluation Graph**, live Web Worker engine (opening book + Null-Move Pruning + passed-pawn & open-file eval), SAN Principal Variation, best-move arrow overlay, and free line exploration from any move or FEN.
+- **Studio Tools**: Live **ECO Opening Detector** (53+ lines), **4 Board Themes** (Walnut, Tournament, Slate, Midnight) persisted in `localStorage`, **Lichess-style right-click tactical arrows & square highlights**, and a **PGN SAN Import** modal alongside FEN/PGN export.
 
 ## Roadmap
 
@@ -125,8 +130,9 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] 4-way cache-line-aligned generation-aware TT, hardware prefetch & dynamic time management
 - [x] NNUE evaluation foundation (`(768 -> 128)x2 -> 1` SCReLU, incremental accumulators, C++17 trainer & `networks/aegis-v1.nnue`)
 - [x] Pawn Correction History (`+46.6 Elo`) & scaled-up 680k-position NNUE (`+88.7 Elo` over v1.8.0 net)
+- [x] Built-in GM Opening Book (`341` positions), Singular Multi-Cut / Negative Extensions, History Leaf Pruning, 1.02M-position NNUE (`+107.5 Elo` over v1.9.0 net), and Web Studio v2.0
 - [ ] Large-scale NNUE training (5M+ positions / Bullet) to surpass HCE as default eval
-- [ ] Polyglot opening book support & Syzygy endgame tablebases
+- [ ] External Polyglot `.bin` loader & Syzygy endgame tablebases
 
 ## License
 

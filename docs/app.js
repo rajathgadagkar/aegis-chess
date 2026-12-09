@@ -234,6 +234,76 @@
     return minors <= 1;
   }
 
+  // ---- ECO Opening Detector ----
+  const OPENINGS_DB = [
+    ["e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7", "C84 · Ruy Lopez: Closed Defense"],
+    ["e4 e5 Nf3 Nc6 Bb5 Nf6", "C65 · Ruy Lopez: Berlin Defense"],
+    ["e4 e5 Nf3 Nc6 Bb5 a6", "C70 · Ruy Lopez: Morphy Defense"],
+    ["e4 e5 Nf3 Nc6 Bb5", "C60 · Ruy Lopez"],
+    ["e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6", "C54 · Italian Game: Giuoco Piano"],
+    ["e4 e5 Nf3 Nc6 Bc4 Bc5", "C50 · Italian Game: Giuoco Piano"],
+    ["e4 e5 Nf3 Nc6 Bc4 Nf6", "C55 · Italian Game: Two Knights Defense"],
+    ["e4 e5 Nf3 Nc6 Bc4", "C50 · Italian Game"],
+    ["e4 e5 Nf3 Nc6 d4 exd4 Nxd4", "C45 · Scotch Game"],
+    ["e4 e5 Nf3 Nc6 Nc3 Nf6", "C47 · Four Knights Game"],
+    ["e4 e5 Nf3 Nf6", "C42 · Petrov's Defense"],
+    ["e4 e5 f4", "C30 · King's Gambit"],
+    ["e4 e5", "C20 · King's Pawn Game"],
+    ["e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6", "B90 · Sicilian Defense: Najdorf"],
+    ["e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6", "B70 · Sicilian Defense: Dragon"],
+    ["e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 e5", "B33 · Sicilian Defense: Sveshnikov"],
+    ["e4 c5 Nf3 Nc6 Bb5", "B30 · Sicilian Defense: Rossolimo"],
+    ["e4 c5 c3", "B22 · Sicilian Defense: Alapin"],
+    ["e4 c5 Nf3 d6 d4 cxd4 Nxd4", "B54 · Open Sicilian"],
+    ["e4 c5", "B20 · Sicilian Defense"],
+    ["e4 e6 d4 d5 Nc3 Bb4", "C15 · French Defense: Winawer"],
+    ["e4 e6 d4 d5 Nc3 Nf6", "C11 · French Defense: Classical"],
+    ["e4 e6 d4 d5 Nd2", "C03 · French Defense: Tarrasch"],
+    ["e4 e6 d4 d5 e5", "C02 · French Defense: Advance"],
+    ["e4 e6", "C00 · French Defense"],
+    ["e4 c6 d4 d5 Nc3 dxe4 Nxe4 Bf5", "B18 · Caro-Kann: Classical"],
+    ["e4 c6 d4 d5 e5", "B12 · Caro-Kann: Advance"],
+    ["e4 c6 d4 d5 exd5 cxd5", "B13 · Caro-Kann: Exchange"],
+    ["e4 c6", "B10 · Caro-Kann Defense"],
+    ["e4 d5 exd5 Qxd5", "B01 · Scandinavian Defense"],
+    ["e4 d6 d4 Nf6 Nc3 g6", "B07 · Pirc Defense"],
+    ["e4 Nf6", "B02 · Alekhine's Defense"],
+    ["d4 d5 c4 e6 Nc3 Nf6 Bg5", "D50 · Queen's Gambit Declined"],
+    ["d4 d5 c4 e6", "D30 · Queen's Gambit Declined"],
+    ["d4 d5 c4 c6", "D10 · Slav Defense"],
+    ["d4 d5 c4 dxc4", "D20 · Queen's Gambit Accepted"],
+    ["d4 d5 c4", "D06 · Queen's Gambit"],
+    ["d4 d5 Bf4", "D02 · London System"],
+    ["d4 Nf6 c4 e6 Nc3 Bb4", "E20 · Nimzo-Indian Defense"],
+    ["d4 Nf6 c4 e6 Nf3 b6", "E12 · Queen's Indian Defense"],
+    ["d4 Nf6 c4 e6 g3", "E00 · Catalan Opening"],
+    ["d4 Nf6 c4 g6 Nc3 Bg7 e4 d6", "E60 · King's Indian Defense"],
+    ["d4 Nf6 c4 g6 Nc3 d5", "D80 · Grunfeld Defense"],
+    ["d4 Nf6 c4 c5 d5", "A60 · Benoni Defense"],
+    ["d4 Nf6", "A45 · Indian Defense"],
+    ["d4 d5", "D00 · Queen's Pawn Game"],
+    ["c4 e5", "A20 · English Opening: Reversed Sicilian"],
+    ["c4 c5", "A30 · English Opening: Symmetrical"],
+    ["c4", "A10 · English Opening"],
+    ["Nf3 d5 g3", "A07 · King's Indian Attack"],
+    ["Nf3", "A04 · Reti Opening"],
+    ["e4", "B00 · King's Pawn Opening"],
+    ["d4", "A40 · Queen's Pawn Opening"]
+  ];
+
+  function detectOpening(plyIdx) {
+    if (plyIdx === 0) return "Starting Position";
+    const sans = [];
+    for (let i = 1; i <= plyIdx; i++) {
+      sans.push(timeline[i].san.replace(/[+#]/g, ""));
+    }
+    const str = sans.join(" ");
+    for (const [prefix, name] of OPENINGS_DB) {
+      if (str === prefix || str.startsWith(prefix + " ")) return name;
+    }
+    return "Custom Position";
+  }
+
   const PIECE_SVGS = (() => {
     const svg = (inner) => "data:image/svg+xml;utf8," + encodeURIComponent(
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45">${inner}</svg>`
@@ -256,7 +326,7 @@
 
   const worker = new Worker("./engine-worker.js");
 
-  let soundEnabled = true;
+  let soundEnabled = localStorage.getItem("aegis_sound") !== "0";
   let audioCtx = null;
   function playSound(kind) {
     if (!soundEnabled) return;
@@ -334,26 +404,38 @@
   }
 
   // ---- Timeline / Position State ----
-  // timeline[i] = { state, lastMove, san } for ply i (timeline[0] is startpos)
-  let timeline = [{ state: parseFEN(START_FEN), lastMove: null, san: null }];
+  // timeline[i] = { state, lastMove, san, evalCp }
+  let timeline = [{ state: parseFEN(START_FEN), lastMove: null, san: null, evalCp: 20 }];
   let viewPly = 0;
 
-  let activeTab = "play";       // 'play' | 'analysis'
-  let showEvalInPlay = false;   // Hidden by default during play
-  let playMode = "w";           // 'w' | 'b' | 'ai'
+  let activeTab = "play";
+  let showEvalInPlay = false;
+  let playMode = "w";
   let flipped = false;
   let selected = -1;
   let legalForSel = [];
   let arrowMove = null;
+  let userArrows = [];          // [{ from, to, color }]
+  let userMarks = new Map();    // sq -> 'green' | 'red' | 'amber'
   let searchId = 0;
-  let pendingPurpose = null;    // 'play' | 'hint' | 'analyze'
+  let pendingPurpose = null;
   let gameOver = false;
+  let timeoutWinner = null;
+
+  // ---- Clocks State ----
+  let clockBaseSec = 0;
+  let clockIncSec = 0;
+  let whiteMs = 0;
+  let blackMs = 0;
+  let clockLastTick = 0;
+  let clockTimer = null;
 
   const curEntry = () => timeline[viewPly];
   const curState = () => curEntry().state;
   const isAtLatest = () => viewPly === timeline.length - 1;
 
   // DOM refs
+  const themeSelect = document.getElementById("themeSelect");
   const tabPlay = document.getElementById("tabPlay");
   const tabAnalysis = document.getElementById("tabAnalysis");
   const playEvalToggleRow = document.getElementById("playEvalToggleRow");
@@ -364,11 +446,16 @@
   const evalBar = document.getElementById("evalBar");
   const evalFill = document.getElementById("evalFill");
   const evalText = document.getElementById("evalText");
+  const evalGraphSvg = document.getElementById("evalGraphSvg");
   const hintBtn = document.getElementById("hintBtn");
+  const openingNameEl = document.getElementById("openingName");
+  const topClock = document.getElementById("topClock");
+  const botClock = document.getElementById("botClock");
 
   const boardEl = document.getElementById("board");
   const boardStage = document.getElementById("boardStage");
   const arrowLayer = document.getElementById("arrowLayer");
+  const userArrowLayer = document.getElementById("userArrowLayer");
   const statusText = document.getElementById("statusText");
   const thinkingPill = document.getElementById("thinkingPill");
   const mDepth = document.getElementById("mDepth");
@@ -379,11 +466,89 @@
   const fenInput = document.getElementById("fenInput");
   const modeSelect = document.getElementById("modeSelect");
   const timeSelect = document.getElementById("timeSelect");
+  const clockSelect = document.getElementById("clockSelect");
+  const bookToggleSelect = document.getElementById("bookToggleSelect");
+  const soundBtn = document.getElementById("soundBtn");
   const promoModal = document.getElementById("promoModal");
   const promoChoices = document.getElementById("promoChoices");
+  const pgnModal = document.getElementById("pgnModal");
+  const pgnInput = document.getElementById("pgnInput");
+
+  // Restore saved theme & sound
+  const savedTheme = localStorage.getItem("aegis_theme") || "walnut";
+  document.documentElement.setAttribute("data-theme", savedTheme);
+  themeSelect.value = savedTheme;
+  soundBtn.textContent = `Sound: ${soundEnabled ? "On" : "Off"}`;
 
   function evalVisible() {
     return activeTab === "analysis" || showEvalInPlay;
+  }
+
+  function formatClock(ms) {
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${m}:${s < 10 ? "0" : ""}${s}`;
+  }
+
+  function renderClocks() {
+    const show = activeTab === "play" && clockBaseSec > 0;
+    topClock.classList.toggle("hidden", !show);
+    botClock.classList.toggle("hidden", !show);
+    if (!show) return;
+
+    const topIsBlack = !flipped;
+    const topMs = topIsBlack ? blackMs : whiteMs;
+    const botMs = topIsBlack ? whiteMs : blackMs;
+    const turn = curState().turn;
+    const topActive = !gameOver && turn === (topIsBlack ? "b" : "w");
+    const botActive = !gameOver && turn === (topIsBlack ? "w" : "b");
+
+    topClock.textContent = formatClock(topMs);
+    botClock.textContent = formatClock(botMs);
+    topClock.classList.toggle("active", topActive);
+    botClock.classList.toggle("active", botActive);
+    topClock.classList.toggle("low", topMs <= 20000);
+    botClock.classList.toggle("low", botMs <= 20000);
+  }
+
+  function stopClock() {
+    if (clockTimer) {
+      clearInterval(clockTimer);
+      clockTimer = null;
+    }
+  }
+
+  function startClockIfNeeded() {
+    stopClock();
+    if (activeTab !== "play" || clockBaseSec <= 0 || gameOver || timeline.length <= 1) return;
+    clockLastTick = performance.now();
+    clockTimer = setInterval(() => {
+      if (activeTab !== "play" || gameOver || clockBaseSec <= 0) { stopClock(); return; }
+      const now = performance.now();
+      const dt = now - clockLastTick;
+      clockLastTick = now;
+      if (curState().turn === "w") {
+        whiteMs = Math.max(0, whiteMs - dt);
+        if (whiteMs === 0) {
+          timeoutWinner = "Black";
+          cancelSearch();
+          stopClock();
+          render();
+          return;
+        }
+      } else {
+        blackMs = Math.max(0, blackMs - dt);
+        if (blackMs === 0) {
+          timeoutWinner = "White";
+          cancelSearch();
+          stopClock();
+          render();
+          return;
+        }
+      }
+      renderClocks();
+    }, 100);
   }
 
   function syncVisibility() {
@@ -401,7 +566,10 @@
     if (!show) {
       arrowMove = null;
       renderArrow();
+    } else {
+      renderEvalGraph();
     }
+    renderClocks();
   }
 
   function countRepetitions(plyIdx) {
@@ -414,6 +582,9 @@
   }
 
   function getGameStatus() {
+    if (timeoutWinner) {
+      return { over: true, text: `Time out — ${timeoutWinner} wins` };
+    }
     const s = curState();
     const legal = generateMoves(s);
     const inChk = isAttacked(s.board, kingSq(s.board, s.turn), s.turn === "w" ? "b" : "w");
@@ -444,6 +615,37 @@
       evalText.textContent = (cpWhite >= 0 ? "+" : "") + (cpWhite / 100).toFixed(1);
       mScore.textContent = (cpWhite >= 0 ? "+" : "") + (cpWhite / 100).toFixed(2);
     }
+  }
+
+  function renderEvalGraph() {
+    if (!evalVisible()) return;
+    const W = 320, H = 54, MID = H / 2;
+    const n = timeline.length;
+    if (n <= 1) {
+      evalGraphSvg.innerHTML = `<line x1="0" y1="${MID}" x2="${W}" y2="${MID}" stroke="#334155" stroke-dasharray="3,3" stroke-width="1"/>`;
+      return;
+    }
+
+    const pts = [];
+    for (let i = 0; i < n; i++) {
+      const x = (i / (n - 1)) * W;
+      const cp = timeline[i].evalCp != null ? timeline[i].evalCp : 0;
+      const norm = Math.max(-600, Math.min(600, cp)) / 600;
+      const y = MID - norm * (MID - 4);
+      pts.push([x, y]);
+    }
+
+    const linePath = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+    const areaPath = `${linePath} L${W},${MID} L0,${MID} Z`;
+    const curPt = pts[viewPly] || pts[pts.length - 1];
+
+    evalGraphSvg.innerHTML = `
+      <line x1="0" y1="${MID}" x2="${W}" y2="${MID}" stroke="#334155" stroke-dasharray="3,3" stroke-width="1"/>
+      <path d="${areaPath}" fill="rgba(56,189,248,0.18)"/>
+      <path d="${linePath}" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="${curPt[0].toFixed(1)}" y1="0" x2="${curPt[0].toFixed(1)}" y2="${H}" stroke="rgba(250,204,21,0.55)" stroke-width="1.2"/>
+      <circle cx="${curPt[0].toFixed(1)}" cy="${curPt[1].toFixed(1)}" r="3.4" fill="#facc15" stroke="#0f172a" stroke-width="1"/>
+    `;
   }
 
   function renderCaptured() {
@@ -493,15 +695,16 @@
     document.getElementById("botDot").classList.toggle("active", !gameOver && s.turn === (topIsBlack ? "w" : "b"));
   }
 
+  function toBoardXY(sq) {
+    const idx = flipped ? 63 - sq : sq;
+    return [(idx & 7) * 100 + 50, (idx >> 3) * 100 + 50];
+  }
+
   function renderArrow() {
     arrowLayer.innerHTML = "";
     if (!arrowMove || !evalVisible()) return;
-    const toXY = (sq) => {
-      const idx = flipped ? 63 - sq : sq;
-      return [(idx & 7) * 100 + 50, (idx >> 3) * 100 + 50];
-    };
-    const [x1, y1] = toXY(arrowMove.from);
-    const [x2, y2] = toXY(arrowMove.to);
+    const [x1, y1] = toBoardXY(arrowMove.from);
+    const [x2, y2] = toBoardXY(arrowMove.to);
     arrowLayer.innerHTML = `
       <defs>
         <marker id="ah" markerWidth="4" markerHeight="4" refX="2.4" refY="2" orient="auto">
@@ -512,14 +715,39 @@
     `;
   }
 
+  function renderUserArrows() {
+    userArrowLayer.innerHTML = "";
+    if (!userArrows.length) return;
+    const colors = {
+      green: "rgba(34,197,94,0.82)",
+      amber: "rgba(245,158,11,0.85)",
+      red: "rgba(239,68,68,0.85)"
+    };
+    let defs = "<defs>";
+    for (const [name, col] of Object.entries(colors)) {
+      defs += `<marker id="uah-${name}" markerWidth="4" markerHeight="4" refX="2.4" refY="2" orient="auto"><path d="M0,0 L4,2 L0,4 Z" fill="${col}"/></marker>`;
+    }
+    defs += "</defs>";
+    let lines = "";
+    for (const a of userArrows) {
+      const [x1, y1] = toBoardXY(a.from);
+      const [x2, y2] = toBoardXY(a.to);
+      const col = colors[a.color] || colors.green;
+      lines += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="14" stroke-linecap="round" marker-end="url(#uah-${a.color})"/>`;
+    }
+    userArrowLayer.innerHTML = defs + lines;
+  }
+
   function render() {
     const s = curState();
     const lm = curEntry().lastMove;
     const st = getGameStatus();
     gameOver = st.over;
+    if (gameOver) stopClock();
     statusText.textContent = st.text;
     evalBar.classList.toggle("flipped", flipped);
     fenInput.value = toFEN(s);
+    openingNameEl.textContent = detectOpening(viewPly);
 
     boardEl.innerHTML = "";
     const inChk = isAttacked(s.board, kingSq(s.board, s.turn), s.turn === "w" ? "b" : "w");
@@ -533,6 +761,7 @@
       div.dataset.sq = sq;
       if (lm && (sq === lm.from || sq === lm.to)) div.classList.add("last");
       if (sq === selected) div.classList.add("selected");
+      if (userMarks.has(sq)) div.classList.add("mark-" + userMarks.get(sq));
       if (inChk && sq === kSq) div.classList.add("in-check");
 
       if (c === (flipped ? 7 : 0)) {
@@ -583,7 +812,10 @@
     if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
 
     renderCaptured();
+    renderClocks();
     renderArrow();
+    renderUserArrows();
+    renderEvalGraph();
   }
 
   function canHumanMove() {
@@ -597,22 +829,32 @@
     const s = curState();
     const allLegal = generateMoves(s);
     const san = moveToSAN(s, m, allLegal);
-    // In analysis mode, branching truncates future moves after viewPly
     if (viewPly < timeline.length - 1) {
       timeline.length = viewPly + 1;
     }
+
+    // Apply Fischer increment to the side that just moved
+    if (activeTab === "play" && clockBaseSec > 0 && clockIncSec > 0 && timeline.length > 1) {
+      if (s.turn === "w") whiteMs += clockIncSec * 1000;
+      else blackMs += clockIncSec * 1000;
+    }
+
     const nextState = applyMove(s, m);
-    timeline.push({ state: nextState, lastMove: m, san });
+    const prevEval = timeline[viewPly].evalCp != null ? timeline[viewPly].evalCp : 0;
+    timeline.push({ state: nextState, lastMove: m, san, evalCp: prevEval });
     viewPly = timeline.length - 1;
     selected = -1;
     legalForSel = [];
     arrowMove = null;
+    userArrows = [];
+    userMarks.clear();
 
     if (san.endsWith("+") || san.endsWith("#")) playSound("check");
     else if (m.cap) playSound("capture");
     else playSound("move");
 
     render();
+    startClockIfNeeded();
 
     if (activeTab === "analysis") {
       if (!gameOver) startEngineSearch("analyze");
@@ -651,8 +893,9 @@
     return true;
   }
 
-  // ---- Drag-and-Drop + Click-to-Move ----
+  // ---- Drag-and-Drop, Click-to-Move & Right-Click Annotations ----
   let dragFrom = -1, dragGhost = null, didDrag = false, downX = 0, downY = 0;
+  let rightDownSq = -1;
 
   function sqFromPoint(clientX, clientY) {
     const rect = boardStage.getBoundingClientRect();
@@ -664,10 +907,24 @@
     return flipped ? 63 - idx : idx;
   }
 
+  boardEl.addEventListener("contextmenu", (e) => e.preventDefault());
+
   boardEl.addEventListener("pointerdown", (e) => {
-    if (!canHumanMove()) return;
     const sq = sqFromPoint(e.clientX, e.clientY);
     if (sq < 0) return;
+
+    if (e.button === 2) {
+      rightDownSq = sq;
+      return;
+    }
+
+    if (userArrows.length || userMarks.size) {
+      userArrows = [];
+      userMarks.clear();
+      render();
+    }
+
+    if (!canHumanMove()) return;
 
     if (selected >= 0 && legalForSel.some(m => m.to === sq)) {
       tryMoveTo(sq);
@@ -710,6 +967,25 @@
   });
 
   window.addEventListener("pointerup", (e) => {
+    if (e.button === 2 && rightDownSq >= 0) {
+      const from = rightDownSq;
+      rightDownSq = -1;
+      const to = sqFromPoint(e.clientX, e.clientY);
+      if (to < 0) return;
+      const color = e.shiftKey ? "amber" : ((e.altKey || e.ctrlKey) ? "red" : "green");
+      if (from === to) {
+        if (userMarks.get(from) === color) userMarks.delete(from);
+        else userMarks.set(from, color);
+        render();
+      } else {
+        const idx = userArrows.findIndex(a => a.from === from && a.to === to);
+        if (idx >= 0) userArrows.splice(idx, 1);
+        else userArrows.push({ from, to, color });
+        renderUserArrows();
+      }
+      return;
+    }
+
     if (dragFrom < 0) return;
     const from = dragFrom;
     dragFrom = -1;
@@ -735,7 +1011,8 @@
     worker.postMessage({
       id: searchId,
       fen: toFEN(curState()),
-      movetime: ms
+      movetime: ms,
+      useBook: purpose === "play" && bookToggleSelect.value === "1"
     });
   }
 
@@ -746,10 +1023,13 @@
     const s = curState();
     const whiteSign = s.turn === "w" ? 1 : -1;
     if (msg.type === "info") {
+      const cpW = msg.score * whiteSign;
+      timeline[viewPly].evalCp = cpW;
       if (evalVisible()) {
         mDepth.textContent = msg.depth;
         mNps.textContent = msg.nps >= 1000 ? (msg.nps / 1000).toFixed(1) + "k" : msg.nps;
-        updateEvalUI(msg.score * whiteSign);
+        updateEvalUI(cpW);
+        renderEvalGraph();
         if (msg.pv && msg.pv.length) {
           pvLine.textContent = "PV: " + pvToSAN(s, msg.pv);
           if (pendingPurpose === "analyze") {
@@ -763,8 +1043,15 @@
       const purpose = pendingPurpose;
       pendingPurpose = null;
       if (!msg.move) return;
+      const cpW = msg.score * whiteSign;
+      timeline[viewPly].evalCp = cpW;
       if (evalVisible()) {
-        updateEvalUI(msg.score * whiteSign);
+        if (msg.book) {
+          mDepth.textContent = "Book";
+          mNps.textContent = "—";
+        }
+        updateEvalUI(cpW);
+        renderEvalGraph();
         if (msg.pv && msg.pv.length) pvLine.textContent = "PV: " + pvToSAN(s, msg.pv);
       }
       if (purpose === "hint" || purpose === "analyze") {
@@ -786,7 +1073,12 @@
     selected = -1;
     legalForSel = [];
     arrowMove = null;
+    userArrows = [];
+    userMarks.clear();
     render();
+    if (evalVisible() && timeline[viewPly].evalCp != null) {
+      updateEvalUI(timeline[viewPly].evalCp);
+    }
     if (activeTab === "analysis" && !gameOver) {
       startEngineSearch("analyze");
     }
@@ -795,15 +1087,16 @@
   function switchTab(nextTab) {
     if (activeTab === nextTab) return;
     cancelSearch();
+    stopClock();
     activeTab = nextTab;
     selected = -1;
     legalForSel = [];
     arrowMove = null;
     syncVisibility();
     if (activeTab === "play") {
-      // Truncate if user was reviewing an earlier ply and clicked Play From Here
       timeline.length = viewPly + 1;
       render();
+      startClockIfNeeded();
       if (!gameOver && (playMode === "ai" || curState().turn !== playMode)) {
         startEngineSearch("play");
       }
@@ -813,15 +1106,28 @@
     }
   }
 
+  function initClockValues() {
+    const [base, inc] = clockSelect.value.split("|").map(x => parseInt(x, 10) || 0);
+    clockBaseSec = base;
+    clockIncSec = inc;
+    whiteMs = base * 1000;
+    blackMs = base * 1000;
+    timeoutWinner = null;
+  }
+
   function resetGame(fen = START_FEN) {
     cancelSearch();
+    stopClock();
     const parsed = parseFEN(fen);
     if (!parsed) { statusText.textContent = "Invalid FEN string"; return; }
-    timeline = [{ state: parsed, lastMove: null, san: null }];
+    initClockValues();
+    timeline = [{ state: parsed, lastMove: null, san: null, evalCp: 20 }];
     viewPly = 0;
     selected = -1;
     legalForSel = [];
     arrowMove = null;
+    userArrows = [];
+    userMarks.clear();
     mDepth.textContent = "—";
     mNps.textContent = "—";
     pvLine.textContent = "PV: —";
@@ -835,7 +1141,57 @@
     }
   }
 
+  function importPGN(raw) {
+    const cleaned = raw
+      .replace(/\[[^\]]*\]/g, " ")
+      .replace(/\{[^}]*\}/g, " ")
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/\d+\.(\.\.)?/g, " ")
+      .replace(/\b(1-0|0-1|1\/2-1\/2|\*)\b/g, " ")
+      .trim();
+    if (!cleaned) { statusText.textContent = "Empty PGN"; return false; }
+
+    const tokens = cleaned.split(/\s+/);
+    const nextTimeline = [{ state: parseFEN(START_FEN), lastMove: null, san: null, evalCp: 20 }];
+    let cur = nextTimeline[0].state;
+
+    for (const tok of tokens) {
+      const target = tok.replace(/[!?+#]+$/g, "");
+      if (!target) continue;
+      const legal = generateMoves(cur);
+      const match = legal.find(m => moveToSAN(cur, m, legal).replace(/[+#]+$/g, "") === target);
+      if (!match) {
+        statusText.textContent = `Invalid PGN move: ${tok}`;
+        return false;
+      }
+      const san = moveToSAN(cur, match, legal);
+      cur = applyMove(cur, match);
+      nextTimeline.push({ state: cur, lastMove: match, san, evalCp: 0 });
+    }
+
+    cancelSearch();
+    stopClock();
+    timeoutWinner = null;
+    timeline = nextTimeline;
+    viewPly = timeline.length - 1;
+    activeTab = "analysis";
+    selected = -1;
+    legalForSel = [];
+    arrowMove = null;
+    userArrows = [];
+    userMarks.clear();
+    syncVisibility();
+    render();
+    if (!gameOver) startEngineSearch("analyze");
+    return true;
+  }
+
   // ---- Event Listeners ----
+  themeSelect.addEventListener("change", () => {
+    document.documentElement.setAttribute("data-theme", themeSelect.value);
+    localStorage.setItem("aegis_theme", themeSelect.value);
+  });
+
   tabPlay.addEventListener("click", () => switchTab("play"));
   tabAnalysis.addEventListener("click", () => switchTab("analysis"));
 
@@ -849,6 +1205,7 @@
 
   document.getElementById("newGameBtn").addEventListener("click", () => resetGame(START_FEN));
   modeSelect.addEventListener("change", () => { playMode = modeSelect.value; resetGame(START_FEN); });
+  clockSelect.addEventListener("change", () => resetGame(START_FEN));
   document.getElementById("flipBtn").addEventListener("click", () => { flipped = !flipped; render(); });
   hintBtn.addEventListener("click", () => {
     if (!gameOver && evalVisible() && pendingPurpose !== "play") startEngineSearch("hint");
@@ -857,6 +1214,7 @@
   document.getElementById("undoBtn").addEventListener("click", () => {
     if (viewPly === 0) return;
     cancelSearch();
+    timeoutWinner = null;
     const steps = (activeTab === "play" && playMode !== "ai" && viewPly >= 2 && curState().turn === playMode) ? 2 : 1;
     const newLen = Math.max(1, timeline.length - steps);
     timeline.length = newLen;
@@ -881,8 +1239,21 @@
     jumpToPly(ply);
   });
 
+  evalGraphSvg.addEventListener("click", (e) => {
+    if (timeline.length <= 1) return;
+    const rect = evalGraphSvg.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const ply = Math.round(frac * (timeline.length - 1));
+    if (activeTab !== "analysis") switchTab("analysis");
+    jumpToPly(ply);
+  });
+
   window.addEventListener("keydown", (e) => {
-    if (document.activeElement === fenInput) return;
+    if (document.activeElement === fenInput || document.activeElement === pgnInput) return;
+    if (e.key === "Escape" && pgnModal.classList.contains("open")) {
+      pgnModal.classList.remove("open");
+      return;
+    }
     if (activeTab === "analysis") {
       if (e.key === "ArrowLeft") { e.preventDefault(); jumpToPly(viewPly - 1); }
       else if (e.key === "ArrowRight") { e.preventDefault(); jumpToPly(viewPly + 1); }
@@ -897,17 +1268,33 @@
       const n = ((i - 1) >> 1) + 1;
       pgn += `${n}. ${timeline[i].san}${timeline[i + 1] ? " " + timeline[i + 1].san : ""} `;
     }
-    navigator.clipboard.writeText(pgn.trim());
+    if (navigator.clipboard) navigator.clipboard.writeText(pgn.trim());
     statusText.textContent = "PGN copied to clipboard";
   });
 
-  document.getElementById("soundBtn").addEventListener("click", (e) => {
+  document.getElementById("importPgnBtn").addEventListener("click", () => {
+    pgnInput.value = "";
+    pgnModal.classList.add("open");
+    pgnInput.focus();
+  });
+  document.getElementById("importPgnCancelBtn").addEventListener("click", () => {
+    pgnModal.classList.remove("open");
+  });
+  document.getElementById("importPgnConfirmBtn").addEventListener("click", () => {
+    if (importPGN(pgnInput.value)) {
+      pgnModal.classList.remove("open");
+    }
+  });
+
+  soundBtn.addEventListener("click", () => {
     soundEnabled = !soundEnabled;
-    e.target.textContent = `Sound: ${soundEnabled ? "On" : "Off"}`;
+    localStorage.setItem("aegis_sound", soundEnabled ? "1" : "0");
+    soundBtn.textContent = `Sound: ${soundEnabled ? "On" : "Off"}`;
   });
 
   document.getElementById("loadFenBtn").addEventListener("click", () => resetGame(fenInput.value));
 
+  initClockValues();
   syncVisibility();
   render();
 })();

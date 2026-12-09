@@ -16,6 +16,7 @@ UCIEngine::UCIEngine() {
     attacks::init();
     zobrist::init();
     board_.set_fen(Board::STARTPOS_FEN);
+    book_.init();
     nnue::load_network("networks/aegis-v1.nnue");
 }
 
@@ -97,6 +98,15 @@ void UCIEngine::handle_go(const std::string& args) {
         }
     }
 
+    if (own_book_ && !depth_specified && limits.max_nodes == 0 && !limits.infinite) {
+        Move bm = book_.probe(board_, book_best_move_);
+        if (!bm.is_null()) {
+            std::cout << "info string book move\n"
+                      << "bestmove " << bm.to_uci() << std::endl;
+            return;
+        }
+    }
+
     if (!depth_specified && limits.movetime_ms == 0 && limits.wtime_ms == 0 &&
         limits.btime_ms == 0 && limits.max_nodes == 0 && !limits.infinite) {
         limits.max_depth = 6;
@@ -142,6 +152,10 @@ void UCIEngine::handle_setoption(const std::string& args) {
         } else {
             std::cout << "info string Failed to load NNUE file: " << value << std::endl;
         }
+    } else if (name == "OwnBook" && !value.empty()) {
+        own_book_ = (value == "true" || value == "True" || value == "1");
+    } else if (name == "BookBestMove" && !value.empty()) {
+        book_best_move_ = (value == "true" || value == "True" || value == "1");
     }
 }
 
@@ -190,6 +204,8 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name Threads type spin default 1 min 1 max 64\n"
                   << "option name UseNNUE type check default false\n"
                   << "option name EvalFile type string default networks/aegis-v1.nnue\n"
+                  << "option name OwnBook type check default true\n"
+                  << "option name BookBestMove type check default false\n"
                   << "uciok" << std::endl;
     } else if (cmd == "isready") {
         std::cout << "readyok" << std::endl;

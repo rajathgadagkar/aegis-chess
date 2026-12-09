@@ -9,6 +9,7 @@ CORE_SRCS := \
 	src/bitboard.cpp \
 	src/zobrist.cpp \
 	src/board.cpp \
+	src/book.cpp \
 	src/movegen.cpp \
 	src/eval.cpp \
 	src/nnue.cpp \

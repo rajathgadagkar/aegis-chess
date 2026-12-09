@@ -389,10 +389,15 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
         bool is_quiet = !m.is_capture() && !m.is_promotion();
 
-        // Main-search LMP & SEE pruning
+        int move_hist = is_quiet ? get_quiet_history(w, board, m, ply) : 0;
+
+        // Main-search LMP, History & SEE pruning
         if (!is_root && !is_pv && !in_chk && excluded.is_null() &&
             best_score > -SCORE_MATE_IN_MAX && depth <= 6 && legal_moves > 0) {
             if (is_quiet && depth <= 4 && legal_moves >= lmp_limit) {
+                continue;
+            }
+            if (is_quiet && depth <= 2 && legal_moves >= 4 && move_hist < -2500 * depth) {
                 continue;
             }
             int see_thresh = is_quiet ? (-50 * depth * depth) : (-85 * depth);
@@ -401,7 +406,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             }
         }
 
-        // Singular Extensions + Multi-Cut on TT move
+        // Singular Extensions, Multi-Cut & Negative Extensions on TT move
         int extension = 0;
         if (!is_root && m == tt_move && excluded.is_null() &&
             depth >= 8 && tt_hit &&
@@ -418,11 +423,14 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
             if (s_score < s_beta) {
                 extension = 1;
+            } else if (s_beta >= beta) {
+                return s_beta;
+            } else if (tt_score >= beta) {
+                extension = -1;
             }
         }
 
         Piece moved_piece = board.piece_on(m.from());
-        int move_hist = is_quiet ? get_quiet_history(w, board, m, ply) : 0;
 
         UndoState undo;
         if (w.use_nnue) w.nnue_stack.push_move(board, m, ply);

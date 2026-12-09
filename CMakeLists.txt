@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(AegisChess VERSION 1.9.0 LANGUAGES CXX)
+project(AegisChess VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -11,6 +11,7 @@ set(CORE_SOURCES
     src/bitboard.cpp
     src/zobrist.cpp
     src/board.cpp
+    src/book.cpp
     src/movegen.cpp
     src/eval.cpp
     src/nnue.cpp

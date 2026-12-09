@@ -220,6 +220,51 @@ function isInsufficientMaterial(s) {
   return minors <= 1;
 }
 
+function hasNonPawnMaterial(s, color) {
+  for (let i = 0; i < 64; i++) {
+    const p = s.board[i];
+    if (!p || colorOf(p) !== color) continue;
+    const pt = p.toLowerCase();
+    if (pt !== "p" && pt !== "k") return true;
+  }
+  return false;
+}
+
+// ---- Curated Web Opening Book ----
+const BOOK = new Map();
+(function buildBook() {
+  const lines = [
+    ["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7"],
+    ["e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d3","d7d6"],
+    ["e2e4","e7e5","g1f3","b8c6","f1c4","g8f6","d2d3","f8c5","c2c3","d7d6"],
+    ["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6"],
+    ["e2e4","c7c5","g1f3","b8c6","d2d4","c5d4","f3d4","g8f6","b1c3","e7e5"],
+    ["e2e4","e7e6","d2d4","d7d5","b1c3","g8f6","e4e5","f6d7"],
+    ["e2e4","c7c6","d2d4","d7d5","b1c3","d5e4","c3e4","c8f5"],
+    ["d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c4d5","e6d5","c1g5","f8e7"],
+    ["d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","b1c3","d5c4"],
+    ["d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","g1f3","e8g8"],
+    ["d2d4","g8f6","c2c4","e7e6","b1c3","f8b4","e2e3","e8g8"],
+    ["c2c4","e7e5","b1c3","g8f6","g1f3","b8c6","g2g3","f8b4"],
+    ["g1f3","d7d5","g2g3","g8f6","f1g2","e7e6","e1g1","f8e7"]
+  ];
+  for (const line of lines) {
+    let s = parseFEN(START_FEN);
+    for (const uci of line) {
+      const legal = generateMoves(s, false);
+      const from = parseSq(uci.slice(0, 2));
+      const to = parseSq(uci.slice(2, 4));
+      const m = legal.find(x => x.from === from && x.to === to);
+      if (!m) break;
+      const k = posKey(s);
+      if (!BOOK.has(k)) BOOK.set(k, []);
+      const arr = BOOK.get(k);
+      if (!arr.some(x => x.from === m.from && x.to === m.to)) arr.push(m);
+      s = applyMove(s, m);
+    }
+  }
+})();
+
 const MG_V = { p: 82, n: 337, b: 365, r: 477, q: 1025, k: 0 };
 const EG_V = { p: 94, n: 281, b: 297, r: 512, q: 936, k: 0 };
 const PHASE_W = { p: 0, n: 1, b: 1, r: 2, q: 4, k: 0 };
@@ -239,10 +284,16 @@ const EG_PST = {
   q:[-9,22,22,27,27,19,10,20,-17,20,32,41,58,25,30,0,-20,6,9,49,47,35,19,9,3,22,24,45,57,40,57,36,-18,28,19,47,31,34,39,23,-16,-27,15,6,9,17,10,5,-22,-23,-30,-16,-16,-23,-36,-32,-33,-28,-22,-43,-5,-32,-20,-41],
   k:[-74,-35,-18,-18,-11,15,4,-17,-12,17,14,17,17,38,23,11,10,17,23,15,20,45,44,13,-8,22,24,27,26,33,26,3,-18,-4,21,24,27,23,9,-11,-19,-3,11,21,23,16,7,-9,-27,-11,4,13,14,4,-5,-17,-53,-34,-21,-11,-28,-14,-24,-43]
 };
+const PASSED_EG = [0, 12, 22, 38, 65, 105, 160, 0];
 
 function evaluate(s) {
   let mgW = 0, mgB = 0, egW = 0, egB = 0, phase = 0, wB = 0, bB = 0;
   const b = s.board;
+  const wPawnFiles = [0,0,0,0,0,0,0,0];
+  const bPawnFiles = [0,0,0,0,0,0,0,0];
+  const wPawns = [];
+  const bPawns = [];
+
   for (let i = 0; i < 64; i++) {
     const p = b[i];
     if (!p) continue;
@@ -252,18 +303,51 @@ function evaluate(s) {
       mgW += MG_V[pt] + MG_PST[pt][i];
       egW += EG_V[pt] + EG_PST[pt][i];
       if (pt === "b") wB++;
+      else if (pt === "p") { wPawnFiles[i & 7]++; wPawns.push(i); }
     } else {
       const mi = i ^ 56;
       mgB += MG_V[pt] + MG_PST[pt][mi];
       egB += EG_V[pt] + EG_PST[pt][mi];
       if (pt === "b") bB++;
+      else if (pt === "p") { bPawnFiles[i & 7]++; bPawns.push(i); }
     }
   }
   if (wB >= 2) { mgW += 30; egW += 45; }
   if (bB >= 2) { mgB += 30; egB += 45; }
+
+  // Passed pawn bonus
+  for (const sq of wPawns) {
+    const r = sq >> 3, c = sq & 7;
+    let passed = true;
+    for (const bp of bPawns) {
+      if ((bp >> 3) < r && Math.abs((bp & 7) - c) <= 1) { passed = false; break; }
+    }
+    if (passed) { mgW += PASSED_EG[7 - r] >> 1; egW += PASSED_EG[7 - r]; }
+  }
+  for (const sq of bPawns) {
+    const r = sq >> 3, c = sq & 7;
+    let passed = true;
+    for (const wp of wPawns) {
+      if ((wp >> 3) > r && Math.abs((wp & 7) - c) <= 1) { passed = false; break; }
+    }
+    if (passed) { mgB += PASSED_EG[r] >> 1; egB += PASSED_EG[r]; }
+  }
+
+  // Open file rook bonus
+  for (let i = 0; i < 64; i++) {
+    const p = b[i];
+    if (p === "R") {
+      const f = i & 7;
+      if (!wPawnFiles[f]) { mgW += bPawnFiles[f] ? 12 : 24; egW += bPawnFiles[f] ? 8 : 16; }
+    } else if (p === "r") {
+      const f = i & 7;
+      if (!bPawnFiles[f]) { mgB += wPawnFiles[f] ? 12 : 24; egB += wPawnFiles[f] ? 8 : 16; }
+    }
+  }
+
   const mgP = Math.min(phase, 24), egP = 24 - mgP;
   const score = Math.trunc(((mgW - mgB) * mgP + (egW - egB) * egP) / 24);
-  return (s.turn === "w" ? score : -score) + 10;
+  return (s.turn === "w" ? score : -score) + 12;
 }
 
 const TT = new Map();
@@ -300,7 +384,7 @@ function quiesce(s, alpha, beta) {
   return alpha;
 }
 
-function negamax(s, depth, alpha, beta, ply, pvOut) {
+function negamax(s, depth, alpha, beta, ply, pvOut, allowNull) {
   nodes++;
   if ((nodes & 2047) === 0 && performance.now() >= stopTime) { aborted = true; return 0; }
   if (ply > 0 && (s.halfmove >= 100 || isInsufficientMaterial(s))) return 0;
@@ -322,6 +406,20 @@ function negamax(s, depth, alpha, beta, ply, pvOut) {
     }
   }
 
+  // Null-move pruning
+  if (allowNull && !isPv && !inChk && depth >= 3 && hasNonPawnMaterial(s, s.turn)) {
+    const evalStatic = evaluate(s);
+    if (evalStatic >= beta) {
+      const ns = cloneState(s);
+      ns.ep = -1;
+      ns.turn = s.turn === "w" ? "b" : "w";
+      const nullPv = [];
+      const score = -negamax(ns, depth - 3, -beta, -beta + 1, ply + 1, nullPv, false);
+      if (aborted) return 0;
+      if (score >= beta && score < 29000) return beta;
+    }
+  }
+
   const moves = orderMoves(s, generateMoves(s, false), ttCode);
   if (moves.length === 0) return inChk ? (-30000 + ply) : 0;
 
@@ -334,12 +432,12 @@ function negamax(s, depth, alpha, beta, ply, pvOut) {
     const ns = applyMove(s, m);
     let score;
     if (i === 0) {
-      score = -negamax(ns, depth - 1, -beta, -alpha, ply + 1, childPv);
+      score = -negamax(ns, depth - 1, -beta, -alpha, ply + 1, childPv, true);
     } else {
       const red = (depth >= 3 && i >= 4 && !m.cap && !m.promo && !inChk) ? 1 : 0;
-      score = -negamax(ns, depth - 1 - red, -alpha - 1, -alpha, ply + 1, childPv);
-      if (score > alpha && red > 0) score = -negamax(ns, depth - 1, -alpha - 1, -alpha, ply + 1, childPv);
-      if (score > alpha && score < beta) score = -negamax(ns, depth - 1, -beta, -alpha, ply + 1, childPv);
+      score = -negamax(ns, depth - 1 - red, -alpha - 1, -alpha, ply + 1, childPv, true);
+      if (score > alpha && red > 0) score = -negamax(ns, depth - 1, -alpha - 1, -alpha, ply + 1, childPv, true);
+      if (score > alpha && score < beta) score = -negamax(ns, depth - 1, -beta, -alpha, ply + 1, childPv, true);
     }
     if (aborted) return 0;
 
@@ -355,28 +453,45 @@ function negamax(s, depth, alpha, beta, ply, pvOut) {
     }
   }
 
-  if (TT.size > 60000) TT.clear();
+  if (TT.size > 80000) TT.clear();
   const flag = bestScore <= origAlpha ? 2 : (bestScore >= beta ? 1 : 0);
   TT.set(key, { depth, score: bestScore, flag, moveCode: moveCode(bestMove) });
   return bestScore;
 }
 
 self.onmessage = (e) => {
-  const { id, fen, movetime } = e.data;
+  const { id, fen, movetime, useBook } = e.data;
   const state = parseFEN(fen);
   const legal = generateMoves(state, false);
   if (!legal.length) { self.postMessage({ type: "done", id, move: null }); return; }
 
+  // Instant opening book response in Play mode
+  if (useBook) {
+    const bookMoves = BOOK.get(posKey(state));
+    if (bookMoves && bookMoves.length) {
+      const pick = bookMoves[Math.floor(Math.random() * bookMoves.length)];
+      const match = legal.find(x => x.from === pick.from && x.to === pick.to && (x.promo || "") === (pick.promo || ""));
+      if (match) {
+        self.postMessage({
+          type: "done", id, move: match, score: evaluate(state),
+          depth: 0, nodes: 0, pv: [match], ms: 0, book: true
+        });
+        return;
+      }
+    }
+  }
+
   nodes = 0;
   aborted = false;
+  const budget = Number.isFinite(movetime) && movetime > 0 ? movetime : 600;
   const t0 = performance.now();
-  stopTime = t0 + movetime;
+  stopTime = t0 + budget;
 
   let bestMove = legal[0], bestScore = 0, bestPv = [legal[0]], bestDepth = 1;
 
-  for (let d = 1; d <= 12; d++) {
+  for (let d = 1; d <= 14; d++) {
     const pv = [];
-    const score = negamax(state, d, -32000, 32000, 0, pv);
+    const score = negamax(state, d, -32000, 32000, 0, pv, true);
     if (aborted && d > 1) break;
     if (pv.length) {
       bestMove = pv[0];
@@ -390,7 +505,7 @@ self.onmessage = (e) => {
         pv: pv.slice(0, 8)
       });
     }
-    if (Math.abs(score) > 29000 || (performance.now() - t0) > movetime * 0.65) break;
+    if (Math.abs(score) > 29000 || (performance.now() - t0) > budget * 0.65) break;
   }
 
   self.postMessage({
