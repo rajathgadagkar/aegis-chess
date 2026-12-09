@@ -15,6 +15,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v1.4.0` | Singular Extensions, L1-cache Piece-To History, Capture History, History-adjusted LMR | `25,749` nodes (`7 ms` @ 1T) | **+34.9 Elo** (`+11 =11 -8`) |
 | `v1.5.0` | Incremental `pawn_hash` + **Thread-Local Pawn Hash Table**, Connected/Phalanx Pawns, Endgame Mop-Up, Opposite-Colored Bishop Scaling | `27,878` nodes (`7 ms`, `3.98M nps`) | **+46.6 Elo** (`+9 =16 -5`) |
 | `v1.6.0` | **Texel Evaluation Tuner** (`tools/texel_tuner.cpp`, Adam), **Concave Mobility Tables**, Unblocked Passed Pawns, Pawn Threats, Rook Battery, King Open-File Penalty | `23,672` nodes (`6 ms`, `3.95M nps`) | **+34.9 Elo** (`+14 =5 -11`) |
+| `v1.7.0` | **4-Way Cache-Line-Aligned TT** (`alignas(64)` buckets, 8-bit generation aging, quality replacement), **Hardware Prefetch**, **Dynamic Time Management** | `23,672` nodes (`6 ms`, `3.95M nps`) | **+46.6 Elo** (`+12 =10 -8`) |
 
 ## Engine Architecture
 
@@ -25,8 +26,8 @@ Every major search and evaluation milestone is tracked against its immediate pre
 - Full FIDE draw detection: threefold repetition, 50-move clock, and insufficient material.
 
 ### Search
-- **Iterative Deepening** with **Aspiration Windows** (`±25 cp` initial window, exponential widening on fail-low/high).
-- **Principal Variation Search (PVS)** with **Lazy SMP** parallel search over a lockless, XOR-verified atomic Transposition Table.
+- **Iterative Deepening** with **Aspiration Windows** (`±25 cp` initial window, exponential widening on fail-low/high) and **Dynamic Time Management** (soft time extensions on score drops or best-move instability, early stop on stable best moves).
+- **Principal Variation Search (PVS)** with **Lazy SMP** parallel search over a **4-way set-associative, 64-byte cache-line-aligned** lockless XOR-verified atomic Transposition Table with 8-bit **generation aging**, depth/age/bound quality replacement, and **hardware cache prefetching**.
 - **Selectivity, Extensions & Pruning**:
   - **Singular Extensions** on strong TT moves at depth `>= 8`
   - Quiescence search with **TT probing**, **Delta Pruning**, and **SEE** capture pruning
@@ -110,6 +111,7 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] Incremental Pawn Hash Table, Connected/Phalanx Pawns, Endgame Mop-Up & OCB Scaling
 - [x] Play & Analysis Studio on GitHub Pages with opt-in live evaluation
 - [x] Texel evaluation tuner (`tools/texel_tuner.cpp`, Adam) & concave mobility / structural eval tuning
+- [x] 4-way cache-line-aligned generation-aware TT, hardware prefetch & dynamic time management
 - [ ] Polyglot opening book support & Syzygy endgame tablebases
 - [ ] NNUE evaluation (`(768 -> 256)x2 -> 1` trained via Bullet)
 

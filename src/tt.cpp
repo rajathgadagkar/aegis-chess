@@ -7,11 +7,12 @@ TranspositionTable::TranspositionTable(size_t mb) {
     resize(mb);
 }
 
-uint64_t TranspositionTable::pack(Move best_move, int16_t score, int8_t depth, uint8_t flag) {
+uint64_t TranspositionTable::pack(Move best_move, int16_t score, int8_t depth, uint8_t flag, uint8_t gen) {
     uint64_t d = static_cast<uint64_t>(best_move.data);
     d |= static_cast<uint64_t>(static_cast<uint16_t>(score)) << 16;
     d |= static_cast<uint64_t>(static_cast<uint8_t>(depth)) << 32;
     d |= static_cast<uint64_t>(flag) << 40;
+    d |= static_cast<uint64_t>(gen) << 48;
     return d;
 }
 
@@ -22,60 +23,85 @@ TTEntry TranspositionTable::unpack(Key key, uint64_t data) {
     e.score = static_cast<int16_t>((data >> 16) & 0xFFFFULL);
     e.depth = static_cast<int8_t>((data >> 32) & 0xFFULL);
     e.flag = static_cast<uint8_t>((data >> 40) & 0xFFULL);
+    e.gen = static_cast<uint8_t>((data >> 48) & 0xFFULL);
     return e;
 }
 
 void TranspositionTable::resize(size_t mb) {
     size_t bytes = std::max<size_t>(1, mb) * 1024ULL * 1024ULL;
-    size_t entries = bytes / sizeof(AtomicTTEntry);
+    size_t bucket_count = bytes / sizeof(TTBucket);
     size_t power_of_two = 1;
-    while ((power_of_two << 1) <= entries) {
+    while ((power_of_two << 1) <= bucket_count) {
         power_of_two <<= 1;
     }
-    table_ = std::make_unique<AtomicTTEntry[]>(power_of_two);
+    buckets_ = std::make_unique<TTBucket[]>(power_of_two);
     size_ = power_of_two;
     mask_ = power_of_two - 1;
     clear();
 }
 
 void TranspositionTable::clear() {
+    gen_ = 0;
     for (size_t i = 0; i < size_; ++i) {
-        table_[i].key_xor.store(0, std::memory_order_relaxed);
-        table_[i].data.store(0, std::memory_order_relaxed);
+        for (int w = 0; w < TTBucket::WAYS; ++w) {
+            buckets_[i].entries[w].key_xor.store(0, std::memory_order_relaxed);
+            buckets_[i].entries[w].data.store(0, std::memory_order_relaxed);
+        }
     }
 }
 
 bool TranspositionTable::probe(Key key, TTEntry& out) const {
-    const AtomicTTEntry& slot = table_[key & mask_];
-    uint64_t data = slot.data.load(std::memory_order_relaxed);
-    uint64_t kx = slot.key_xor.load(std::memory_order_relaxed);
-    if (data != 0 && (kx ^ data) == key) {
-        out = unpack(key, data);
-        return out.flag != TT_NONE;
+    const TTBucket& bucket = buckets_[key & mask_];
+    for (int w = 0; w < TTBucket::WAYS; ++w) {
+        uint64_t data = bucket.entries[w].data.load(std::memory_order_relaxed);
+        if (data == 0) continue;
+        uint64_t kx = bucket.entries[w].key_xor.load(std::memory_order_relaxed);
+        if ((kx ^ data) == key) {
+            out = unpack(key, data);
+            return out.flag != TT_NONE;
+        }
     }
     return false;
 }
 
 void TranspositionTable::store(Key key, int depth, int score, TTFlag flag, Move best_move, int ply) {
-    AtomicTTEntry& slot = table_[key & mask_];
-    uint64_t old_data = slot.data.load(std::memory_order_relaxed);
-    uint64_t old_kx = slot.key_xor.load(std::memory_order_relaxed);
+    TTBucket& bucket = buckets_[key & mask_];
 
-    bool same_key = (old_data != 0) && ((old_kx ^ old_data) == key);
-    if (same_key) {
-        TTEntry old = unpack(key, old_data);
-        if (old.flag != TT_NONE && depth < old.depth && flag != TT_EXACT) {
-            return;
+    int replace_idx = 0;
+    int worst_quality = 1000000;
+
+    for (int w = 0; w < TTBucket::WAYS; ++w) {
+        uint64_t old_data = bucket.entries[w].data.load(std::memory_order_relaxed);
+        if (old_data == 0) {
+            replace_idx = w;
+            break;
         }
-        if (best_move.is_null()) {
-            best_move = old.best_move;
+        uint64_t old_kx = bucket.entries[w].key_xor.load(std::memory_order_relaxed);
+        if ((old_kx ^ old_data) == key) {
+            TTEntry old = unpack(key, old_data);
+            if (old.flag != TT_NONE && depth < old.depth && flag != TT_EXACT && old.gen == gen_) {
+                return;
+            }
+            if (best_move.is_null()) {
+                best_move = old.best_move;
+            }
+            replace_idx = w;
+            break;
+        }
+
+        TTEntry old = unpack(0, old_data);
+        int age = static_cast<int>(static_cast<uint8_t>(gen_ - old.gen));
+        int quality = static_cast<int>(old.depth) - 4 * age + (old.flag == TT_EXACT ? 2 : 0);
+        if (quality < worst_quality) {
+            worst_quality = quality;
+            replace_idx = w;
         }
     }
 
     int16_t tt_score = static_cast<int16_t>(score_to_tt(score, ply));
-    uint64_t new_data = pack(best_move, tt_score, static_cast<int8_t>(depth), flag);
-    slot.key_xor.store(key ^ new_data, std::memory_order_relaxed);
-    slot.data.store(new_data, std::memory_order_relaxed);
+    uint64_t new_data = pack(best_move, tt_score, static_cast<int8_t>(depth), flag, gen_);
+    bucket.entries[replace_idx].key_xor.store(key ^ new_data, std::memory_order_relaxed);
+    bucket.entries[replace_idx].data.store(new_data, std::memory_order_relaxed);
 }
 
 int TranspositionTable::score_to_tt(int score, int ply) {
@@ -91,12 +117,18 @@ int TranspositionTable::score_from_tt(int score, int ply) {
 }
 
 int TranspositionTable::hashfull_permille() const {
-    size_t sample = std::min<size_t>(1000, size_);
+    size_t sample_buckets = std::min<size_t>(250, size_);
     size_t used = 0;
-    for (size_t i = 0; i < sample; ++i) {
-        if (table_[i].data.load(std::memory_order_relaxed) != 0) ++used;
+    size_t total = sample_buckets * TTBucket::WAYS;
+    for (size_t i = 0; i < sample_buckets; ++i) {
+        for (int w = 0; w < TTBucket::WAYS; ++w) {
+            uint64_t data = buckets_[i].entries[w].data.load(std::memory_order_relaxed);
+            if (data != 0 && static_cast<uint8_t>((data >> 48) & 0xFFULL) == gen_) {
+                ++used;
+            }
+        }
     }
-    return static_cast<int>((used * 1000) / std::max<size_t>(1, sample));
+    return static_cast<int>((used * 1000) / std::max<size_t>(1, total));
 }
 
 } // namespace chess

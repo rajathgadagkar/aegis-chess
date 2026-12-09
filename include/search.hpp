@@ -38,7 +38,7 @@ public:
     explicit Searcher(size_t tt_mb = 32, int num_threads = 1);
 
     void resize_tt(size_t mb) { tt_.resize(mb); }
-    void clear_tt() { tt_.clear(); }
+    void clear_tt();
     void set_threads(int n);
     int threads() const { return num_threads_; }
     void stop() { stop_.store(true, std::memory_order_relaxed); }
@@ -72,6 +72,7 @@ private:
     int64_t hard_limit_ms_ = 0;
     int64_t soft_limit_ms_ = 0;
     bool time_managed_ = false;
+    bool fixed_movetime_ = false;
 
     uint64_t total_nodes() const;
     void check_time(Worker& w);

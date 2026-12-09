@@ -41,6 +41,16 @@ Searcher::Searcher(size_t tt_mb, int num_threads) : tt_(tt_mb) {
     set_threads(num_threads);
 }
 
+void Searcher::clear_tt() {
+    tt_.clear();
+    for (auto& w : workers_) {
+        std::memset(w->history, 0, sizeof(w->history));
+        std::memset(w->piece_history, 0, sizeof(w->piece_history));
+        std::memset(w->cap_history, 0, sizeof(w->cap_history));
+        std::memset(w->countermoves, 0, sizeof(w->countermoves));
+    }
+}
+
 void Searcher::set_threads(int n) {
     num_threads_ = std::clamp(n, 1, 64);
     workers_.clear();
@@ -401,6 +411,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
         UndoState undo;
         board.make_move(m, undo);
+        tt_.prefetch(board.hash());
         if (board.in_check(us)) {
             board.unmake_move(m, undo);
             continue;
@@ -528,6 +539,8 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
 
     int max_d = std::clamp(limits.max_depth, 1, MAX_PLY - 1);
     int prev_score = 0;
+    Move prev_best{};
+    int best_stability = 0;
 
     for (int depth = 1; depth <= max_d; ++depth) {
         int search_depth = depth;
@@ -567,6 +580,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
             break;
         }
 
+        int score_drop = prev_score - score;
         prev_score = score;
         result.depth = search_depth;
         result.score = score;
@@ -576,6 +590,13 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
         }
         if (!result.pv.empty()) {
             result.best_move = result.pv[0];
+        }
+
+        if (result.best_move == prev_best) {
+            ++best_stability;
+        } else {
+            prev_best = result.best_move;
+            best_stability = 0;
         }
 
         if (is_main && !limits.silent) {
@@ -604,7 +625,17 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
         }
 
         if (is_main) {
-            if (time_managed_ && elapsed_ms() >= soft_limit_ms_) break;
+            if (time_managed_) {
+                int64_t dyn_soft = soft_limit_ms_;
+                if (!fixed_movetime_ && depth >= 6) {
+                    if (score_drop >= 30 || best_stability == 0) {
+                        dyn_soft = std::min(hard_limit_ms_, (soft_limit_ms_ * 14) / 10);
+                    } else if (best_stability >= 5) {
+                        dyn_soft = std::max<int64_t>(10, (soft_limit_ms_ * 75) / 100);
+                    }
+                }
+                if (elapsed_ms() >= dyn_soft) break;
+            }
             if (std::abs(score) > SCORE_MATE_IN_MAX) break;
         }
     }
@@ -613,16 +644,19 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
 }
 
 SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
+    tt_.new_search();
     stop_.store(false, std::memory_order_relaxed);
     max_nodes_ = limits.max_nodes;
     start_time_ = std::chrono::steady_clock::now();
 
     time_managed_ = false;
+    fixed_movetime_ = false;
     hard_limit_ms_ = 0;
     soft_limit_ms_ = 0;
     if (!limits.infinite) {
         if (limits.movetime_ms > 0) {
             time_managed_ = true;
+            fixed_movetime_ = true;
             hard_limit_ms_ = std::max<int64_t>(5, limits.movetime_ms - 10);
             soft_limit_ms_ = hard_limit_ms_;
         } else {
