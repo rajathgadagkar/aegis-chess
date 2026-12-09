@@ -1,4 +1,5 @@
 aegis-chess
+aegis-tune
 aegis-tests
 aegis-tuner
 aegis-nnue-trainer
@@ -6,6 +7,7 @@ build/
 tools/bin/
 books/
 sprt_games/
+spsa_state.json
 *.pgn
 *.o
 *.dSYM/

@@ -2,6 +2,7 @@
 
 #include "board.hpp"
 #include "nnue.hpp"
+#include "search_params.hpp"
 #include "tt.hpp"
 #include "types.hpp"
 #include <atomic>
@@ -11,6 +12,8 @@
 #include <vector>
 
 namespace chess {
+
+void rebuild_lmr_table();
 
 struct SearchLimits {
     int max_depth = 64;

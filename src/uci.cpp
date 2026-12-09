@@ -187,6 +187,12 @@ void UCIEngine::handle_setoption(const std::string& args) {
         searcher_.clear_tt();
     } else if (name == "MoveOverhead" && !value.empty()) {
         searcher_.set_move_overhead(std::clamp(std::stoi(value), 0, 5000));
+#ifdef AEGIS_TUNE
+    } else if (!value.empty() && params::set_tunable(name, std::stoi(value))) {
+        if (name == "LMRBase" || name == "LMRDiv") {
+            rebuild_lmr_table();
+        }
+#endif
     }
 }
 
@@ -278,8 +284,14 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name SyzygyPath type string default <empty>\n"
                   << "option name SyzygyProbeDepth type spin default 1 min 1 max 64\n"
                   << "option name FiftyMoveRule type check default true\n"
-                  << "option name MoveOverhead type spin default 10 min 0 max 5000\n"
-                  << "uciok" << std::endl;
+                  << "option name MoveOverhead type spin default 10 min 0 max 5000\n";
+#ifdef AEGIS_TUNE
+        for (const auto& p : params::all_tunables()) {
+            std::cout << "option name " << p.name << " type spin default " << p.default_val
+                      << " min " << p.min_val << " max " << p.max_val << "\n";
+        }
+#endif
+        std::cout << "uciok" << std::endl;
     } else if (cmd == "isready") {
         std::cout << "readyok" << std::endl;
     } else if (cmd == "ucinewgame") {
@@ -309,6 +321,12 @@ void UCIEngine::handle_command(const std::string& line) {
         std::istringstream bss(rest);
         bss >> depth;
         handle_bench(depth);
+#ifdef AEGIS_TUNE
+    } else if (cmd == "spsa") {
+        for (const auto& p : params::all_tunables()) {
+            std::cout << p.name << "," << *p.ptr << "," << p.min_val << "," << p.max_val << "," << p.step << "\n";
+        }
+#endif
     }
 }
 

@@ -22,6 +22,7 @@ endif
 CXXFLAGS := -std=c++17 -O3 $(ARCH_FLAGS) $(LTO_FLAGS) -pthread -Wall -Wextra -Wpedantic -Iinclude
 LDFLAGS  := $(LTO_FLAGS) -pthread
 TARGET       := aegis-chess
+TUNE_BIN     := aegis-tune
 TEST_BIN     := aegis-tests
 TUNER_BIN    := aegis-tuner
 TRAINER_BIN  := aegis-nnue-trainer
@@ -39,12 +40,17 @@ CORE_SRCS := \
 	src/search.cpp \
 	src/uci.cpp
 
-.PHONY: all test bench tuner nnue-trainer clean
+.PHONY: all tune test bench tuner nnue-trainer clean
 
 all: $(TARGET)
 
 $(TARGET): $(CORE_SRCS) src/main.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $(CORE_SRCS) src/main.cpp
+
+$(TUNE_BIN): $(CORE_SRCS) src/main.cpp
+	$(CXX) $(CXXFLAGS) -DAEGIS_TUNE -o $@ $(CORE_SRCS) src/main.cpp
+
+tune: $(TUNE_BIN)
 
 $(TEST_BIN): $(CORE_SRCS) tests/test_engine.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $(CORE_SRCS) tests/test_engine.cpp
@@ -66,4 +72,4 @@ tuner: $(TUNER_BIN)
 nnue-trainer: $(TRAINER_BIN)
 
 clean:
-	rm -f $(TARGET) $(TEST_BIN) $(TUNER_BIN) $(TRAINER_BIN)
+	rm -f $(TARGET) $(TUNE_BIN) $(TEST_BIN) $(TUNER_BIN) $(TRAINER_BIN)
