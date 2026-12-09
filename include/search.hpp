@@ -97,6 +97,8 @@ private:
     void check_time(Worker& w);
     int64_t elapsed_ms() const;
 
+    int raw_eval_unscaled(const Worker& w, const Board& board, int ply) const;
+    int scale_eval(const Board& board, int ev) const;
     int eval_node(const Worker& w, const Board& board, int ply) const;
     static void update_stat(int16_t& entry, int bonus);
     void update_quiet_histories(Worker& w, const Board& board, Move m, int ply, int bonus);

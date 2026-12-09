@@ -18,6 +18,7 @@ struct TTEntry {
     Key key = 0;
     Move best_move{};
     int16_t score = 0;
+    int16_t eval = SCORE_NONE;
     int8_t depth = 0;
     uint8_t flag = TT_NONE;
     uint8_t gen = 0;
@@ -42,7 +43,7 @@ public:
 
     void resize(size_t mb);
     void clear();
-    void new_search() { ++gen_; }
+    void new_search() { gen_ = static_cast<uint8_t>((gen_ + 1) & 0x1FU); }
 
     inline void prefetch(Key key) const {
 #if defined(__GNUC__) || defined(__clang__)
@@ -53,7 +54,8 @@ public:
     }
 
     bool probe(Key key, TTEntry& out) const;
-    void store(Key key, int depth, int score, TTFlag flag, Move best_move, int ply, bool pv = false);
+    void store(Key key, int depth, int score, TTFlag flag, Move best_move, int ply,
+               bool pv = false, int static_eval = SCORE_NONE);
 
     static int score_to_tt(int score, int ply);
     static int score_from_tt(int score, int ply);
@@ -66,7 +68,7 @@ private:
     size_t mask_ = 0;
     uint8_t gen_ = 0;
 
-    static uint64_t pack(Move best_move, int16_t score, int8_t depth, uint8_t flag, uint8_t gen, bool pv);
+    static uint64_t pack(Move best_move, int16_t score, int16_t eval, int8_t depth, uint8_t flag, uint8_t gen, bool pv);
     static TTEntry unpack(Key key, uint64_t data);
 };
 

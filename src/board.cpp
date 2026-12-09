@@ -397,6 +397,50 @@ Bitboard Board::attackers_to(int sq, Bitboard occ) const {
     return att & occ;
 }
 
+Bitboard Board::pinned_pieces(Color us) const {
+    const int ksq = king_sq(us);
+    const Color them = ~us;
+    const Bitboard occ = all_occ();
+    const Bitboard own = occ_[us];
+    Bitboard pinned = 0;
+
+    const Bitboard diag_enemies = piece_bb(them, BISHOP) | piece_bb(them, QUEEN);
+    if (diag_enemies) {
+        const Bitboard b_att = attacks::bishop_attacks(ksq, occ);
+        const Bitboard b_blockers = b_att & own;
+        if (b_blockers) {
+            Bitboard pinners = (attacks::bishop_attacks(ksq, occ ^ b_blockers) ^ b_att) & diag_enemies;
+            while (pinners) {
+                int psq = pop_lsb(pinners);
+                pinned |= attacks::bishop_attacks(psq, occ) & b_blockers;
+            }
+        }
+    }
+
+    const Bitboard orth_enemies = piece_bb(them, ROOK) | piece_bb(them, QUEEN);
+    if (orth_enemies) {
+        const Bitboard r_att = attacks::rook_attacks(ksq, occ);
+        const Bitboard r_blockers = r_att & own;
+        if (r_blockers) {
+            Bitboard pinners = (attacks::rook_attacks(ksq, occ ^ r_blockers) ^ r_att) & orth_enemies;
+            while (pinners) {
+                int psq = pop_lsb(pinners);
+                pinned |= attacks::rook_attacks(psq, occ) & r_blockers;
+            }
+        }
+    }
+
+    return pinned;
+}
+
+Bitboard Board::pawn_attacks_bb(Color c) const {
+    const Bitboard pawns = piece_bb(c, PAWN);
+    if (c == WHITE) {
+        return ((pawns & ~FILE_A_BB) << 7) | ((pawns & ~FILE_H_BB) << 9);
+    }
+    return ((pawns & ~FILE_A_BB) >> 9) | ((pawns & ~FILE_H_BB) >> 7);
+}
+
 bool Board::see_ge(Move m, int threshold) const {
     constexpr int SEE_VAL[7] = { 100, 320, 330, 500, 900, 20000, 0 };
 
