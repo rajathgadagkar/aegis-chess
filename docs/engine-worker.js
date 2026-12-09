@@ -230,23 +230,277 @@ function hasNonPawnMaterial(s, color) {
   return false;
 }
 
-// ---- Curated Web Opening Book ----
+// ---- Exact Retrograde-Analyzed KPK Bitbase + 3/4-Piece Endgame TB ----
+// Coordinates inside bitbase use standard a1=0..h8=63 (rank 0..7, file 0..7)
+const TB_SCORE_WIN = 20000;
+const KPK_SIZE = 2 * 64 * 64 * 24;
+let KPK_TABLE = null;
+
+function kpkIdx(stm, wk, bk, psq) {
+  const pf = psq & 7;
+  const pr = (psq >> 3) - 1; // 0..5
+  return (((stm * 64 + wk) * 64 + bk) * 24) + (pr * 4 + pf);
+}
+
+function kAdj(a, b) {
+  return Math.abs((a & 7) - (b & 7)) <= 1 && Math.abs((a >> 3) - (b >> 3)) <= 1;
+}
+
+function pAtt(psq, t) {
+  return ((t >> 3) === (psq >> 3) + 1) && (Math.abs((t & 7) - (psq & 7)) === 1);
+}
+
+function initKPK() {
+  if (KPK_TABLE) return;
+  KPK_TABLE = new Uint8Array(KPK_SIZE); // 0=UNK, 1=INV, 2=DRAW, 3=WIN
+  const kingMoves = new Array(64);
+  for (let sq = 0; sq < 64; sq++) {
+    const r = sq >> 3, f = sq & 7, arr = [];
+    for (let dr = -1; dr <= 1; dr++) for (let df = -1; df <= 1; df++) {
+      if (!dr && !df) continue;
+      const nr = r + dr, nf = f + df;
+      if (nr >= 0 && nr < 8 && nf >= 0 && nf < 8) arr.push((nr << 3) | nf);
+    }
+    kingMoves[sq] = arr;
+  }
+
+  for (let stm = 0; stm < 2; stm++) {
+    for (let wk = 0; wk < 64; wk++) {
+      for (let bk = 0; bk < 64; bk++) {
+        const adj = kAdj(wk, bk);
+        for (let pr = 1; pr <= 6; pr++) {
+          for (let pf = 0; pf < 4; pf++) {
+            const psq = (pr << 3) | pf;
+            const idx = kpkIdx(stm, wk, bk, psq);
+            if (wk === bk || wk === psq || bk === psq || adj) { KPK_TABLE[idx] = 1; continue; }
+            if (stm === 0 && pAtt(psq, bk)) { KPK_TABLE[idx] = 1; continue; }
+            if (stm === 0) {
+              if (pr === 6) {
+                const promo = psq + 8;
+                if (promo !== wk && promo !== bk && (!kAdj(bk, promo) || kAdj(wk, promo))) {
+                  KPK_TABLE[idx] = 3;
+                }
+              }
+            } else {
+              let hasLegal = false, canCap = false;
+              const km = kingMoves[bk];
+              for (let i = 0; i < km.length; i++) {
+                const to = km[i];
+                if (kAdj(wk, to) || pAtt(psq, to)) continue;
+                hasLegal = true;
+                if (to === psq) canCap = true;
+              }
+              if (!hasLegal || canCap) KPK_TABLE[idx] = 2;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let stm = 0; stm < 2; stm++) {
+      for (let wk = 0; wk < 64; wk++) {
+        for (let bk = 0; bk < 64; bk++) {
+          for (let pr = 1; pr <= 6; pr++) {
+            for (let pf = 0; pf < 4; pf++) {
+              const psq = (pr << 3) | pf;
+              const idx = kpkIdx(stm, wk, bk, psq);
+              if (KPK_TABLE[idx] !== 0) continue;
+              if (stm === 0) {
+                let anyWin = false, allDraw = true;
+                const km = kingMoves[wk];
+                for (let i = 0; i < km.length; i++) {
+                  const to = km[i];
+                  if (to === psq || kAdj(to, bk)) continue;
+                  const ch = KPK_TABLE[kpkIdx(1, to, bk, psq)];
+                  if (ch === 3) { anyWin = true; break; }
+                  if (ch !== 2) allDraw = false;
+                }
+                if (!anyWin && pr < 6) {
+                  const p1 = psq + 8;
+                  if (p1 !== wk && p1 !== bk) {
+                    const ch = KPK_TABLE[kpkIdx(1, wk, bk, p1)];
+                    if (ch === 3) anyWin = true;
+                    else if (ch !== 2) allDraw = false;
+                    if (!anyWin && pr === 1) {
+                      const p2 = psq + 16;
+                      if (p2 !== wk && p2 !== bk) {
+                        const ch2 = KPK_TABLE[kpkIdx(1, wk, bk, p2)];
+                        if (ch2 === 3) anyWin = true;
+                        else if (ch2 !== 2) allDraw = false;
+                      }
+                    }
+                  }
+                }
+                if (anyWin) { KPK_TABLE[idx] = 3; changed = true; }
+                else if (allDraw) { KPK_TABLE[idx] = 2; changed = true; }
+              } else {
+                let anyDraw = false, allWin = true;
+                const km = kingMoves[bk];
+                for (let i = 0; i < km.length; i++) {
+                  const to = km[i];
+                  if (kAdj(wk, to) || pAtt(psq, to)) continue;
+                  if (to === psq) { anyDraw = true; break; }
+                  const ch = KPK_TABLE[kpkIdx(0, wk, to, psq)];
+                  if (ch === 2) { anyDraw = true; break; }
+                  if (ch !== 3) allWin = false;
+                }
+                if (anyDraw) { KPK_TABLE[idx] = 2; changed = true; }
+                else if (allWin) { KPK_TABLE[idx] = 3; changed = true; }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  for (let i = 0; i < KPK_SIZE; i++) if (KPK_TABLE[i] === 0) KPK_TABLE[i] = 2;
+}
+
+function probeTB(s, ply) {
+  const b = s.board;
+  let count = 0, wk = -1, bk = -1, wp = -1, bp = -1, wb = -1, bb = -1;
+  let wn = 0, bn = 0, wB = 0, bB = 0, majors = 0, pawns = 0;
+  for (let i = 0; i < 64; i++) {
+    const p = b[i];
+    if (!p) continue;
+    count++;
+    if (count > 4) return null;
+    if (p === "K") wk = i;
+    else if (p === "k") bk = i;
+    else if (p === "P") { wp = i; pawns++; }
+    else if (p === "p") { bp = i; pawns++; }
+    else if (p === "B") { wb = i; wB++; }
+    else if (p === "b") { bb = i; bB++; }
+    else if (p === "N") wn++;
+    else if (p === "n") bn++;
+    else majors++;
+  }
+  if (count <= 2) return { wdl: "DRAW", score: 0 };
+
+  if (count === 3) {
+    if (wp >= 0 || bp >= 0) {
+      initKPK();
+      // Convert JS board index (0=a8..63=h1) to a1=0..h8=63 via sq ^ 56
+      let cwk = wk ^ 56, cbk = bk ^ 56, cpsq, stm;
+      const whiteOwns = wp >= 0;
+      if (whiteOwns) {
+        cpsq = wp ^ 56;
+        stm = s.turn === "w" ? 0 : 1;
+      } else {
+        const tmp = cwk;
+        cwk = cbk ^ 56;
+        cbk = tmp ^ 56;
+        cpsq = (bp ^ 56) ^ 56; // = bp!
+        stm = s.turn === "b" ? 0 : 1;
+      }
+      if ((cpsq & 7) >= 4) { cwk ^= 7; cbk ^= 7; cpsq ^= 7; }
+      const wins = KPK_TABLE[kpkIdx(stm, cwk, cbk, cpsq)] === 3;
+      if (!wins) return { wdl: "DRAW", score: 0 };
+      const stmWins = (whiteOwns && s.turn === "w") || (!whiteOwns && s.turn === "b");
+      const pr = cpsq >> 3;
+      const dist = Math.max(Math.abs((cwk & 7) - (cpsq & 7)), Math.abs((cwk >> 3) - pr));
+      const bdist = Math.max(Math.abs((cbk & 7) - (cpsq & 7)), Math.abs((cbk >> 3) - pr));
+      const sc = TB_SCORE_WIN - ply + pr * 40 - dist * 8 + bdist * 4;
+      return stmWins ? { wdl: "WIN", score: sc } : { wdl: "LOSS", score: -sc };
+    }
+    if (wn + bn + wB + bB === 1) return { wdl: "DRAW", score: 0 };
+  }
+
+  if (count === 4) {
+    if (wn === 2 || bn === 2) return { wdl: "DRAW", score: 0 };
+    if (majors === 0 && pawns === 0 && (wn + wB) === 1 && (bn + bB) === 1) {
+      return { wdl: "DRAW", score: 0 };
+    }
+    // Wrong-colored bishop + rook pawn draw
+    if (wp >= 0 && wb >= 0 && pawns === 1 && wB === 1) {
+      const pf = wp & 7;
+      if (pf === 0 || pf === 7) {
+        const promo = pf === 0 ? 0 : 7; // a8=0, h8=7 in JS coords
+        const promoLight = (((promo >> 3) + (promo & 7)) & 1) === 0;
+        const bLight = (((wb >> 3) + (wb & 7)) & 1) === 0;
+        if (promoLight !== bLight) {
+          const dist = Math.max(Math.abs((bk & 7) - (promo & 7)), Math.abs((bk >> 3) - (promo >> 3)));
+          if (dist <= 1) return { wdl: "DRAW", score: 0 };
+        }
+      }
+    }
+    if (bp >= 0 && bb >= 0 && pawns === 1 && bB === 1) {
+      const pf = bp & 7;
+      if (pf === 0 || pf === 7) {
+        const promo = pf === 0 ? 56 : 63; // a1=56, h1=63 in JS coords
+        const promoLight = (((promo >> 3) + (promo & 7)) & 1) === 0;
+        const bLight = (((bb >> 3) + (bb & 7)) & 1) === 0;
+        if (promoLight !== bLight) {
+          const dist = Math.max(Math.abs((wk & 7) - (promo & 7)), Math.abs((wk >> 3) - (promo >> 3)));
+          if (dist <= 1) return { wdl: "DRAW", score: 0 };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// ---- Engine-Grade Web Opening Book (46 Deep Modern Lines) ----
 const BOOK = new Map();
 (function buildBook() {
   const lines = [
-    ["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7"],
-    ["e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d3","d7d6"],
-    ["e2e4","e7e5","g1f3","b8c6","f1c4","g8f6","d2d3","f8c5","c2c3","d7d6"],
-    ["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6"],
-    ["e2e4","c7c5","g1f3","b8c6","d2d4","c5d4","f3d4","g8f6","b1c3","e7e5"],
-    ["e2e4","e7e6","d2d4","d7d5","b1c3","g8f6","e4e5","f6d7"],
-    ["e2e4","c7c6","d2d4","d7d5","b1c3","d5e4","c3e4","c8f5"],
-    ["d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c4d5","e6d5","c1g5","f8e7"],
-    ["d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","b1c3","d5c4"],
-    ["d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","g1f3","e8g8"],
-    ["d2d4","g8f6","c2c4","e7e6","b1c3","f8b4","e2e3","e8g8"],
-    ["c2c4","e7e5","b1c3","g8f6","g1f3","b8c6","g2g3","f8b4"],
-    ["g1f3","d7d5","g2g3","g8f6","f1g2","e7e6","e1g1","f8e7"]
+    // Ruy Lopez (Berlin, Marshall, Anti-Marshall, Closed, Archangel, Open)
+    ["e2e4","e7e5","g1f3","b8c6","f1b5","g8f6","e1g1","f6e4","d2d4","f8e7","d1e2","e4d6","b5c6","b7c6"],
+    ["e2e4","e7e5","g1f3","b8c6","f1b5","g8f6","d2d3","f8c5","c2c3","e8g8","e1g1","d7d6"],
+    ["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","f1e1","b7b5","a4b3","e8g8","c2c3","d7d5"],
+    ["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","f1e1","b7b5","a4b3","e8g8","a2a4","c8b7"],
+    ["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","f1e1","b7b5","a4b3","d7d6","c2c3","e8g8","h2h3"],
+    ["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","b7b5","a4b3","f8c5","c2c3","d7d6"],
+    ["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f6e4","d2d4","b7b5","a4b3","d7d5"],
+    // Italian Game, Scotch, Petrov
+    ["e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d3","d7d6","e1g1","a7a6","a2a4","e8g8"],
+    ["e2e4","e7e5","g1f3","b8c6","f1c4","g8f6","d2d3","f8c5","c2c3","d7d6","e1g1","a7a5"],
+    ["e2e4","e7e5","g1f3","b8c6","f1c4","g8f6","f3g5","d7d5","e4d5","c6a5","c4b5","c7c6"],
+    ["e2e4","e7e5","g1f3","b8c6","d2d4","e5d4","f3d4","g8f6","d4c6","b7c6","e4e5","d8e7"],
+    ["e2e4","e7e5","g1f3","g8f6","f3e5","d7d6","e5f3","f6e4","d2d4","d6d5","f1d3","f8d6"],
+    // Sicilian Defense (Najdorf, Sveshnikov, Rossolimo, Moscow, Dragon, Classical, Taimanov, Alapin)
+    ["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","c1e3","e7e5","d4b3","c8e6","f2f3"],
+    ["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","c1g5","e7e6","f2f4","d8b6"],
+    ["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","f1e2","e7e5","d4b3","f8e7"],
+    ["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","h2h3","e7e5","d4e2"],
+    ["e2e4","c7c5","g1f3","b8c6","d2d4","c5d4","f3d4","g8f6","b1c3","e7e5","d4b5","d7d6","c1g5","a7a6","b5a3","b7b5"],
+    ["e2e4","c7c5","g1f3","b8c6","f1b5","g7g6","e1g1","f8g7","f1e1","g8f6","c2c3","e8g8"],
+    ["e2e4","c7c5","g1f3","d7d6","f1b5","c8d7","b5d7","d8d7","e1g1","g8f6","d1e2","b8c6"],
+    ["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","g7g6","c1e3","f8g7","f2f3","e8g8","d1d2","b8c6"],
+    ["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","b8c6","c1g5","e7e6","d1d2","a7a6"],
+    ["e2e4","c7c5","g1f3","e7e6","d2d4","c5d4","f3d4","b8c6","b1c3","d8c7","f1e2","a7a6"],
+    ["e2e4","c7c5","c2c3","g8f6","e4e5","f6d5","d2d4","c5d4","g1f3","b8c6"],
+    // French & Caro-Kann
+    ["e2e4","e7e6","d2d4","d7d5","b1c3","g8f6","e4e5","f6d7","f2f4","c7c5","g1f3","b8c6","c1e3"],
+    ["e2e4","e7e6","d2d4","d7d5","b1c3","f8b4","e4e5","c7c5","a2a3","b4c3","b2c3","g8e7"],
+    ["e2e4","e7e6","d2d4","d7d5","b1d2","c7c5","e4d5","d8d5","g1f3","c5d4","f1c4","d5d6"],
+    ["e2e4","c7c6","d2d4","d7d5","e4e5","c8f5","g1f3","e7e6","f1e2","c6c5","c1e3"],
+    ["e2e4","c7c6","d2d4","d7d5","b1c3","d5e4","c3e4","c8f5","e4g3","f5g6","h2h4","h7h6","g1f3"],
+    ["e2e4","c7c6","b1c3","d7d5","g1f3","c8g4","h2h3","g4f3","d1f3","e7e6","d2d3"],
+    // QGD, Ragozin, Slav, Semi-Slav, Catalan
+    ["d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c4d5","e6d5","c1g5","c7c6","e2e3","f8e7","f1d3"],
+    ["d2d4","d7d5","c2c4","e7e6","g1f3","g8f6","b1c3","f8b4","c4d5","e6d5","c1g5","h7h6","g5h4"],
+    ["d2d4","d7d5","c2c4","e7e6","g1f3","g8f6","b1c3","d5c4","e2e4","f8b4","f1c4","f6e4"],
+    ["d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","b1c3","d5c4","a2a4","c8f5","e2e3","e7e6","f1c4"],
+    ["d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","b1c3","e7e6","e2e3","b8d7","f1d3","d5c4","d3c4","b7b5"],
+    ["d2d4","g8f6","c2c4","e7e6","g1f3","d7d5","g2g3","f8e7","f1g2","e8g8","e1g1","d5c4","d1c2"],
+    ["d2d4","g8f6","c2c4","e7e6","g2g3","d7d5","f1g2","d5c4","g1f3","b8c6","d1a4","f8b4"],
+    // Nimzo-Indian, QID, Grunfeld, KID, Benoni, London
+    ["d2d4","g8f6","c2c4","e7e6","b1c3","f8b4","e2e3","e8g8","f1d3","d7d5","g1f3","c7c5","e1g1"],
+    ["d2d4","g8f6","c2c4","e7e6","b1c3","f8b4","d1c2","e8g8","a2a3","b4c3","c2c3","d7d5"],
+    ["d2d4","g8f6","c2c4","e7e6","g1f3","b7b6","g2g3","c8a6","b2b3","f8b4","c1d2","b4e7"],
+    ["d2d4","g8f6","c2c4","g7g6","b1c3","d7d5","c4d5","f6d5","e2e4","d5c3","b2c3","f8g7","g1f3","c7c5"],
+    ["d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","g1f3","e8g8","f1e2","e7e5","e1g1","b8c6"],
+    ["d2d4","g8f6","c2c4","c7c5","d4d5","e7e6","b1c3","e6d5","c4d5","d7d6","e2e4","g7g6"],
+    ["d2d4","d7d5","c1f4","g8f6","e2e3","c7c5","c2c3","b8c6","b1d2","e7e6","g1f3"],
+    // English & Reti
+    ["c2c4","e7e5","b1c3","g8f6","g1f3","b8c6","g2g3","d7d5","c4d5","f6d5","f1g2","d5b6"],
+    ["c2c4","c7c5","g1f3","g8f6","b1c3","b8c6","d2d4","c5d4","f3d4","e7e6","g2g3"],
+    ["g1f3","d7d5","g2g3","g8f6","f1g2","e7e6","e1g1","f8e7","d2d3","e8g8","b1d2"]
   ];
   for (const line of lines) {
     let s = parseFEN(START_FEN);
@@ -315,7 +569,6 @@ function evaluate(s) {
   if (wB >= 2) { mgW += 30; egW += 45; }
   if (bB >= 2) { mgB += 30; egB += 45; }
 
-  // Passed pawn bonus
   for (const sq of wPawns) {
     const r = sq >> 3, c = sq & 7;
     let passed = true;
@@ -333,7 +586,6 @@ function evaluate(s) {
     if (passed) { mgB += PASSED_EG[r] >> 1; egB += PASSED_EG[r]; }
   }
 
-  // Open file rook bonus
   for (let i = 0; i < 64; i++) {
     const p = b[i];
     if (p === "R") {
@@ -351,32 +603,49 @@ function evaluate(s) {
 }
 
 const TT = new Map();
+const KILLERS = Array.from({ length: 64 }, () => [0, 0]);
+const HISTORY = [new Int32Array(4096), new Int32Array(4096)];
+const ROOT_NODES = new Float64Array(4096);
 let nodes = 0, stopTime = 0, aborted = false;
 
 function moveCode(m) {
   return (m.from << 7) | m.to | (m.promo ? m.promo.charCodeAt(0) << 14 : 0);
 }
 
-function orderMoves(s, moves, ttCode) {
-  return moves.sort((a, b) => {
-    const ca = moveCode(a), cb = moveCode(b);
-    if (ca === ttCode) return -1;
-    if (cb === ttCode) return 1;
-    const sa = (a.cap ? 10000 + 10 * MG_V[(s.board[a.to] || "p").toLowerCase()] - MG_V[s.board[a.from].toLowerCase()] : 0) + (a.promo ? 9000 : 0);
-    const sb = (b.cap ? 10000 + 10 * MG_V[(s.board[b.to] || "p").toLowerCase()] - MG_V[s.board[b.from].toLowerCase()] : 0) + (b.promo ? 9000 : 0);
-    return sb - sa;
+function orderMoves(s, moves, ttCode, ply) {
+  const sideIdx = s.turn === "w" ? 0 : 1;
+  const k0 = ply < 64 ? KILLERS[ply][0] : 0;
+  const k1 = ply < 64 ? KILLERS[ply][1] : 0;
+  const hist = HISTORY[sideIdx];
+  const scored = moves.map(m => {
+    const c = moveCode(m);
+    let sc = 0;
+    if (c === ttCode) sc = 2000000;
+    else if (m.cap) sc = 1000000 + 100 * MG_V[(s.board[m.to] || "p").toLowerCase()] - MG_V[s.board[m.from].toLowerCase()];
+    else if (m.promo) sc = 900000;
+    else if (c === k0) sc = 800000;
+    else if (c === k1) sc = 700000;
+    else sc = hist[(m.from << 6) | m.to];
+    return { m, sc };
   });
+  scored.sort((a, b) => b.sc - a.sc);
+  return scored.map(x => x.m);
 }
 
-function quiesce(s, alpha, beta) {
+function quiesce(s, alpha, beta, ply) {
   nodes++;
   if ((nodes & 2047) === 0 && performance.now() >= stopTime) { aborted = true; return 0; }
+  const tb = probeTB(s, ply);
+  if (tb) return tb.score;
+
   const stand = evaluate(s);
   if (stand >= beta) return beta;
   if (stand > alpha) alpha = stand;
-  const caps = orderMoves(s, generateMoves(s, true), 0);
+  if (stand + 1050 < alpha && hasNonPawnMaterial(s, s.turn)) return alpha;
+
+  const caps = orderMoves(s, generateMoves(s, true), 0, ply);
   for (const m of caps) {
-    const score = -quiesce(applyMove(s, m), -beta, -alpha);
+    const score = -quiesce(applyMove(s, m), -beta, -alpha, ply + 1);
     if (aborted) return 0;
     if (score >= beta) return beta;
     if (score > alpha) alpha = score;
@@ -387,11 +656,17 @@ function quiesce(s, alpha, beta) {
 function negamax(s, depth, alpha, beta, ply, pvOut, allowNull) {
   nodes++;
   if ((nodes & 2047) === 0 && performance.now() >= stopTime) { aborted = true; return 0; }
-  if (ply > 0 && (s.halfmove >= 100 || isInsufficientMaterial(s))) return 0;
+  const isRoot = ply === 0;
+  if (!isRoot && (s.halfmove >= 100 || isInsufficientMaterial(s))) return 0;
+
+  if (!isRoot) {
+    const tb = probeTB(s, ply);
+    if (tb) return tb.score;
+  }
 
   const inChk = isAttacked(s.board, kingSq(s.board, s.turn), s.turn === "w" ? "b" : "w");
   if (inChk) depth++;
-  if (depth <= 0) return quiesce(s, alpha, beta);
+  if (depth <= 0 || ply >= 60) return quiesce(s, alpha, beta, ply);
 
   const key = posKey(s);
   const tt = TT.get(key);
@@ -406,39 +681,51 @@ function negamax(s, depth, alpha, beta, ply, pvOut, allowNull) {
     }
   }
 
-  // Null-move pruning
-  if (allowNull && !isPv && !inChk && depth >= 3 && hasNonPawnMaterial(s, s.turn)) {
-    const evalStatic = evaluate(s);
-    if (evalStatic >= beta) {
-      const ns = cloneState(s);
-      ns.ep = -1;
-      ns.turn = s.turn === "w" ? "b" : "w";
-      const nullPv = [];
-      const score = -negamax(ns, depth - 3, -beta, -beta + 1, ply + 1, nullPv, false);
-      if (aborted) return 0;
-      if (score >= beta && score < 29000) return beta;
-    }
+  const evalStatic = inChk ? -32000 : evaluate(s);
+
+  // Reverse Futility Pruning
+  if (!isPv && !inChk && depth <= 4 && Math.abs(beta) < 19000) {
+    if (evalStatic - 85 * depth >= beta) return evalStatic;
   }
 
-  const moves = orderMoves(s, generateMoves(s, false), ttCode);
+  // Null-move pruning
+  if (allowNull && !isPv && !inChk && depth >= 3 && evalStatic >= beta && hasNonPawnMaterial(s, s.turn)) {
+    const ns = cloneState(s);
+    ns.ep = -1;
+    ns.turn = s.turn === "w" ? "b" : "w";
+    const nullPv = [];
+    const R = 2 + (depth >> 2);
+    const score = -negamax(ns, depth - 1 - R, -beta, -beta + 1, ply + 1, nullPv, false);
+    if (aborted) return 0;
+    if (score >= beta && score < 19000) return beta;
+  }
+
+  const moves = orderMoves(s, generateMoves(s, false), ttCode, ply);
   if (moves.length === 0) return inChk ? (-30000 + ply) : 0;
 
   const origAlpha = alpha;
+  const sideIdx = s.turn === "w" ? 0 : 1;
   let bestScore = -Infinity, bestMove = moves[0];
 
   for (let i = 0; i < moves.length; i++) {
     const m = moves[i];
     const childPv = [];
     const ns = applyMove(s, m);
+    const nodesBefore = isRoot ? nodes : 0;
     let score;
     if (i === 0) {
       score = -negamax(ns, depth - 1, -beta, -alpha, ply + 1, childPv, true);
     } else {
-      const red = (depth >= 3 && i >= 4 && !m.cap && !m.promo && !inChk) ? 1 : 0;
+      let red = 0;
+      if (depth >= 3 && i >= 3 && !m.cap && !m.promo && !inChk) {
+        red = 1 + (i >= 8 && depth >= 5 ? 1 : 0);
+        if (isPv) red = Math.max(0, red - 1);
+      }
       score = -negamax(ns, depth - 1 - red, -alpha - 1, -alpha, ply + 1, childPv, true);
       if (score > alpha && red > 0) score = -negamax(ns, depth - 1, -alpha - 1, -alpha, ply + 1, childPv, true);
       if (score > alpha && score < beta) score = -negamax(ns, depth - 1, -beta, -alpha, ply + 1, childPv, true);
     }
+    if (isRoot) ROOT_NODES[(m.from << 6) | m.to] += (nodes - nodesBefore);
     if (aborted) return 0;
 
     if (score > bestScore) {
@@ -448,22 +735,35 @@ function negamax(s, depth, alpha, beta, ply, pvOut, allowNull) {
         alpha = score;
         pvOut.length = 0;
         pvOut.push(m, ...childPv);
-        if (alpha >= beta) break;
+        if (alpha >= beta) {
+          if (!m.cap && !m.promo && ply < 64) {
+            const mc = moveCode(m);
+            if (KILLERS[ply][0] !== mc) {
+              KILLERS[ply][1] = KILLERS[ply][0];
+              KILLERS[ply][0] = mc;
+            }
+            const hIdx = (m.from << 6) | m.to;
+            HISTORY[sideIdx][hIdx] = Math.min(30000, HISTORY[sideIdx][hIdx] + depth * depth);
+          }
+          break;
+        }
       }
     }
   }
 
-  if (TT.size > 80000) TT.clear();
+  if (TT.size > 120000) TT.clear();
   const flag = bestScore <= origAlpha ? 2 : (bestScore >= beta ? 1 : 0);
   TT.set(key, { depth, score: bestScore, flag, moveCode: moveCode(bestMove) });
   return bestScore;
 }
 
 self.onmessage = (e) => {
-  const { id, fen, movetime, useBook } = e.data;
+  const { id, fen, movetime, mode, clockMs, incMs, useBook } = e.data;
   const state = parseFEN(fen);
   const legal = generateMoves(state, false);
   if (!legal.length) { self.postMessage({ type: "done", id, move: null }); return; }
+
+  const rootTB = probeTB(state, 0);
 
   // Instant opening book response in Play mode
   if (useBook) {
@@ -474,7 +774,8 @@ self.onmessage = (e) => {
       if (match) {
         self.postMessage({
           type: "done", id, move: match, score: evaluate(state),
-          depth: 0, nodes: 0, pv: [match], ms: 0, book: true
+          depth: 0, nodes: 0, pv: [match], ms: 0, book: true,
+          tb: rootTB ? rootTB.wdl : null
         });
         return;
       }
@@ -483,34 +784,114 @@ self.onmessage = (e) => {
 
   nodes = 0;
   aborted = false;
-  const budget = Number.isFinite(movetime) && movetime > 0 ? movetime : 600;
+  ROOT_NODES.fill(0);
+  for (let i = 0; i < 64; i++) { KILLERS[i][0] = 0; KILLERS[i][1] = 0; }
+  for (let i = 0; i < 4096; i++) { HISTORY[0][i] >>= 1; HISTORY[1][i] >>= 1; }
+
+  const isAuto = mode === "auto";
+  const isAnalyze = mode === "analyze";
+  let softLimit, hardLimit;
+
+  if (isAnalyze) {
+    softLimit = 3500;
+    hardLimit = 5000;
+  } else if (isAuto) {
+    if (clockMs && clockMs > 0) {
+      const base = clockMs / 28 + (incMs || 0) * 0.75;
+      softLimit = Math.max(120, Math.min(base, clockMs * 0.25));
+      hardLimit = Math.max(200, Math.min(base * 2.4, clockMs * 0.65));
+    } else {
+      softLimit = 1400;
+      hardLimit = 3600;
+    }
+  } else {
+    const fixed = Number.isFinite(movetime) && movetime > 0 ? movetime : 750;
+    softLimit = fixed;
+    hardLimit = Math.round(fixed * 1.15);
+  }
+
   const t0 = performance.now();
-  stopTime = t0 + budget;
+  stopTime = t0 + hardLimit;
 
   let bestMove = legal[0], bestScore = 0, bestPv = [legal[0]], bestDepth = 1;
+  let prevScore = 0, prevBestCode = 0, bestStability = 0;
 
-  for (let d = 1; d <= 14; d++) {
-    const pv = [];
-    const score = negamax(state, d, -32000, 32000, 0, pv, true);
+  for (let d = 1; d <= 32; d++) {
+    let alpha = -32000, beta = 32000, delta = 35;
+    if (d >= 4 && Math.abs(prevScore) < 19000) {
+      alpha = prevScore - delta;
+      beta  = prevScore + delta;
+    }
+
+    let pv = [], score = 0;
+    while (true) {
+      pv = [];
+      score = negamax(state, d, alpha, beta, 0, pv, true);
+      if (aborted && d > 1) break;
+      if (score <= alpha) {
+        alpha = Math.max(-32000, score - delta);
+        delta *= 2;
+        if (delta > 1200) alpha = -32000;
+      } else if (score >= beta) {
+        beta = Math.min(32000, score + delta);
+        delta *= 2;
+        if (delta > 1200) beta = 32000;
+      } else {
+        break;
+      }
+    }
+
     if (aborted && d > 1) break;
+
+    const scoreDrop = prevScore - score;
+    prevScore = score;
     if (pv.length) {
       bestMove = pv[0];
       bestPv = pv;
       bestScore = score;
       bestDepth = d;
+      const mc = moveCode(bestMove);
+      if (mc === prevBestCode) bestStability++;
+      else { prevBestCode = mc; bestStability = 0; }
+
       const ms = Math.max(1, performance.now() - t0);
       self.postMessage({
         type: "info", id, depth: d, score, nodes,
         nps: Math.round((nodes * 1000) / ms),
-        pv: pv.slice(0, 8)
+        pv: pv.slice(0, 10),
+        ms: Math.round(ms),
+        tb: rootTB ? rootTB.wdl : null
       });
     }
-    if (Math.abs(score) > 29000 || (performance.now() - t0) > budget * 0.65) break;
+
+    // Immediate exit on forced mate or single legal move in play mode
+    if (Math.abs(score) > 29000) break;
+    if (!isAnalyze && legal.length === 1 && d >= 3) break;
+
+    const elapsed = performance.now() - t0;
+    if (isAuto) {
+      const bestNodes = ROOT_NODES[(bestMove.from << 6) | bestMove.to];
+      const bestFrac = nodes > 0 ? bestNodes / nodes : 0.5;
+      let factor = 1.0;
+      if (scoreDrop >= 25) factor *= 1.4;
+      else if (bestStability === 0 && d >= 5) factor *= 1.3;
+      else if (bestFrac >= 0.72 && bestStability >= 3 && d >= 6) factor *= 0.45;
+      else if (bestStability >= 4 && d >= 6) factor *= 0.60;
+      if (bestFrac < 0.40 && d >= 6) factor *= 1.3;
+      const dynSoft = Math.min(hardLimit, Math.max(250, softLimit * factor));
+      if (elapsed >= dynSoft) break;
+    } else if (isAnalyze) {
+      if (elapsed >= softLimit && bestStability >= 2) break;
+      if (elapsed >= hardLimit) break;
+    } else {
+      if (elapsed >= softLimit * 0.85) break;
+    }
   }
 
   self.postMessage({
     type: "done", id, move: bestMove, score: bestScore,
-    depth: bestDepth, nodes, pv: bestPv.slice(0, 8),
-    ms: Math.round(performance.now() - t0)
+    depth: bestDepth, nodes, pv: bestPv.slice(0, 10),
+    ms: Math.round(performance.now() - t0),
+    tb: rootTB ? rootTB.wdl : null
   });
 };

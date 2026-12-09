@@ -289,10 +289,58 @@ WDL probe_wdl(const Board& board) {
     }
 
     if (count == 4) {
-        // KNN vs K is a theoretical draw (unless forced helpmate, handled by search)
+        // KNN vs K is a theoretical draw
         if (popcount(board.piece_bb(WHITE, KNIGHT)) == 2 ||
             popcount(board.piece_bb(BLACK, KNIGHT)) == 2) {
             return WDL_DRAW;
+        }
+        // Minor vs Minor (KBvKB, KNvKN, KBvKN) with no pawns/majors
+        Bitboard majors_pawns = board.piece_bb(WHITE, PAWN) | board.piece_bb(BLACK, PAWN) |
+                                board.piece_bb(WHITE, ROOK) | board.piece_bb(BLACK, ROOK) |
+                                board.piece_bb(WHITE, QUEEN) | board.piece_bb(BLACK, QUEEN);
+        if (!majors_pawns) {
+            int w_minors = popcount(board.piece_bb(WHITE, KNIGHT) | board.piece_bb(WHITE, BISHOP));
+            int b_minors = popcount(board.piece_bb(BLACK, KNIGHT) | board.piece_bb(BLACK, BISHOP));
+            if (w_minors == 1 && b_minors == 1) {
+                return WDL_DRAW;
+            }
+        }
+        // KBP vs K: wrong-colored bishop with rook pawn and defending king controlling corner
+        Bitboard wp = board.piece_bb(WHITE, PAWN);
+        Bitboard wb = board.piece_bb(WHITE, BISHOP);
+        if (wp && wb && popcount(wp) == 1 && popcount(wb) == 1) {
+            int psq = lsb(wp);
+            int pf = file_of(psq);
+            if (pf == 0 || pf == 7) {
+                int promo_sq = (pf == 0) ? A8 : H8;
+                int bsq = lsb(wb);
+                bool promo_light = ((file_of(promo_sq) + rank_of(promo_sq)) & 1) != 0;
+                bool bishop_light = ((file_of(bsq) + rank_of(bsq)) & 1) != 0;
+                if (promo_light != bishop_light) {
+                    int bk = lsb(board.piece_bb(BLACK, KING));
+                    int dist_bk = std::max(std::abs(file_of(bk) - file_of(promo_sq)),
+                                           std::abs(rank_of(bk) - rank_of(promo_sq)));
+                    if (dist_bk <= 1) return WDL_DRAW;
+                }
+            }
+        }
+        Bitboard bp = board.piece_bb(BLACK, PAWN);
+        Bitboard bb = board.piece_bb(BLACK, BISHOP);
+        if (bp && bb && popcount(bp) == 1 && popcount(bb) == 1) {
+            int psq = lsb(bp);
+            int pf = file_of(psq);
+            if (pf == 0 || pf == 7) {
+                int promo_sq = (pf == 0) ? A1 : H1;
+                int bsq = lsb(bb);
+                bool promo_light = ((file_of(promo_sq) + rank_of(promo_sq)) & 1) != 0;
+                bool bishop_light = ((file_of(bsq) + rank_of(bsq)) & 1) != 0;
+                if (promo_light != bishop_light) {
+                    int wk = lsb(board.piece_bb(WHITE, KING));
+                    int dist_wk = std::max(std::abs(file_of(wk) - file_of(promo_sq)),
+                                           std::abs(rank_of(wk) - rank_of(promo_sq)));
+                    if (dist_wk <= 1) return WDL_DRAW;
+                }
+            }
         }
     }
 

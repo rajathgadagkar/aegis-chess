@@ -2,7 +2,7 @@
 
 **AegisChess** is a high-performance, zero-dependency UCI chess engine written from scratch in modern C++17, paired with a browser-based **Play & Analysis Studio** hosted on GitHub Pages. Designed around clean, readable systems engineering and strict empirical validation, every search heuristic, evaluation term, and neural network iteration in AegisChess is tested head-to-head against its predecessor before merging — growing by nearly **+500 Elo** single-threaded since its `v1.0.0` baseline.
 
-Under the hood, AegisChess combines **Plain Magic Bitboards** (perft-verified across all Chess Programming Wiki suites), a **Lazy SMP** multi-threaded Principal Variation Search over a **64-byte cache-line-aligned 4-way Transposition Table**, modern selectivity (**Singular Extensions/Multi-Cut**, **ProbCut**, **Pawn & Non-Pawn Correction History**, **History Leaf Pruning**, **LMP/RFP/SEE/IIR/LMR**), a built-in **341-position GM Opening Book**, and **dual evaluation backends**: a Texel-tuned tapered Handcrafted Evaluation (HCE) alongside a SIMD-accelerated (**ARM NEON / x86 AVX2**) `(768 -> 128)x2 -> 1` SCReLU **NNUE** with its own built-in multi-threaded C++17 self-play trainer. Everything compiles cleanly with zero external libraries and zero warnings under `-Wall -Wextra -Wpedantic`.
+Under the hood, AegisChess combines **Plain Magic Bitboards** (perft-verified across all Chess Programming Wiki suites), a **Lazy SMP** multi-threaded Principal Variation Search over a **64-byte cache-line-aligned 4-way Transposition Table**, modern selectivity (**Singular Extensions/Multi-Cut**, **ProbCut**, **Pawn & Non-Pawn Correction History**, **History Leaf Pruning**, **LMP/RFP/SEE/IIR/LMR**), **Best-Move Node-Fraction Time Management**, an **889-position engine-grade Opening Book** (plus external `BookFile` and PGN-to-book compiler), an **exact retrograde-analyzed KPK Bitbase + 3/4-piece Endgame Tablebase**, and **dual evaluation backends**: a Texel-tuned tapered Handcrafted Evaluation (HCE) alongside a SIMD-accelerated (**ARM NEON / x86 AVX2**) `(768 -> 128)x2 -> 1` SCReLU **NNUE** with its own built-in multi-threaded C++17 self-play trainer. Everything compiles cleanly with zero external libraries and zero warnings under `-Wall -Wextra -Wpedantic`.
 
 ## Development Progression
 
@@ -24,6 +24,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v2.1.0` | **ARM NEON / x86 AVX2 SIMD NNUE** (`+59%` deeper-search NPS), **ProbCut**, **Non-Pawn Correction History**, **2.06M-Pos NNUE** (`30,000` d5 games, 60 epochs) | `24,993` HCE (`3.57M nps`) / `27,736` NNUE (`3.96M nps`) | **+58.5 Elo** HCE (`+11 =13 -6`), **+269.4 Elo** NNUE (`+14 =5 -1`), **+17.4 Elo** NNUE vs HCE (`+8 =5 -7`) |
 | `v2.2.0` | **1-Ply & 2-Ply Continuation History** (`conthist`), **Cut-Node LMR**, **Smooth History LMR**, **NNUE Default** (`UseNNUE=true` with graceful HCE fallback) | `24,987` HCE (`3.12M nps`) | **+94.9 Elo** NNUE (`+13 =12 -5`) |
 | `v2.3.0` | **External Opening Books** (`BookFile`, `AEGISBK1` 16-byte binary + text UCI), **Exact Retrograde KPK Bitbase** (`196,608` states, `SyzygyPath`/`SyzygyProbeDepth`), **Multi-Gen 10M+ Binary Shard NNUE Trainer** (`AEGISDS1`) & **Gen-2 NNUE** (`829k` NNUE self-play fine-tune) | `16,265` NNUE (`2.71M nps`) | **+23.2 Elo** NNUE (`+11 =10 -9`) |
+| `v2.4.0` | **Engine-Grade Opening Book** (`92` deep lines, `889` positions + `scripts/pgn_to_book.py`), **Best-Move Node-Fraction Time Management** & forced-move fast exit, **KBPK Wrong-Bishop & 4-Piece Minor TB Draws**, **Web Studio v2.4.0** (Adaptive Smart Time, Killers/History/Aspiration/RFP, JS KPK Bitbase, 46-line engine book) | `16,265` NNUE (`3.25M nps`) | 44/44 unit tests, zero-regression search + smarter timed play |
 
 ## Engine Architecture
 
@@ -34,10 +35,10 @@ Every major search and evaluation milestone is tracked against its immediate pre
 - Full FIDE draw detection: threefold repetition, 50-move clock, and insufficient material.
 
 ### Search
-- **Iterative Deepening** with **Aspiration Windows** (`±25 cp` initial window, exponential widening on fail-low/high) and **Dynamic Time Management** (soft time extensions on score drops or best-move instability, early stop on stable best moves).
+- **Iterative Deepening** with **Aspiration Windows** (`±25 cp` initial window, exponential widening on fail-low/high) and **Best-Move Node-Fraction Time Management** (tracks per-root-move node share, stops early on single legal moves or dominant stable best moves, and extends smoothly on score drops, PV changes, or split root effort).
 - **Principal Variation Search (PVS)** with **Lazy SMP** parallel search over a **4-way set-associative, 64-byte cache-line-aligned** lockless XOR-verified atomic Transposition Table with 8-bit **generation aging**, depth/age/bound quality replacement, and **hardware cache prefetching**.
-- **Built-In & External Opening Books**: Zero-dependency Zobrist-keyed GM opening repertoire (`include/book.hpp`, `src/book.cpp`, **341 unique positions** across 33 major lines) plus external `BookFile` support for sorted 16-byte big-endian `AEGISBK1` binary books (Polyglot 15-bit move encoding, `O(log N)` binary search, `save_binary()` export) and plain-text UCI repertoire files, with weighted random or deterministic best-move probing (`OwnBook` / `BookBestMove` / `BookFile`).
-- **Endgame Tablebases & Exact KPK Bitbase**: Built-in retrograde-analyzed exact **KPK bitbase** (`include/tb.hpp`, `src/tb.cpp`, all `196,608` states solved at startup in `< 5 ms`) plus trivial 3/4-piece draws probed in both `negamax` and `quiescence`, alongside `SyzygyPath` and `SyzygyProbeDepth` UCI configuration.
+- **Built-In & External Engine Opening Books**: Zero-dependency Zobrist-keyed modern engine repertoire (`include/book.hpp`, `src/book.cpp`, **889 unique positions** across 92 deep 16-ply lines) plus external `BookFile` support for sorted 16-byte big-endian `AEGISBK1` binary books (Polyglot 15-bit move encoding, `O(log N)` binary search, `save_binary()` export), plain-text UCI repertoire files, and a zero-dependency PGN-to-book compiler (`scripts/pgn_to_book.py`), with weighted random or deterministic best-move probing (`OwnBook` / `BookBestMove` / `BookFile`).
+- **Endgame Tablebases & Exact KPK Bitbase**: Built-in retrograde-analyzed exact **KPK bitbase** (`include/tb.hpp`, `src/tb.cpp`, all `196,608` states solved at startup in `< 5 ms`) plus exact **KBPK wrong-colored bishop rook-pawn draws** and **3/4-piece theoretical draws** (KNK, KBK, KNNK, KBvKB, KNvKN, KBvKN) probed in both `negamax` and `quiescence`, alongside `SyzygyPath` and `SyzygyProbeDepth` UCI configuration.
 - **Selectivity, Extensions & Pruning**:
   - **Singular Extensions** (`depth >= 8`) with **Singular Multi-Cut** (`s_beta >= beta`) and **Negative Singular Extensions** (`-1` ply when the TT move is not singular above beta)
   - **ProbCut** (`depth >= 5` non-PV nodes, SEE-filtered shallow capture verification at `beta + 200 + 50 * !improving`)
@@ -121,12 +122,12 @@ make nnue-trainer
 ./aegis-nnue-trainer --load-bin data/gen2.bin --resume networks/aegis-v1.nnue --epochs 8 --lr 0.0003 --wdl 0.25 --out networks/aegis-v2.nnue
 ```
 
-## Web Playground & Analysis Studio (`v2.0.0`)
+## Web Playground & Analysis Studio (`v2.4.0`)
 
 The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featuring:
-- **Play Mode**: Spoiler-free gameplay by default (eval bar, PV, and hints hidden during play) with an opt-in **"Show Eval, Analysis & PV during play"** toggle, live **Fischer chess clocks** (Bullet / Blitz / Rapid / Unlimited), and instant opening book replies.
-- **Analysis Mode**: Full move timeline navigation (`|<`, `<`, `>`, `>|`, keyboard arrows, clickable SAN move list), **clickable SVG Evaluation Graph**, live Web Worker engine (opening book + Null-Move Pruning + passed-pawn & open-file eval), SAN Principal Variation, best-move arrow overlay, and free line exploration from any move or FEN.
-- **Studio Tools**: Live **ECO Opening Detector** (53+ lines), **4 Board Themes** (Walnut, Tournament, Slate, Midnight) persisted in `localStorage`, **Lichess-style right-click tactical arrows & square highlights**, and a **PGN SAN Import** modal alongside FEN/PGN export.
+- **Adaptive Smart Time Management**: `Auto (Smart Time)` default mode automatically allocates time from the active Fischer clock (or converges adaptively in Unlimited games), exits immediately on single forced moves or stable dominant best moves, and extends search on score drops or PV changes up to depth 32.
+- **Stronger Browser Engine**: Web Worker search with **46-line engine opening book**, **exact retrograde KPK bitbase + KBPK/4-piece draws** (with live `TB:WIN/DRAW/LOSS` badge), **Killer Moves**, **History Heuristic**, **Aspiration Windows**, **Reverse Futility Pruning**, and **Null-Move Pruning**.
+- **Play & Analysis Modes**: Spoiler-free gameplay by default with opt-in live eval/PV/graph/hints, full move timeline navigation (`|<`, `<`, `>`, `>|`, keyboard arrows, clickable SAN move list & SVG eval graph), live **ECO Opening Detector** (53+ lines), **4 Board Themes** persisted in `localStorage`, **right-click tactical arrows & highlights**, and **PGN/FEN Import & Export**.
 
 ## Roadmap
 
@@ -145,6 +146,7 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] ARM NEON / x86 AVX2 SIMD NNUE, ProbCut (`+58.5 Elo` HCE), Non-Pawn Correction History, and 2.06M-position NNUE (`+269.4 Elo` over v2.0.0 NNUE, `+17.4 Elo` over v2.1.0 HCE)
 - [x] 1-Ply & 2-Ply Continuation History, Cut-Node LMR, Smooth History LMR, and NNUE enabled by default (`UseNNUE=true` with graceful HCE fallback)
 - [x] External Opening Book support (`BookFile`, `AEGISBK1` 16-byte binary + plain-text UCI), Exact Retrograde KPK Bitbase (`196,608` states, `SyzygyPath`/`SyzygyProbeDepth`), and Multi-Gen `AEGISDS1` Binary Shard NNUE Trainer + Gen-2 NNUE (`+23.2 Elo` over v2.2.0)
+- [x] Engine-Grade 889-Position Book + `scripts/pgn_to_book.py`, Best-Move Node-Fraction Time Management, KBPK/4-Piece TB Draws, and Web Studio `v2.4.0` (Adaptive Smart Time + JS KPK Bitbase)
 - [ ] Full 5/6-piece Syzygy WDL/DTZ disk probing & full Polyglot Zobrist book compatibility
 - [ ] 10M+ position multi-gen NNUE training run & wider L1 architecture (`256x2` / `512x2`)
 

@@ -525,6 +525,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
         w.prev_move[ply] = m;
         w.prev_piece[ply] = moved_piece;
+        uint64_t nodes_before = is_root ? w.nodes.load(std::memory_order_relaxed) : 0;
 
         int new_depth = depth - 1 + extension;
         int score;
@@ -554,6 +555,9 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         }
 
         board.unmake_move(m, undo);
+        if (is_root) {
+            w.root_nodes[m.from()][m.to()] += w.nodes.load(std::memory_order_relaxed) - nodes_before;
+        }
 
         if (stop_.load(std::memory_order_relaxed)) return 0;
 
@@ -645,6 +649,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
     std::memset(w.killers, 0, sizeof(w.killers));
     std::memset(w.prev_move, 0, sizeof(w.prev_move));
     std::memset(w.excluded_move, 0, sizeof(w.excluded_move));
+    std::memset(w.root_nodes, 0, sizeof(w.root_nodes));
     for (int i = 0; i < MAX_PLY; ++i) {
         w.prev_piece[i] = NO_PIECE;
         w.static_eval[i] = -SCORE_INF;
@@ -745,13 +750,29 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
 
         if (is_main) {
             if (time_managed_) {
+                if (root_legal.size() == 1 && !fixed_movetime_ && depth >= 4) {
+                    break;
+                }
                 int64_t dyn_soft = soft_limit_ms_;
                 if (!fixed_movetime_ && depth >= 6) {
-                    if (score_drop >= 30 || best_stability == 0) {
-                        dyn_soft = std::min(hard_limit_ms_, (soft_limit_ms_ * 14) / 10);
+                    uint64_t total_w = w.nodes.load(std::memory_order_relaxed);
+                    uint64_t best_w = w.root_nodes[result.best_move.from()][result.best_move.to()];
+                    double best_frac = total_w > 0 ? static_cast<double>(best_w) / static_cast<double>(total_w) : 0.5;
+                    double factor = 1.0;
+                    if (score_drop >= 25) {
+                        factor *= 1.35;
+                    } else if (best_stability == 0) {
+                        factor *= 1.25;
+                    } else if (best_frac >= 0.78 && best_stability >= 3) {
+                        factor *= 0.60;
                     } else if (best_stability >= 5) {
-                        dyn_soft = std::max<int64_t>(10, (soft_limit_ms_ * 75) / 100);
+                        factor *= 0.75;
                     }
+                    if (best_frac < 0.40) {
+                        factor *= 1.30;
+                    }
+                    dyn_soft = std::clamp(static_cast<int64_t>(soft_limit_ms_ * factor),
+                                          int64_t{10}, hard_limit_ms_);
                 }
                 if (elapsed_ms() >= dyn_soft) break;
             }

@@ -321,11 +321,36 @@ void test_tb() {
         check(tb::probe_wdl(b) == tb::WDL_WIN, "TB: KPK Black-pawn symmetry win (Ke3, pe4 vs Ke1, BTM)");
     }
 
-    // 5. Trivial 3-piece draw (KN vs K)
+    // 5. Trivial 3-piece & 4-piece draws (KN vs K, KB vs KN, wrong-bishop KBPK)
     {
         Board b;
         b.set_fen("4k3/8/8/8/8/8/4N3/4K3 w - - 0 1");
         check(tb::probe_wdl(b) == tb::WDL_DRAW, "TB: Trivial 3-piece draw (KN vs K)");
+
+        b.set_fen("4k3/8/8/8/3n4/8/4B3/4K3 w - - 0 1");
+        check(tb::probe_wdl(b) == tb::WDL_DRAW, "TB: Trivial 4-piece draw (KB vs KN)");
+
+        // Wrong-colored bishop (light-squared bishop on c4) + h-pawn (h8 is dark) with Black king on h8
+        b.set_fen("7k/7P/8/8/2B5/8/8/4K3 w - - 0 1");
+        check(tb::probe_wdl(b) == tb::WDL_DRAW, "TB: KBPK wrong-colored bishop rook-pawn draw");
+
+        // Same-colored bishop (dark-squared bishop on d4) + h-pawn (h8 is dark) is NOT a trivial draw
+        b.set_fen("6k1/7P/8/8/3B4/8/8/4K3 w - - 0 1");
+        check(tb::probe_wdl(b) == tb::WDL_NONE, "TB: KBPK same-colored bishop is not falsely drawn");
+    }
+
+    // 6. Search uses TB to find the exact winning move in a KPK opposition position
+    {
+        Searcher searcher(8);
+        SearchLimits lim;
+        lim.max_depth = 4;
+        lim.silent = true;
+        Board b;
+        // White K e5, P e4, Black K e7, White to move -> must play Kd5/Kf5 (not e5?)
+        b.set_fen("4k3/8/4K3/4P3/8/8/8/8 w - - 0 1");
+        SearchResult res = searcher.search(b, lim);
+        check(!res.best_move.is_null() && res.score > tb::SCORE_TB_WIN - 500,
+              "TB: Search returns exact TB win score in KPK (" + res.best_move.to_uci() + ")");
     }
 }
 

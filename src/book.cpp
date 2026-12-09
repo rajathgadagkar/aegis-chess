@@ -153,58 +153,116 @@ void OpeningBook::init() {
     };
 
     const std::vector<LineSpec> lines = {
-        // Ruy Lopez (Morphy Defense, Berlin, Closed)
-        {18, {"e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","f1e1","b7b5","a4b3","d7d6","c2c3","e8g8"}},
-        {14, {"e2e4","e7e5","g1f3","b8c6","f1b5","g8f6","e1g1","f6e4","d2d4","e4d6","b5c6","d7c6","d4e5","d6f5","d1d8","e8d8"}},
-        {10, {"e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f6e4","d2d4","b7b5","a4b3","d7d5","d4e5","c8e6"}},
+        // ---- 1. e4 e5: Ruy Lopez (Berlin, Marshall, Anti-Marshall, Closed, Archangel, Open) ----
+        {24, {"e2e4","e7e5","g1f3","b8c6","f1b5","g8f6","e1g1","f6e4","d2d4","e4d6","b5c6","d7c6","d4e5","d6f5","d1d8","e8d8"}},
+        {22, {"e2e4","e7e5","g1f3","b8c6","f1b5","g8f6","d2d3","f8c5","c2c3","e8g8","e1g1","d7d6","h2h3","a7a6","b5a4","c5a7"}},
+        {20, {"e2e4","e7e5","g1f3","b8c6","f1b5","g8f6","e1g1","f6e4","f1e1","e4d6","f3e5","f8e7","b5f1","c6e5","e1e5","e8g8"}},
+        {22, {"e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","f1e1","b7b5","a4b3","e8g8","c2c3","d7d5"}},
+        {20, {"e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","f1e1","b7b5","a4b3","e8g8","a2a4","c8b7","d2d3","d7d6"}},
+        {18, {"e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","f1e1","b7b5","a4b3","d7d6","c2c3","e8g8","h2h3","c6a5"}},
+        {16, {"e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","f1e1","b7b5","a4b3","d7d6","c2c3","e8g8","h2h3","c6b8"}},
+        {16, {"e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","f1e1","b7b5","a4b3","d7d6","c2c3","e8g8","h2h3","c8b7"}},
+        {14, {"e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","b7b5","a4b3","f8c5","a2a4","a8b8","c2c3","d7d6"}},
+        {14, {"e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f6e4","d2d4","b7b5","a4b3","d7d5","d4e5","c8e6"}},
+        {12, {"e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5c6","d7c6","e1g1","f7f6","d2d4","e5d4","f3d4","c6c5","d4b3","d8d1"}},
 
-        // Italian Game (Giuoco Piano, Pianissimo, Two Knights)
-        {16, {"e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d3","d7d6","e1g1","a7a6","a2a4","e8g8"}},
-        {14, {"e2e4","e7e5","g1f3","b8c6","f1c4","g8f6","d2d3","f8c5","c2c3","d7d6","e1g1","e8g8","h2h3","a7a6"}},
-        {10, {"e2e4","e7e5","g1f3","b8c6","f1c4","g8f6","f3g5","d7d5","e4d5","c6a5","c4b5","c7c6","d5c6","b7c6","b5e2","h7h6"}},
+        // ---- 1. e4 e5: Italian Game (Giuoco Pianissimo, Two Knights, Evans) ----
+        {22, {"e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d3","d7d6","e1g1","a7a6","a2a4","e8g8","h2h3","h7h6"}},
+        {20, {"e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d3","a7a6","e1g1","d7d6","f1e1","c5a7","h2h3","e8g8"}},
+        {18, {"e2e4","e7e5","g1f3","b8c6","f1c4","g8f6","d2d3","f8c5","c2c3","d7d6","e1g1","a7a6","c4b3","c5a7","b1d2","e8g8"}},
+        {16, {"e2e4","e7e5","g1f3","b8c6","f1c4","g8f6","d2d3","f8e7","e1g1","e8g8","f1e1","d7d6","a2a4","c8e6","b1d2","d8d7"}},
+        {14, {"e2e4","e7e5","g1f3","b8c6","f1c4","g8f6","f3g5","d7d5","e4d5","c6a5","c4b5","c7c6","d5c6","b7c6","b5e2","h7h6"}},
+        {12, {"e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","b2b4","c5b4","c2c3","b4a5","d2d4","e5d4","e1g1","g8e7"}},
 
-        // Scotch Game & Petrov Defense
-        {10, {"e2e4","e7e5","g1f3","b8c6","d2d4","e5d4","f3d4","g8f6","d4c6","b7c6","e4e5","d8e7","d1e2","f6d5"}},
-        {10, {"e2e4","e7e5","g1f3","g8f6","f3e5","d7d6","e5f3","f6e4","d2d4","d6d5","f1d3","f8d6","e1g1","e8g8"}},
+        // ---- 1. e4 e5: Scotch, Petrov, Four Knights, Vienna ----
+        {16, {"e2e4","e7e5","g1f3","b8c6","d2d4","e5d4","f3d4","g8f6","d4c6","b7c6","e4e5","d8e7","d1e2","f6d5","c2c4","c8a6"}},
+        {14, {"e2e4","e7e5","g1f3","b8c6","d2d4","e5d4","f3d4","f8c5","c1e3","d8f6","c2c3","g8e7","f1c4","c6e5","c4e2","d7d5"}},
+        {18, {"e2e4","e7e5","g1f3","g8f6","f3e5","d7d6","e5f3","f6e4","d2d4","d6d5","f1d3","f8d6","e1g1","e8g8","c2c4","c7c6"}},
+        {16, {"e2e4","e7e5","g1f3","g8f6","f3e5","d7d6","e5f3","f6e4","d1e2","d8e7","d2d3","e4f6","c1g5","e7e2","f1e2","f8e7"}},
+        {14, {"e2e4","e7e5","g1f3","g8f6","d2d4","f6e4","f1d3","d7d5","f3e5","b8d7","e5d7","c8d7","e1g1","f8d6","c2c4","c7c6"}},
+        {12, {"e2e4","e7e5","g1f3","b8c6","b1c3","g8f6","f1b5","f8b4","e1g1","e8g8","d2d3","d7d6","c1g5","b4c3","b2c3","d8e7"}},
 
-        // Sicilian Defense (Najdorf, Classical, Sveshnikov, Rossolimo, Alapin)
-        {18, {"e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","f1e2","e7e5","d4b3","f8e7","e1g1","e8g8"}},
-        {16, {"e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","c1e3","e7e5","d4b3","c8e6","f2f3","f8e7"}},
-        {14, {"e2e4","c7c5","g1f3","b8c6","d2d4","c5d4","f3d4","g8f6","b1c3","e7e5","d4b5","d7d6","c1g5","a7a6","b5a3","b7b5"}},
-        {12, {"e2e4","c7c5","g1f3","b8c6","f1b5","g7g6","e1g1","f8g7","f1e1","g8f6","b1c3","e8g8","e4e5","f6g4"}},
-        {12, {"e2e4","c7c5","g1f3","e7e6","d2d4","c5d4","f3d4","b8c6","b1c3","d8c7","f1e2","a7a6","e1g1","g8f6"}},
-        {10, {"e2e4","c7c5","c2c3","g8f6","e4e5","f6d5","d2d4","c5d4","g1f3","b8c6","c3d4","d7d6","f1c4","d5b6"}},
+        // ---- 1. e4 c5: Sicilian (Najdorf, Sveshnikov, Rossolimo, Moscow, Classical, Dragon, Taimanov, Kan, Alapin) ----
+        {24, {"e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","c1g5","e7e6","f2f4","f8e7","d1f3","d8c7"}},
+        {22, {"e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","c1e3","e7e5","d4b3","c8e6","f2f3","f8e7","d1d2","e8g8"}},
+        {20, {"e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","f1e2","e7e5","d4b3","f8e7","e1g1","e8g8","c1e3","c8e6"}},
+        {18, {"e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","h2h3","e7e5","d4e2","f8e7","g2g4","e8g8","f1g2","b7b5"}},
+        {16, {"e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","a2a4","e7e5","d4f3","f8e7","f1c4","e8g8","e1g1","c8e6"}},
+        {20, {"e2e4","c7c5","g1f3","b8c6","d2d4","c5d4","f3d4","g8f6","b1c3","e7e5","d4b5","d7d6","c1g5","a7a6","b5a3","b7b5","c3d5","f8e7"}},
+        {18, {"e2e4","c7c5","g1f3","b8c6","f1b5","g7g6","b5c6","d7c6","d2d3","f8g7","h2h3","g8f6","b1c3","e8g8","c1e3","b7b6"}},
+        {18, {"e2e4","c7c5","g1f3","b8c6","f1b5","e7e6","e1g1","g8e7","f1e1","a7a6","b5f1","d7d5","e4d5","e7d5","d2d4","f8e7"}},
+        {16, {"e2e4","c7c5","g1f3","d7d6","f1b5","c8d7","b5d7","d8d7","e1g1","g8f6","f1e1","b8c6","c2c3","e7e6","d2d4","c5d4"}},
+        {16, {"e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","b8c6","c1g5","e7e6","d1d2","a7a6","e1c1","c8d7"}},
+        {16, {"e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","g7g6","c1e3","f8g7","f2f3","e8g8","d1d2","b8c6","f1c4","c8d7"}},
+        {16, {"e2e4","c7c5","g1f3","e7e6","d2d4","c5d4","f3d4","b8c6","b1c3","d8c7","c1e3","a7a6","f1e2","g8f6","e1g1","f8b4"}},
+        {14, {"e2e4","c7c5","g1f3","e7e6","d2d4","c5d4","f3d4","a7a6","f1d3","f8c5","d4b3","c5a7","e1g1","b8c6","d1e2","g8e7"}},
+        {14, {"e2e4","c7c5","g1f3","b8c6","d2d4","c5d4","f3d4","g7g6","c2c4","f8g7","c1e3","g8f6","b1c3","e8g8","f1e2","d7d6"}},
+        {14, {"e2e4","c7c5","c2c3","g8f6","e4e5","f6d5","d2d4","c5d4","g1f3","b8c6","c3d4","d7d6","f1c4","d5b6","c4b5","d6e5"}},
+        {12, {"e2e4","c7c5","b1c3","b8c6","f1b5","c6d4","g1f3","g7g6","e1g1","f8g7","f3d4","c5d4","c3e2","a7a6","b5a4","e7e6"}},
 
-        // French Defense (Classical, Winawer, Tarrasch, Advance)
-        {14, {"e2e4","e7e6","d2d4","d7d5","b1c3","g8f6","e4e5","f6d7","f2f4","c7c5","g1f3","b8c6","c1e3","a7a6"}},
-        {12, {"e2e4","e7e6","d2d4","d7d5","b1c3","f8b4","e4e5","c7c5","a2a3","b4c3","b2c3","g8e7","d1g4","e8g8"}},
-        {12, {"e2e4","e7e6","d2d4","d7d5","b1d2","g8f6","e4e5","f6d7","f1d3","c7c5","c2c3","b8c6","g1e2","c5d4","c3d4","f7f6"}},
+        // ---- 1. e4 e6 / c6 / d6 / d5 / Nf6: French, Caro-Kann, Pirc, Scandinavian, Alekhine ----
+        {18, {"e2e4","e7e6","d2d4","d7d5","b1c3","g8f6","e4e5","f6d7","f2f4","c7c5","g1f3","b8c6","c1e3","a7a6","d1d2","b7b5"}},
+        {18, {"e2e4","e7e6","d2d4","d7d5","b1c3","f8b4","e4e5","c7c5","a2a3","b4c3","b2c3","g8e7","d1g4","e8g8","f1d3","b8c6"}},
+        {16, {"e2e4","e7e6","d2d4","d7d5","b1d2","g8f6","e4e5","f6d7","f1d3","c7c5","c2c3","b8c6","g1e2","c5d4","c3d4","f7f6"}},
+        {14, {"e2e4","e7e6","d2d4","d7d5","e4e5","c7c5","c2c3","b8c6","g1f3","d8b6","a2a3","c5c4","b1d2","c8d7"}},
+        {18, {"e2e4","c7c6","d2d4","d7d5","b1c3","d5e4","c3e4","c8f5","e4g3","f5g6","h2h4","h7h6","g1f3","b8d7","h4h5","g6h7"}},
+        {18, {"e2e4","c7c6","d2d4","d7d5","e4e5","c8f5","g1f3","e7e6","f1e2","c6c5","c1e3","c5d4","f3d4","g8e7","e1g1","b8c6"}},
+        {16, {"e2e4","c7c6","d2d4","d7d5","b1c3","d5e4","c3e4","g8f6","e4f6","e7f6","c2c3","f8d6","f1d3","e8g8","d1c2","f8e8"}},
+        {14, {"e2e4","c7c6","d2d4","d7d5","e4d5","c6d5","f1d3","b8c6","c2c3","g8f6","c1f4","c8g4","d1b3","d8d7","b1d2","e7e6"}},
+        {14, {"e2e4","c7c6","g1f3","d7d5","b1c3","c8g4","h2h3","g4f3","d1f3","e7e6","d2d3","g8f6","g2g3","f8b4"}},
+        {12, {"e2e4","d7d6","d2d4","g8f6","b1c3","g7g6","f2f4","f8g7","g1f3","e8g8","f1d3","b8a6","e1g1","c7c5"}},
+        {12, {"e2e4","d7d5","e4d5","d8d5","b1c3","d5a5","d2d4","g8f6","g1f3","c7c6","f1c4","c8f5","c1d2","e7e6"}},
+        {10, {"e2e4","g8f6","e4e5","f6d5","d2d4","d7d6","g1f3","g7g6","f1c4","d5b6","c4b3","f8g7","e1g1","e8g8"}},
 
-        // Caro-Kann Defense (Classical, Advance, Exchange)
-        {14, {"e2e4","c7c6","d2d4","d7d5","b1c3","d5e4","c3e4","c8f5","e4g3","f5g6","h2h4","h7h6","g1f3","b8d7"}},
-        {12, {"e2e4","c7c6","d2d4","d7d5","e4e5","c8f5","g1f3","e7e6","f1e2","c6c5","c1e3","c5d4","f3d4","g8e7"}},
-        {10, {"e2e4","c7c6","d2d4","d7d5","e4d5","c6d5","f1d3","b8c6","c2c3","g8f6","c1f4","c8g4","d1b3","d8d7"}},
+        // ---- 1. d4 d5: QGD (Ragozin, Vienna, Exchange, Tartakower, Semi-Tarrasch), Slav, Semi-Slav, QGA, Catalan ----
+        {24, {"d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c4d5","e6d5","c1g5","c7c6","e2e3","c8f5","d1f3","f5g6","g5f6","d8f6"}},
+        {22, {"d2d4","d7d5","c2c4","e7e6","g1f3","g8f6","b1c3","f8b4","c4d5","e6d5","c1g5","h7h6","g5h4","c7c5","e2e3","e8g8"}},
+        {20, {"d2d4","d7d5","c2c4","e7e6","g1f3","g8f6","b1c3","d5c4","e2e4","f8b4","f1c4","f6e4","e1g1","e4c3","b2c3","b4e7"}},
+        {20, {"d2d4","d7d5","c2c4","e7e6","g1f3","g8f6","b1c3","f8e7","c1f4","e8g8","e2e3","c7c5","d4c5","f8c5","a2a3","b8c6"}},
+        {18, {"d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c1g5","f8e7","e2e3","e8g8","g1f3","h7h6","g5h4","b7b6","c4d5","f6d5"}},
+        {16, {"d2d4","d7d5","c2c4","e7e6","g1f3","g8f6","b1c3","c7c5","c4d5","f6d5","e2e4","d5c3","b2c3","c5d4","c3d4","f8b4"}},
+        {20, {"d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","b1c3","d5c4","a2a4","c8f5","e2e3","e7e6","f1c4","f8b4","e1g1","e8g8"}},
+        {18, {"d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","b1c3","e7e6","e2e3","b8d7","f1d3","d5c4","d3c4","b7b5","c4d3","c8b7"}},
+        {16, {"d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","b1c3","e7e6","c1g5","d5c4","e2e4","b7b5","e4e5","h7h6","g5h4","g7g5"}},
+        {16, {"d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","b1c3","e7e6","c1g5","h7h6","g5h4","d5c4","e2e4","g7g5","h4g3","b7b5"}},
+        {14, {"d2d4","d7d5","c2c4","d5c4","g1f3","g8f6","e2e3","e7e6","f1c4","c7c5","e1g1","a7a6","d1e2","b7b5","c4b3","c8b7"}},
+        {22, {"d2d4","g8f6","c2c4","e7e6","g1f3","d7d5","g2g3","f8e7","f1g2","e8g8","e1g1","d5c4","d1c2","a7a6","c2c4","b7b5"}},
+        {20, {"d2d4","g8f6","c2c4","e7e6","g1f3","d7d5","g2g3","d5c4","f1g2","a7a6","e1g1","b8c6","e2e3","a8b8","f3d2","e6e5"}},
+        {18, {"d2d4","g8f6","c2c4","e7e6","g1f3","d7d5","g2g3","f8b4","c1d2","b4e7","f1g2","e8g8","e1g1","c7c6","d1c2","b7b6"}},
 
-        // Queen's Gambit Declined, Accepted & Slav
-        {18, {"d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c4d5","e6d5","c1g5","f8e7","e2e3","e8g8","f1d3","b8d7","d1c2","f8e8"}},
-        {14, {"d2d4","d7d5","c2c4","e7e6","g1f3","g8f6","b1c3","f8e7","c1f4","e8g8","e2e3","c7c5","d4c5","f8c5"}},
-        {14, {"d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","b1c3","d5c4","a2a4","c8f5","e2e3","e7e6","f1c4","f8b4","e1g1","e8g8"}},
-        {10, {"d2d4","d7d5","c2c4","d5c4","g1f3","g8f6","e2e3","e7e6","f1c4","c7c5","e1g1","a7a6","d1e2","b7b5","c4b3","c8b7"}},
+        // ---- 1. d4 Nf6: Nimzo-Indian, Queen's Indian, Bogo-Indian, Grunfeld, King's Indian, Benoni, Benko ----
+        {22, {"d2d4","g8f6","c2c4","e7e6","b1c3","f8b4","e2e3","e8g8","f1d3","d7d5","g1f3","c7c5","e1g1","d5c4","d3c4","c5d4"}},
+        {20, {"d2d4","g8f6","c2c4","e7e6","b1c3","f8b4","d1c2","e8g8","a2a3","b4c3","c2c3","d7d5","g1f3","d5c4","c3c4","b7b6"}},
+        {18, {"d2d4","g8f6","c2c4","e7e6","b1c3","f8b4","g1f3","d7d5","c4d5","e6d5","c1g5","h7h6","g5h4","e8g8","e2e3","c8f5"}},
+        {16, {"d2d4","g8f6","c2c4","e7e6","b1c3","f8b4","f2f3","d7d5","a2a3","b4c3","b2c3","c7c5","c4d5","f6d5","d4c5","d8a5"}},
+        {16, {"d2d4","g8f6","c2c4","e7e6","g1f3","b7b6","g2g3","c8a6","b2b3","f8b4","c1d2","b4e7","f1g2","c7c6","e1g1","d7d5"}},
+        {14, {"d2d4","g8f6","c2c4","e7e6","g1f3","f8b4","c1d2","d8e7","g2g3","b8c6","f1g2","b4d2","b1d2","d7d6","e1g1","e8g8"}},
+        {22, {"d2d4","g8f6","c2c4","g7g6","b1c3","d7d5","c4d5","f6d5","e2e4","d5c3","b2c3","f8g7","g1f3","c7c5","a1b1","e8g8"}},
+        {20, {"d2d4","g8f6","c2c4","g7g6","b1c3","d7d5","c4d5","f6d5","e2e4","d5c3","b2c3","f8g7","f1c4","c7c5","g1e2","b8c6"}},
+        {18, {"d2d4","g8f6","c2c4","g7g6","b1c3","d7d5","g1f3","f8g7","d1b3","d5c4","b3c4","e8g8","e2e4","a7a6","f1e2","b7b5"}},
+        {20, {"d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","g1f3","e8g8","f1e2","e7e5","e1g1","b8c6","d4d5","c6e7"}},
+        {18, {"d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","h2h3","e8g8","c1e3","e7e5","d4d5","a7a5","g2g4","b8a6"}},
+        {16, {"d2d4","g8f6","c2c4","g7g6","g1f3","f8g7","g2g3","e8g8","f1g2","d7d6","e1g1","b8c6","b1c3","a7a6","h2h3","a8b8"}},
+        {16, {"d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","f2f3","e8g8","c1e3","e7e5","g1e2","c7c6","d1d2","b8d7"}},
+        {14, {"d2d4","g8f6","c2c4","c7c5","d4d5","e7e6","b1c3","e6d5","c4d5","d7d6","e2e4","g7g6","g1f3","f8g7","h2h3","e8g8"}},
+        {12, {"d2d4","g8f6","c2c4","c7c5","d4d5","b7b5","c4b5","a7a6","b5a6","g7g6","b1c3","c8a6","e2e4","a6f1","e1f1","d7d6"}},
 
-        // Nimzo-Indian, Queen's Indian, Catalan
-        {16, {"d2d4","g8f6","c2c4","e7e6","b1c3","f8b4","e2e3","e8g8","f1d3","d7d5","g1f3","c7c5","e1g1","b8c6"}},
-        {14, {"d2d4","g8f6","c2c4","e7e6","g1f3","d7d5","g2g3","f8e7","f1g2","e8g8","e1g1","d5c4","d1c2","a7a6"}},
-        {12, {"d2d4","g8f6","c2c4","e7e6","g1f3","b7b6","g2g3","c8a6","b2b3","f8b4","c1d2","b4e7","f1g2","c7c6"}},
+        // ---- 1. d4 sidelines: London, Trompowsky, Dutch ----
+        {16, {"d2d4","d7d5","c1f4","g8f6","e2e3","c7c5","c2c3","b8c6","b1d2","e7e6","g1f3","f8d6","f4g3","e8g8","f1d3","b7b6"}},
+        {14, {"d2d4","g8f6","c1f4","d7d5","e2e3","c7c5","g1f3","b8c6","b1d2","c8f5","d4c5","e7e6","f3d4","f8c5"}},
+        {14, {"d2d4","g8f6","c1g5","f6e4","g5f4","c7c5","f2f3","d8a5","c2c3","e4f6","d4d5","d7d6","e2e4","g7g6"}},
+        {12, {"d2d4","f7f5","g2g3","g8f6","f1g2","g7g6","g1f3","f8g7","e1g1","e8g8","c2c4","d7d6","b1c3","d8e8"}},
 
-        // King's Indian & Grunfeld Defense
-        {16, {"d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","g1f3","e8g8","f1e2","e7e5","e1g1","b8c6","d4d5","c6e7"}},
-        {14, {"d2d4","g8f6","c2c4","g7g6","b1c3","d7d5","c4d5","f6d5","e2e4","d5c3","b2c3","f8g7","g1f3","c7c5"}},
-
-        // London System, English Opening & Reti
-        {14, {"d2d4","d7d5","c1f4","g8f6","e2e3","c7c5","c2c3","b8c6","b1d2","e7e6","g1f3","f8d6","f4g3","e8g8"}},
-        {14, {"c2c4","e7e5","b1c3","g8f6","g1f3","b8c6","g2g3","f8b4","f1g2","e8g8","e1g1","e5e4","f3g5","b4c3"}},
-        {12, {"c2c4","g8f6","b1c3","e7e6","e2e4","d7d5","e4e5","d5d4","e5f6","d4c3","b2c3","d8f6","d2d4","c7c5"}},
-        {12, {"g1f3","d7d5","g2g3","g8f6","f1g2","e7e6","e1g1","f8e7","d2d3","e8g8","b1d2","c7c5","e2e4","b8c6"}}
+        // ---- 1. c4 & 1. Nf3: English (Reversed Sicilian, Four Knights, Symmetrical, Hedgehog) & Reti ----
+        {20, {"c2c4","e7e5","b1c3","g8f6","g1f3","b8c6","g2g3","d7d5","c4d5","f6d5","f1g2","d5b6","e1g1","f8e7","a2a3","e8g8"}},
+        {18, {"c2c4","e7e5","b1c3","g8f6","g1f3","b8c6","g2g3","f8b4","f1g2","e8g8","e1g1","e5e4","f3g5","b4c3","b2c3","f8e8"}},
+        {18, {"c2c4","e7e5","g2g3","g8f6","f1g2","c7c6","g1f3","e5e4","f3d4","d7d5","c4d5","d8d5","d4c2","f8c5","b1c3","d5e5"}},
+        {16, {"c2c4","c7c5","g1f3","g8f6","b1c3","b8c6","g2g3","d7d5","c4d5","f6d5","f1g2","d5c7","e1g1","e7e5","d2d3","f8e7"}},
+        {16, {"c2c4","c7c5","g1f3","g8f6","b1c3","e7e6","g2g3","b7b6","f1g2","c8b7","e1g1","f8e7","d2d4","c5d4","d1d4","d7d6"}},
+        {16, {"c2c4","g8f6","b1c3","e7e6","e2e4","d7d5","e4e5","d5d4","e5f6","d4c3","b2c3","d8f6","d2d4","c7c5","g1f3","h7h6"}},
+        {18, {"g1f3","d7d5","g2g3","g8f6","f1g2","e7e6","e1g1","f8e7","d2d3","e8g8","b1d2","c7c5","e2e4","b8c6","f1e1","b7b5"}},
+        {16, {"g1f3","d7d5","c2c4","d5d4","b2b4","f7f6","e2e3","e7e5","c4c5","a7a5","d1a4","c8d7","f1b5","b8c6"}},
+        {16, {"g1f3","g8f6","c2c4","g7g6","b1c3","d7d5","c4d5","f6d5","d1a4","c8d7","a4h4","d5c3","d2c3","f8g7"}}
     };
 
     for (const auto& line : lines) {

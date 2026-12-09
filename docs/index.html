@@ -280,7 +280,8 @@
       padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.78rem; display: flex; flex-direction: column; gap: 7px;
     }
-    .telemetry-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .telemetry-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .tb-pill { color: #4ade80 !important; }
     .metric { display: flex; flex-direction: column; }
     .metric span:first-child { color: var(--muted); font-size: 0.68rem; }
     .metric span:last-child { color: var(--text); font-weight: 700; }
@@ -362,7 +363,7 @@
   <header>
     <div class="brand">
       <h1>AegisChess</h1>
-      <span class="badge">v2.0.0 Studio</span>
+      <span class="badge">v2.4.0 Studio</span>
     </div>
     <div class="header-right">
       <select id="themeSelect" aria-label="Board theme" title="Board Theme">
@@ -436,6 +437,7 @@
           <div class="metric"><span>DEPTH</span><span id="mDepth">—</span></div>
           <div class="metric"><span>SCORE</span><span id="mScore">0.00</span></div>
           <div class="metric"><span>NPS</span><span id="mNps">—</span></div>
+          <div class="metric"><span>TIME / TB</span><span id="mTime">—</span></div>
         </div>
         <div id="pvLine" class="pv-line">PV: —</div>
         <div class="eval-graph-wrap">
@@ -454,12 +456,13 @@
           </select>
         </div>
         <div class="field">
-          <label for="timeSelect">Engine Strength</label>
+          <label for="timeSelect">Search Mode</label>
           <select id="timeSelect">
-            <option value="250">Fast (0.25s)</option>
-            <option value="750" selected>Balanced (0.75s)</option>
-            <option value="1800">Strong (1.8s)</option>
-            <option value="3500">Deep (3.5s)</option>
+            <option value="auto" selected>Auto (Smart Time)</option>
+            <option value="400">Fast (0.4s)</option>
+            <option value="1200">Balanced (1.2s)</option>
+            <option value="2500">Strong (2.5s)</option>
+            <option value="5000">Deep (5.0s)</option>
           </select>
         </div>
         <div class="field">
@@ -474,8 +477,8 @@
         <div class="field">
           <label for="bookToggleSelect">Opening Book</label>
           <select id="bookToggleSelect">
-            <option value="1" selected>GM Book: On</option>
-            <option value="0">GM Book: Off</option>
+            <option value="1" selected>Engine Book: On</option>
+            <option value="0">Engine Book: Off</option>
           </select>
         </div>
       </div>

@@ -69,6 +69,7 @@ private:
         int static_eval[MAX_PLY]{};
         Move pv_table[MAX_PLY][MAX_PLY]{};
         int pv_length[MAX_PLY]{};
+        uint64_t root_nodes[SQUARE_NB][SQUARE_NB]{};
         nnue::AccumulatorStack nnue_stack;
     };
 

@@ -461,6 +461,7 @@
   const mDepth = document.getElementById("mDepth");
   const mScore = document.getElementById("mScore");
   const mNps = document.getElementById("mNps");
+  const mTime = document.getElementById("mTime");
   const pvLine = document.getElementById("pvLine");
   const movesBox = document.getElementById("movesBox");
   const fenInput = document.getElementById("fenInput");
@@ -609,6 +610,10 @@
     if (Math.abs(cpWhite) > 25000) {
       const m = Math.max(1, Math.ceil((30000 - Math.abs(cpWhite)) / 2));
       const str = (cpWhite > 0 ? "+M" : "-M") + m;
+      evalText.textContent = str;
+      mScore.textContent = str;
+    } else if (Math.abs(cpWhite) >= 18000) {
+      const str = cpWhite > 0 ? "+TB" : "-TB";
       evalText.textContent = str;
       mScore.textContent = str;
     } else {
@@ -1007,11 +1012,20 @@
     searchId++;
     pendingPurpose = purpose;
     thinkingPill.classList.add("show");
-    const ms = purpose === "analyze" ? 1400 : parseInt(timeSelect.value, 10);
+    const s = curState();
+    const isAuto = timeSelect.value === "auto";
+    const mode = purpose === "analyze" ? "analyze" : (isAuto ? "auto" : "fixed");
+    const ms = isAuto ? 0 : parseInt(timeSelect.value, 10);
+    const activeClockMs = (activeTab === "play" && clockBaseSec > 0)
+      ? (s.turn === "w" ? whiteMs : blackMs)
+      : 0;
     worker.postMessage({
       id: searchId,
-      fen: toFEN(curState()),
+      fen: toFEN(s),
+      mode,
       movetime: ms,
+      clockMs: activeClockMs,
+      incMs: clockIncSec * 1000,
       useBook: purpose === "play" && bookToggleSelect.value === "1"
     });
   }
@@ -1028,6 +1042,8 @@
       if (evalVisible()) {
         mDepth.textContent = msg.depth;
         mNps.textContent = msg.nps >= 1000 ? (msg.nps / 1000).toFixed(1) + "k" : msg.nps;
+        mTime.textContent = msg.tb ? `TB:${msg.tb}` : `${(msg.ms / 1000).toFixed(2)}s`;
+        mTime.classList.toggle("tb-pill", Boolean(msg.tb));
         updateEvalUI(cpW);
         renderEvalGraph();
         if (msg.pv && msg.pv.length) {
@@ -1049,6 +1065,11 @@
         if (msg.book) {
           mDepth.textContent = "Book";
           mNps.textContent = "—";
+          mTime.textContent = "0.00s";
+          mTime.classList.remove("tb-pill");
+        } else {
+          mTime.textContent = msg.tb ? `TB:${msg.tb}` : `${(msg.ms / 1000).toFixed(2)}s`;
+          mTime.classList.toggle("tb-pill", Boolean(msg.tb));
         }
         updateEvalUI(cpW);
         renderEvalGraph();
@@ -1130,6 +1151,8 @@
     userMarks.clear();
     mDepth.textContent = "—";
     mNps.textContent = "—";
+    mTime.textContent = "—";
+    mTime.classList.remove("tb-pill");
     pvLine.textContent = "PV: —";
     updateEvalUI(0);
     if (activeTab === "play") flipped = (playMode === "b");
