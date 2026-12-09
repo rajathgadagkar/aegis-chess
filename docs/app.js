@@ -994,11 +994,26 @@
     else if (m.cap) playSound("capture");
     else playSound("move");
 
+    // Clear any in-progress premove selection once it is human's turn or non-play mode
+    if (activeTab !== "play" || curState().turn === playMode) {
+      premoveSel = -1;
+      premoveTargets = [];
+    }
+
     render();
     startClockIfNeeded();
 
+    if (gameOver) {
+      if (pendingPurpose !== null) cancelSearch();
+      if (premove || premoveSel >= 0) {
+        clearPremove();
+        render();
+      }
+      return;
+    }
+
     // Execute queued premove immediately if it is now human's turn
-    if (premove && !gameOver && activeTab === "play" && curState().turn === playMode) {
+    if (premove && activeTab === "play" && curState().turn === playMode) {
       const pm = premove;
       clearPremove();
       const legalNow = generateMoves(curState());
@@ -1008,14 +1023,11 @@
         return;
       }
       render();
-    } else if (gameOver && premove) {
-      clearPremove();
-      render();
     }
 
     if (activeTab === "analysis") {
-      if (!gameOver) startEngineSearch("analyze");
-    } else if (!gameOver && (playMode === "ai" || curState().turn !== playMode)) {
+      startEngineSearch("analyze");
+    } else if (playMode === "ai" || curState().turn !== playMode) {
       startEngineSearch("play");
     }
   }
@@ -1052,7 +1064,15 @@
 
   // ---- Drag-and-Drop, Click-to-Move & Right-Click Annotations ----
   let dragFrom = -1, dragGhost = null, didDrag = false, downX = 0, downY = 0;
+  let dragWasPremoveSel = false;
   let rightDownSq = -1;
+
+  function cleanupDrag() {
+    dragFrom = -1;
+    didDrag = false;
+    dragWasPremoveSel = false;
+    if (dragGhost) { dragGhost.remove(); dragGhost = null; }
+  }
 
   function sqFromPoint(clientX, clientY) {
     const rect = boardStage.getBoundingClientRect();
@@ -1094,6 +1114,7 @@
       const s = curState();
       const p = s.board[sq];
       if (p && colorOf(p) === playMode) {
+        dragWasPremoveSel = (sq === premoveSel);
         premove = null;
         premoveSel = sq;
         premoveTargets = getPremoveTargets(s, sq, playMode);
@@ -1124,6 +1145,7 @@
       render();
       dragFrom = sq;
       didDrag = false;
+      dragWasPremoveSel = false;
       downX = e.clientX;
       downY = e.clientY;
     } else {
@@ -1173,27 +1195,48 @@
 
     if (dragFrom < 0) return;
     const from = dragFrom;
-    dragFrom = -1;
-    if (dragGhost) { dragGhost.remove(); dragGhost = null; }
-    if (didDrag) {
-      const to = sqFromPoint(e.clientX, e.clientY);
-      if (to >= 0 && to !== from) {
-        if (canPremove()) queuePremove(from, to);
-        else tryMoveTo(to);
+    const wasDrag = didDrag;
+    const wasPremoveToggle = dragWasPremoveSel;
+    cleanupDrag();
+    const to = sqFromPoint(e.clientX, e.clientY);
+    if (wasDrag) {
+      if (canPremove()) {
+        if (to < 0 || to === from || !queuePremove(from, to)) {
+          clearPremove();
+          render();
+        }
+      } else if (canHumanMove()) {
+        if (to >= 0 && to !== from) {
+          if (!tryMoveTo(to)) {
+            // Handle drag started during opponent's turn when opponent replied mid-drag
+            const matches = generateMoves(curState()).filter(m => m.from === from && m.to === to);
+            if (matches.length > 1 && matches[0].promo) {
+              openPromoPicker(matches);
+            } else if (matches.length === 1) {
+              commitMove(matches[0]);
+            }
+          }
+        }
       }
+    } else if (wasPremoveToggle && canPremove()) {
+      clearPremove();
+      render();
     }
   });
 
+  window.addEventListener("pointercancel", cleanupDrag);
+  window.addEventListener("blur", cleanupDrag);
+
   // ---- Web Worker Engine Bridge ----
   function cancelSearch() {
-    const wasAnalyzing = pendingPurpose === "analyze";
+    const wasBusy = pendingPurpose !== null;
     searchId++;
     pendingPurpose = null;
     latestBestMove = null;
     thinkingPill.classList.remove("show");
     moveNowBtn.classList.add("hidden");
     if (worker) {
-      if (wasAnalyzing) {
+      if (wasBusy) {
         worker.terminate();
         worker = spawnWorker();
       } else {
@@ -1203,6 +1246,9 @@
   }
 
   function startEngineSearch(purpose) {
+    if (pendingPurpose !== null) {
+      cancelSearch();
+    }
     if (!worker) worker = spawnWorker();
     searchId++;
     pendingPurpose = purpose;
@@ -1438,6 +1484,8 @@
     syncVisibility();
     if (showEvalInPlay && activeTab === "play" && !gameOver && pendingPurpose !== "play") {
       startEngineSearch("analyze");
+    } else if (!showEvalInPlay && pendingPurpose === "analyze") {
+      cancelSearch();
     }
   });
 
