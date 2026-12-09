@@ -17,7 +17,9 @@ UCIEngine::UCIEngine() {
     zobrist::init();
     board_.set_fen(Board::STARTPOS_FEN);
     book_.init();
-    nnue::load_network("networks/aegis-v1.nnue");
+    if (nnue::load_network("networks/aegis-v1.nnue")) {
+        nnue::set_enabled(true);
+    }
 }
 
 bool UCIEngine::apply_uci_move(const std::string& move_str) {
@@ -202,7 +204,7 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "id author " << ENGINE_AUTHOR << "\n"
                   << "option name Hash type spin default 32 min 1 max 1024\n"
                   << "option name Threads type spin default 1 min 1 max 64\n"
-                  << "option name UseNNUE type check default false\n"
+                  << "option name UseNNUE type check default true\n"
                   << "option name EvalFile type string default networks/aegis-v1.nnue\n"
                   << "option name OwnBook type check default true\n"
                   << "option name BookBestMove type check default false\n"

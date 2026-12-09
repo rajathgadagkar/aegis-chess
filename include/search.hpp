@@ -54,6 +54,7 @@ private:
         Move killers[MAX_PLY][2]{};
         int16_t history[COLOR_NB][SQUARE_NB][SQUARE_NB]{};
         int16_t piece_history[PIECE_NB][SQUARE_NB]{};
+        int16_t conthist[PIECE_NB][SQUARE_NB][PIECE_NB][SQUARE_NB]{};
         int16_t cap_history[PIECE_NB][SQUARE_NB][PIECE_TYPE_NB]{};
         static constexpr size_t CORR_SIZE = 16384;
         static constexpr size_t NP_CORR_SIZE = 8192;
@@ -92,7 +93,7 @@ private:
     void update_cap_history(Worker& w, const Board& board, Move m, int bonus);
     int get_quiet_history(const Worker& w, const Board& board, Move m, int ply) const;
 
-    int negamax(Worker& w, Board& board, int depth, int alpha, int beta, int ply, bool allow_null);
+    int negamax(Worker& w, Board& board, int depth, int alpha, int beta, int ply, bool allow_null, bool cut_node);
     int quiescence(Worker& w, Board& board, int alpha, int beta, int ply);
     int score_move(const Worker& w, const Board& board, Move m, Move tt_move, int ply) const;
     void pick_best_move(Move* moves, int* scores, int count, int idx) const;
