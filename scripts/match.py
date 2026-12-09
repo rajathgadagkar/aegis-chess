@@ -21,7 +21,7 @@ OPENINGS = [
 
 
 class UCIEngineProc:
-    def __init__(self, path):
+    def __init__(self, path, options=None):
         self.proc = subprocess.Popen(
             [path],
             stdin=subprocess.PIPE,
@@ -32,6 +32,10 @@ class UCIEngineProc:
         )
         self.send("uci")
         self.wait_for("uciok")
+        for opt in (options or []):
+            if "=" in opt:
+                k, v = opt.split("=", 1)
+                self.send(f"setoption name {k} value {v}")
         self.send("isready")
         self.wait_for("readyok")
 
@@ -130,10 +134,12 @@ def main():
     parser.add_argument("engine_b", help="Path to baseline engine binary")
     parser.add_argument("--games", type=int, default=20, help="Total games (even number)")
     parser.add_argument("--movetime", type=int, default=80, help="Time per move in ms")
+    parser.add_argument("--opt-a", action="append", default=[], help="UCI option for engine A (Name=Value)")
+    parser.add_argument("--opt-b", action="append", default=[], help="UCI option for engine B (Name=Value)")
     args = parser.parse_args()
 
-    ea = UCIEngineProc(args.engine_a)
-    eb = UCIEngineProc(args.engine_b)
+    ea = UCIEngineProc(args.engine_a, args.opt_a)
+    eb = UCIEngineProc(args.engine_b, args.opt_b)
 
     wins = draws = losses = 0
     pairs = max(1, args.games // 2)

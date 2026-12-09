@@ -2,8 +2,10 @@
 #include "board.hpp"
 #include "eval.hpp"
 #include "movegen.hpp"
+#include "nnue.hpp"
 #include "search.hpp"
 #include "zobrist.hpp"
+#include <cstdio>
 #include <cassert>
 #include <cstdint>
 #include <iostream>
@@ -158,6 +160,70 @@ void test_see() {
     }
 }
 
+void test_nnue() {
+    // Deterministic synthetic network to verify incremental math, symmetry, and binary I/O
+    nnue::Network net;
+    uint64_t seed = 0x123456789ABCDEF0ULL;
+    auto next_i16 = [&](int range) -> int16_t {
+        seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+        int v = static_cast<int>((seed >> 33) % static_cast<uint64_t>(2 * range + 1)) - range;
+        return static_cast<int16_t>(v);
+    };
+    for (int i = 0; i < nnue::INPUT_SIZE * nnue::HIDDEN_SIZE; ++i) net.ft_weights[i] = next_i16(60);
+    for (int i = 0; i < nnue::HIDDEN_SIZE; ++i) net.ft_biases[i] = next_i16(40);
+    for (int i = 0; i < 2 * nnue::HIDDEN_SIZE; ++i) net.out_weights[i] = next_i16(40);
+    net.out_bias = 17;
+    net.loaded = true;
+
+    // 1. Incremental accumulator exact equivalence across castling, captures, promotions, EP
+    const std::vector<std::string> fens = {
+        "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+        "rnbqkbnr/ppp1pppp/8/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 2"
+    };
+    bool inc_ok = true;
+    nnue::AccumulatorStack stack;
+    for (const auto& fen : fens) {
+        Board b;
+        b.set_fen(fen);
+        stack.refresh(b, 0, net);
+        MoveList legal;
+        generate_legal(b, legal, false);
+        for (int i = 0; i < legal.size(); ++i) {
+            stack.push_move(b, legal[i], 0, net);
+            UndoState u;
+            b.make_move(legal[i], u);
+            int inc_eval = stack.evaluate(b.side(), 1, net);
+            int dir_eval = nnue::evaluate_direct(b, net);
+            if (inc_eval != dir_eval) inc_ok = false;
+            b.unmake_move(legal[i], u);
+        }
+    }
+    check(inc_ok, "NNUE: Incremental accumulator matches full refresh on all legal moves");
+
+    // 2. Exact perspective color symmetry (mirrored position must yield identical STM eval)
+    {
+        Board w_pos, b_pos;
+        w_pos.set_fen("r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4");
+        b_pos.set_fen("rnbqk2r/pppp1ppp/5n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQK2R b KQkq - 4 4");
+        int ew = nnue::evaluate_direct(w_pos, net);
+        int eb = nnue::evaluate_direct(b_pos, net);
+        check(ew == eb, "NNUE: Perspective symmetry on vertically mirrored position");
+    }
+
+    // 3. Binary AEGISNN1 save/load round-trip
+    {
+        const std::string tmp_path = "/tmp/aegis_test_net.nnue";
+        bool saved = nnue::save_network(tmp_path, net);
+        bool loaded = saved && nnue::load_network(tmp_path);
+        Board sp;
+        sp.set_fen(Board::STARTPOS_FEN);
+        bool match = loaded && (nnue::evaluate_direct(sp, net) == nnue::evaluate_direct(sp));
+        std::remove(tmp_path.c_str());
+        check(match, "NNUE: Binary AEGISNN1 save/load round-trip matches exact eval");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -168,6 +234,7 @@ int main() {
     test_fen_and_zobrist();
     test_perft_suite();
     test_see();
+    test_nnue();
     test_tactics();
 
     std::cout << "\nSummary: " << g_passed << " passed, " << g_failed << " failed.\n";

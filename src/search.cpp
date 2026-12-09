@@ -86,6 +86,13 @@ void Searcher::check_time(Worker& w) {
     }
 }
 
+int Searcher::eval_node(const Worker& w, const Board& board, int ply) {
+    if (w.use_nnue) {
+        return w.nnue_stack.evaluate(board.side(), ply);
+    }
+    return evaluate(board);
+}
+
 void Searcher::update_stat(int16_t& entry, int bonus) {
     int clamped = std::clamp(bonus, -HISTORY_MAX, HISTORY_MAX);
     int cur = entry;
@@ -170,7 +177,7 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) 
     if ((local_nodes & 2047) == 0) check_time(w);
     if (stop_.load(std::memory_order_relaxed)) return 0;
 
-    if (ply >= MAX_PLY - 1) return evaluate(board);
+    if (ply >= MAX_PLY - 1) return eval_node(w, board, ply);
 
     int orig_alpha = alpha;
     bool is_pv = (beta - alpha > 1);
@@ -187,7 +194,7 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) 
         }
     }
 
-    int stand_pat = evaluate(board);
+    int stand_pat = eval_node(w, board, ply);
     if (stand_pat >= beta) return beta;
     if (stand_pat > alpha) alpha = stand_pat;
 
@@ -222,6 +229,7 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) 
         }
 
         UndoState undo;
+        if (w.use_nnue) w.nnue_stack.push_move(board, m, ply);
         board.make_move(m, undo);
         if (board.in_check(us)) {
             board.unmake_move(m, undo);
@@ -268,7 +276,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         if (alpha >= beta) return alpha;
     }
 
-    if (ply >= MAX_PLY - 1) return evaluate(board);
+    if (ply >= MAX_PLY - 1) return eval_node(w, board, ply);
 
     bool in_chk = board.in_check();
     if (in_chk) ++depth;
@@ -297,7 +305,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         --depth;
     }
 
-    int raw_eval = in_chk ? -SCORE_INF : evaluate(board);
+    int raw_eval = in_chk ? -SCORE_INF : eval_node(w, board, ply);
     w.static_eval[ply] = raw_eval;
     bool improving = (!in_chk && ply >= 2 && w.static_eval[ply - 2] != -SCORE_INF &&
                       raw_eval > w.static_eval[ply - 2]);
@@ -335,6 +343,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             UndoState undo;
             w.prev_move[ply] = Move{};
             w.prev_piece[ply] = NO_PIECE;
+            if (w.use_nnue) w.nnue_stack.push_null(ply);
             board.make_null_move(undo);
             int score = -negamax(w, board, depth - 1 - R, -beta, -beta + 1, ply + 1, false);
             board.unmake_null_move(undo);
@@ -410,6 +419,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         int move_hist = is_quiet ? get_quiet_history(w, board, m, ply) : 0;
 
         UndoState undo;
+        if (w.use_nnue) w.nnue_stack.push_move(board, m, ply);
         board.make_move(m, undo);
         tt_.prefetch(board.hash());
         if (board.in_check(us)) {
@@ -522,6 +532,10 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 }
 
 SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& limits, bool is_main) {
+    w.use_nnue = nnue::is_enabled();
+    if (w.use_nnue) {
+        w.nnue_stack.refresh(board, 0);
+    }
     w.nodes.store(0, std::memory_order_relaxed);
     std::memset(w.killers, 0, sizeof(w.killers));
     std::memset(w.prev_move, 0, sizeof(w.prev_move));

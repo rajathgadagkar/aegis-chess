@@ -16,6 +16,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v1.5.0` | Incremental `pawn_hash` + **Thread-Local Pawn Hash Table**, Connected/Phalanx Pawns, Endgame Mop-Up, Opposite-Colored Bishop Scaling | `27,878` nodes (`7 ms`, `3.98M nps`) | **+46.6 Elo** (`+9 =16 -5`) |
 | `v1.6.0` | **Texel Evaluation Tuner** (`tools/texel_tuner.cpp`, Adam), **Concave Mobility Tables**, Unblocked Passed Pawns, Pawn Threats, Rook Battery, King Open-File Penalty | `23,672` nodes (`6 ms`, `3.95M nps`) | **+34.9 Elo** (`+14 =5 -11`) |
 | `v1.7.0` | **4-Way Cache-Line-Aligned TT** (`alignas(64)` buckets, 8-bit generation aging, quality replacement), **Hardware Prefetch**, **Dynamic Time Management** | `23,672` nodes (`6 ms`, `3.95M nps`) | **+46.6 Elo** (`+12 =10 -8`) |
+| `v1.8.0` | **NNUE Evaluation Foundation** (`(768 -> 128)x2 -> 1` SCReLU, incremental per-worker accumulator stack, `AEGISNN1` format, `UseNNUE` / `EvalFile` UCI options, C++17 `aegis-nnue-trainer`, starter `networks/aegis-v1.nnue`) | `23,672` HCE / `26,105` NNUE (`3.73M nps`) | Opt-in (`UseNNUE`, 0-overhead HCE default) |
 
 ## Engine Architecture
 
@@ -37,7 +38,9 @@ Every major search and evaluation milestone is tracked against its immediate pre
 - **Move Ordering**: TT move -> Winning/Equal Captures (SEE + MVV-LVA + **Capture History**) -> Promotions -> Killers -> Countermove Heuristic -> **From-To + Piece-To History Gravity with Malus** -> Losing Captures.
 
 ### Evaluation
-- Tapered middlegame/endgame evaluation interpolated across 24 game-phase units with **PeSTO** material/PST anchors and **Texel-calibrated** structural weights.
+- **Dual Evaluation Backends** (selectable via UCI `UseNNUE` & `EvalFile`):
+  - **Handcrafted Evaluation (Default)**: Tapered middlegame/endgame evaluation interpolated across 24 game-phase units with **PeSTO** material/PST anchors and **Texel-calibrated** structural weights.
+  - **Perspective NNUE (`(768 -> 128)x2 -> 1` SCReLU)**: Quantized `int16`/`int32` (`QA=255, QB=64`) dual-perspective neural network with per-worker incremental accumulator stack (`3.73M nps`), portable `AEGISNN1` binary format (`networks/aegis-v1.nnue`, ~193 KB), and a built-in multi-threaded C++17 trainer (`tools/nnue_trainer.cpp`).
 - **Thread-Local Pawn Hash Table** (16,384 entries per worker, zero lock contention) caching pawn PSTs, **connected/phalanx pawns**, **passed pawns**, **isolated** and **doubled** pawn penalties, and pawn attack bitboards.
 - **Non-linear Concave Mobility Tables** for Knights, Bishops, Rooks, and Queens over enemy-pawn-filtered safe squares.
 - Positional & endgame terms: **unblocked passed pawn** bonus, **pawn threats** on enemy minor pieces, **rook battery** (doubled rooks), **king open / semi-open file** penalties (when enemy majors are present), quadratic **king-zone attack safety**, **knight outposts**, **rooks on the 7th rank**, endgame king proximity to passed pawns, **endgame mop-up** evaluation, **opposite-colored bishop** drawishness scaling, **bishop pair**, **open / semi-open rook files**, **king pawn shield**, and side-to-move tempo.
@@ -50,6 +53,7 @@ make
 make test
 make bench
 make tuner
+make nnue-trainer
 ```
 
 ### CMake
@@ -65,6 +69,8 @@ ctest --test-dir build --output-on-failure
 | :--- | :---: | :---: | :---: | :--- |
 | `Hash` | `spin` | `32` | `1 - 1024` | Transposition table size in MB |
 | `Threads` | `spin` | `1` | `1 - 64` | Number of Lazy SMP search threads |
+| `UseNNUE` | `check` | `false` | `true / false` | Enable `(768 -> 128)x2 -> 1` NNUE evaluation |
+| `EvalFile` | `string` | `networks/aegis-v1.nnue` | file path | Path to an `AEGISNN1` quantized NNUE network |
 
 AegisChess works with **En Croissant**, **CuteChess**, **BanksiaGUI**, **Arena**, and Lichess bot bridges. Interactive debugging commands `d` (ASCII board + FEN + static eval), `go perft <depth>`, and `bench` are also supported on stdin.
 
@@ -87,12 +93,16 @@ Run SPRT matches against a baseline binary using `fastchess` or `cutechess-cli` 
 python3 scripts/match.py ./aegis-chess /path/to/baseline-binary --games 30 --movetime 50
 ```
 
-Run the built-in multi-threaded **Texel Evaluation Tuner** (generates quiet self-play positions or loads an EPD/FEN dataset and optimizes weights via Adam):
+Run the built-in multi-threaded **Texel Evaluation Tuner** or **NNUE Trainer** (both support self-play data generation or loading external EPD datasets):
 
 ```bash
 make tuner
 ./aegis-tuner --games 1200 --depth 6 --epochs 1000
 ./aegis-tuner --load quiet-labeled.epd --epochs 1000
+
+make nnue-trainer
+./aegis-nnue-trainer --games 5000 --depth 5 --epochs 35 --out networks/aegis-v1.nnue
+./aegis-nnue-trainer --load massive-dataset.epd --epochs 40 --out networks/aegis-v2.nnue
 ```
 
 ## Web Playground & Analysis Studio
@@ -112,8 +122,9 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] Play & Analysis Studio on GitHub Pages with opt-in live evaluation
 - [x] Texel evaluation tuner (`tools/texel_tuner.cpp`, Adam) & concave mobility / structural eval tuning
 - [x] 4-way cache-line-aligned generation-aware TT, hardware prefetch & dynamic time management
+- [x] NNUE evaluation foundation (`(768 -> 128)x2 -> 1` SCReLU, incremental accumulators, C++17 trainer & `networks/aegis-v1.nnue`)
+- [ ] Large-scale NNUE training (5M+ positions / Bullet) to surpass HCE as default eval
 - [ ] Polyglot opening book support & Syzygy endgame tablebases
-- [ ] NNUE evaluation (`(768 -> 256)x2 -> 1` trained via Bullet)
 
 ## License
 

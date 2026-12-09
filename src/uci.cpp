@@ -2,6 +2,7 @@
 #include "bitboard.hpp"
 #include "eval.hpp"
 #include "movegen.hpp"
+#include "nnue.hpp"
 #include "zobrist.hpp"
 #include <algorithm>
 #include <chrono>
@@ -15,6 +16,7 @@ UCIEngine::UCIEngine() {
     attacks::init();
     zobrist::init();
     board_.set_fen(Board::STARTPOS_FEN);
+    nnue::load_network("networks/aegis-v1.nnue");
 }
 
 bool UCIEngine::apply_uci_move(const std::string& move_str) {
@@ -107,11 +109,21 @@ void UCIEngine::handle_go(const std::string& args) {
 void UCIEngine::handle_setoption(const std::string& args) {
     std::istringstream iss(args);
     std::string token, name, value;
+    bool reading_name = false;
+    bool reading_value = false;
     while (iss >> token) {
         if (token == "name") {
-            iss >> name;
+            reading_name = true;
+            reading_value = false;
         } else if (token == "value") {
-            iss >> value;
+            reading_name = false;
+            reading_value = true;
+        } else if (reading_name) {
+            if (!name.empty()) name += ' ';
+            name += token;
+        } else if (reading_value) {
+            if (!value.empty()) value += ' ';
+            value += token;
         }
     }
     if (name == "Hash" && !value.empty()) {
@@ -120,6 +132,16 @@ void UCIEngine::handle_setoption(const std::string& args) {
     } else if (name == "Threads" && !value.empty()) {
         int t = std::clamp(std::stoi(value), 1, 64);
         searcher_.set_threads(t);
+    } else if (name == "UseNNUE" && !value.empty()) {
+        bool en = (value == "true" || value == "True" || value == "1");
+        nnue::set_enabled(en);
+        searcher_.clear_tt();
+    } else if (name == "EvalFile" && !value.empty()) {
+        if (nnue::load_network(value)) {
+            searcher_.clear_tt();
+        } else {
+            std::cout << "info string Failed to load NNUE file: " << value << std::endl;
+        }
     }
 }
 
@@ -166,6 +188,8 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "id author " << ENGINE_AUTHOR << "\n"
                   << "option name Hash type spin default 32 min 1 max 1024\n"
                   << "option name Threads type spin default 1 min 1 max 64\n"
+                  << "option name UseNNUE type check default false\n"
+                  << "option name EvalFile type string default networks/aegis-v1.nnue\n"
                   << "uciok" << std::endl;
     } else if (cmd == "isready") {
         std::cout << "readyok" << std::endl;
@@ -181,7 +205,12 @@ void UCIEngine::handle_command(const std::string& line) {
     } else if (cmd == "stop") {
         searcher_.stop();
     } else if (cmd == "d") {
-        std::cout << board_.pretty() << "Static eval: " << evaluate(board_) << " cp\n";
+        std::cout << board_.pretty() << "Static eval (HCE): " << evaluate(board_) << " cp";
+        if (nnue::is_loaded()) {
+            std::cout << " | NNUE: " << nnue::evaluate_direct(board_) << " cp"
+                      << (nnue::is_enabled() ? " [active]" : " [loaded]");
+        }
+        std::cout << "\n";
     } else if (cmd == "bench") {
         handle_bench();
     }

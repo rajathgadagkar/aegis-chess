@@ -1,6 +1,7 @@
 #pragma once
 
 #include "board.hpp"
+#include "nnue.hpp"
 #include "tt.hpp"
 #include "types.hpp"
 #include <atomic>
@@ -48,6 +49,7 @@ public:
 private:
     struct Worker {
         int id = 0;
+        bool use_nnue = false;
         std::atomic<uint64_t> nodes{0};
         Move killers[MAX_PLY][2]{};
         int16_t history[COLOR_NB][SQUARE_NB][SQUARE_NB]{};
@@ -60,6 +62,7 @@ private:
         int static_eval[MAX_PLY]{};
         Move pv_table[MAX_PLY][MAX_PLY]{};
         int pv_length[MAX_PLY]{};
+        nnue::AccumulatorStack nnue_stack;
     };
 
     TranspositionTable tt_;
@@ -78,6 +81,7 @@ private:
     void check_time(Worker& w);
     int64_t elapsed_ms() const;
 
+    static int eval_node(const Worker& w, const Board& board, int ply);
     static void update_stat(int16_t& entry, int bonus);
     void update_quiet_histories(Worker& w, const Board& board, Move m, int ply, int bonus);
     void update_cap_history(Worker& w, const Board& board, Move m, int bonus);
