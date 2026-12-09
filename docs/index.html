@@ -206,6 +206,8 @@
     .sq.last.light { background: var(--sq-last-light); }
     .sq.last.dark  { background: var(--sq-last-dark); }
     .sq.selected { background: var(--sq-sel) !important; }
+    .sq.premove { background: rgba(235, 77, 75, 0.56) !important; }
+    .sq.premove-sel { background: rgba(235, 77, 75, 0.72) !important; }
     .sq.mark-green::after { content: ""; position: absolute; inset: 0; background: rgba(34, 197, 94, 0.48); pointer-events: none; z-index: 1; }
     .sq.mark-red::after   { content: ""; position: absolute; inset: 0; background: rgba(239, 68, 68, 0.48); pointer-events: none; z-index: 1; }
     .sq.mark-amber::after { content: ""; position: absolute; inset: 0; background: rgba(245, 158, 11, 0.48); pointer-events: none; z-index: 1; }
@@ -216,6 +218,7 @@
       z-index: 2;
     }
     .sq .hint-dot { width: 26%; height: 26%; border-radius: 50%; background: rgba(15, 23, 42, 0.28); z-index: 3; pointer-events: none; }
+    .sq .premove-dot { width: 24%; height: 24%; border-radius: 50%; background: rgba(235, 77, 75, 0.55); z-index: 3; pointer-events: none; }
     .sq .hint-ring { position: absolute; inset: 6%; border: 5px solid rgba(15, 23, 42, 0.3); border-radius: 50%; z-index: 3; pointer-events: none; }
     .coord { position: absolute; font-size: 10px; font-weight: 700; pointer-events: none; z-index: 1; }
     .sq.light .coord { color: var(--coord-light); }
@@ -468,10 +471,14 @@
         </div>
       </div>
 
-      <div id="playEvalToggleRow" class="toggle-row">
+      <div id="playEvalToggleRow" class="toggle-row" style="flex-direction:column;align-items:stretch;gap:6px;">
         <label for="showEvalToggle">
           <input id="showEvalToggle" type="checkbox" />
           Show Eval, Analysis &amp; PV during play
+        </label>
+        <label for="premoveToggle">
+          <input id="premoveToggle" type="checkbox" checked />
+          Enable Premoves (right-click or Esc to cancel)
         </label>
       </div>
 
@@ -527,6 +534,12 @@
       </div>
 
       <div id="analysisControls" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="toggle-row">
+          <label for="rule50Toggle">
+            <input id="rule50Toggle" type="checkbox" checked />
+            Enforce 50-Move Rule (uncheck for theoretical eval)
+          </label>
+        </div>
         <div class="nav-grid">
           <button id="navStartBtn" title="Start of game (Home)">|&lt;</button>
           <button id="navPrevBtn" title="Previous move (Left Arrow)">&lt;</button>

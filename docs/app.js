@@ -415,10 +415,15 @@
 
   let activeTab = "play";
   let showEvalInPlay = false;
+  let analysisRule50 = true;
+  let premoveEnabled = localStorage.getItem("aegis_premove") !== "0";
   let playMode = "w";
   let flipped = false;
   let selected = -1;
   let legalForSel = [];
+  let premove = null;           // { from, to, promo }
+  let premoveSel = -1;
+  let premoveTargets = [];
   let arrowMove = null;
   let userArrows = [];          // [{ from, to, color }]
   let userMarks = new Map();    // sq -> 'green' | 'red' | 'amber'
@@ -449,6 +454,8 @@
   const tabAnalysis = document.getElementById("tabAnalysis");
   const playEvalToggleRow = document.getElementById("playEvalToggleRow");
   const showEvalToggle = document.getElementById("showEvalToggle");
+  const premoveToggle = document.getElementById("premoveToggle");
+  const rule50Toggle = document.getElementById("rule50Toggle");
   const playControls = document.getElementById("playControls");
   const analysisControls = document.getElementById("analysisControls");
   const telemetryBox = document.getElementById("telemetryBox");
@@ -498,6 +505,7 @@
   document.documentElement.setAttribute("data-theme", savedTheme);
   themeSelect.value = savedTheme;
   soundBtn.textContent = `Sound: ${soundEnabled ? "On" : "Off"}`;
+  premoveToggle.checked = premoveEnabled;
 
   function evalVisible() {
     return activeTab === "analysis" || showEvalInPlay;
@@ -810,6 +818,8 @@
       div.dataset.sq = sq;
       if (lm && (sq === lm.from || sq === lm.to)) div.classList.add("last");
       if (sq === selected) div.classList.add("selected");
+      if (premove && (sq === premove.from || sq === premove.to)) div.classList.add("premove");
+      if (sq === premoveSel) div.classList.add("premove-sel");
       if (userMarks.has(sq)) div.classList.add("mark-" + userMarks.get(sq));
       if (inChk && sq === kSq) div.classList.add("in-check");
 
@@ -840,6 +850,10 @@
       if (target) {
         const ind = document.createElement("div");
         ind.className = target.cap ? "hint-ring" : "hint-dot";
+        div.appendChild(ind);
+      } else if (premoveTargets.includes(sq)) {
+        const ind = document.createElement("div");
+        ind.className = "premove-dot";
         div.appendChild(ind);
       }
 
@@ -880,11 +894,76 @@
     renderEvalGraph();
   }
 
+  function clearPremove() {
+    premove = null;
+    premoveSel = -1;
+    premoveTargets = [];
+  }
+
   function canHumanMove() {
     if (gameOver) return false;
     if (activeTab === "analysis") return true;
     if (!isAtLatest() || playMode === "ai" || pendingPurpose === "play") return false;
     return curState().turn === playMode;
+  }
+
+  function canPremove() {
+    return premoveEnabled && !gameOver && activeTab === "play" && isAtLatest() && playMode !== "ai" && curState().turn !== playMode;
+  }
+
+  // Chess.com-style pseudo-legal premove targets (ignores blockers so recaptures/pins can be premoved)
+  function getPremoveTargets(s, fromSq, myColor) {
+    const p = s.board[fromSq];
+    if (!p || colorOf(p) !== myColor) return [];
+    const r = fromSq >> 3, c = fromSq & 7, pt = p.toLowerCase();
+    const out = [];
+    const push = (nr, nc) => { if (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) out.push(nr * 8 + nc); };
+    if (pt === "p") {
+      const dir = myColor === "w" ? -1 : 1;
+      const startRank = myColor === "w" ? 6 : 1;
+      push(r + dir, c);
+      if (r === startRank) push(r + 2 * dir, c);
+      push(r + dir, c - 1);
+      push(r + dir, c + 1);
+    } else if (pt === "n") {
+      for (const [dr, dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) push(r + dr, c + dc);
+    } else if (pt === "k") {
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (dr || dc) push(r + dr, c + dc);
+      if (myColor === "w" && fromSq === 60) {
+        if (s.castling.K) out.push(62);
+        if (s.castling.Q) out.push(58);
+      } else if (myColor === "b" && fromSq === 4) {
+        if (s.castling.k) out.push(6);
+        if (s.castling.q) out.push(2);
+      }
+    } else {
+      const dirs = pt === "b" ? [[-1,-1],[-1,1],[1,-1],[1,1]]
+                 : pt === "r" ? [[-1,0],[1,0],[0,-1],[0,1]]
+                 : [[-1,-1],[-1,1],[1,-1],[1,1],[-1,0],[1,0],[0,-1],[0,1]];
+      for (const [dr, dc] of dirs) {
+        let nr = r + dr, nc = c + dc;
+        while (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) {
+          out.push(nr * 8 + nc);
+          nr += dr; nc += dc;
+        }
+      }
+    }
+    return out;
+  }
+
+  function queuePremove(from, to) {
+    const s = curState();
+    const p = s.board[from];
+    if (!p || colorOf(p) !== playMode) return false;
+    const targets = getPremoveTargets(s, from, playMode);
+    if (!targets.includes(to)) return false;
+    const promoRank = playMode === "w" ? 0 : 7;
+    const promo = (p.toLowerCase() === "p" && (to >> 3) === promoRank) ? "q" : undefined;
+    premove = { from, to, promo };
+    premoveSel = -1;
+    premoveTargets = [];
+    render();
+    return true;
   }
 
   function commitMove(m) {
@@ -917,6 +996,22 @@
 
     render();
     startClockIfNeeded();
+
+    // Execute queued premove immediately if it is now human's turn
+    if (premove && !gameOver && activeTab === "play" && curState().turn === playMode) {
+      const pm = premove;
+      clearPremove();
+      const legalNow = generateMoves(curState());
+      const match = legalNow.find(x => x.from === pm.from && x.to === pm.to && (!x.promo || x.promo === (pm.promo || "q")));
+      if (match) {
+        commitMove(match);
+        return;
+      }
+      render();
+    } else if (gameOver && premove) {
+      clearPremove();
+      render();
+    }
 
     if (activeTab === "analysis") {
       if (!gameOver) startEngineSearch("analyze");
@@ -976,6 +1071,11 @@
     if (sq < 0) return;
 
     if (e.button === 2) {
+      if (premove || premoveSel >= 0) {
+        clearPremove();
+        render();
+        return;
+      }
       rightDownSq = sq;
       return;
     }
@@ -984,6 +1084,29 @@
       userArrows = [];
       userMarks.clear();
       render();
+    }
+
+    if (canPremove()) {
+      if (premoveSel >= 0 && premoveTargets.includes(sq)) {
+        queuePremove(premoveSel, sq);
+        return;
+      }
+      const s = curState();
+      const p = s.board[sq];
+      if (p && colorOf(p) === playMode) {
+        premove = null;
+        premoveSel = sq;
+        premoveTargets = getPremoveTargets(s, sq, playMode);
+        render();
+        dragFrom = sq;
+        didDrag = false;
+        downX = e.clientX;
+        downY = e.clientY;
+      } else {
+        clearPremove();
+        render();
+      }
+      return;
     }
 
     if (!canHumanMove()) return;
@@ -1054,7 +1177,10 @@
     if (dragGhost) { dragGhost.remove(); dragGhost = null; }
     if (didDrag) {
       const to = sqFromPoint(e.clientX, e.clientY);
-      if (to >= 0 && to !== from) tryMoveTo(to);
+      if (to >= 0 && to !== from) {
+        if (canPremove()) queuePremove(from, to);
+        else tryMoveTo(to);
+      }
     }
   });
 
@@ -1098,7 +1224,8 @@
       movetime: ms,
       clockMs: activeClockMs,
       incMs: clockIncSec * 1000,
-      useBook: purpose === "play" && bookToggleSelect.value === "1"
+      useBook: purpose === "play" && bookToggleSelect.value === "1",
+      fiftyMoveRule: activeTab === "analysis" ? analysisRule50 : true
     });
   }
 
@@ -1169,6 +1296,7 @@
     const clamped = Math.max(0, Math.min(timeline.length - 1, ply));
     if (clamped === viewPly && activeTab !== "analysis") return;
     cancelSearch();
+    clearPremove();
     viewPly = clamped;
     selected = -1;
     legalForSel = [];
@@ -1187,6 +1315,7 @@
   function switchTab(nextTab) {
     if (activeTab === nextTab) return;
     cancelSearch();
+    clearPremove();
     stopClock();
     activeTab = nextTab;
     selected = -1;
@@ -1220,6 +1349,7 @@
 
   function resetGame(fen = START_FEN) {
     cancelSearch();
+    clearPremove();
     stopClock();
     const parsed = parseFEN(fen);
     if (!parsed) { statusText.textContent = "Invalid FEN string"; return; }
@@ -1311,6 +1441,23 @@
     }
   });
 
+  premoveToggle.addEventListener("change", () => {
+    premoveEnabled = premoveToggle.checked;
+    localStorage.setItem("aegis_premove", premoveEnabled ? "1" : "0");
+    if (!premoveEnabled && (premove || premoveSel >= 0)) {
+      clearPremove();
+      render();
+    }
+  });
+
+  rule50Toggle.addEventListener("change", () => {
+    analysisRule50 = rule50Toggle.checked;
+    if (activeTab === "analysis" && !gameOver) {
+      cancelSearch();
+      startEngineSearch("analyze");
+    }
+  });
+
   document.getElementById("newGameBtn").addEventListener("click", () => resetGame(START_FEN));
   modeSelect.addEventListener("change", () => { playMode = modeSelect.value; resetGame(START_FEN); });
   clockSelect.addEventListener("change", () => resetGame(START_FEN));
@@ -1325,6 +1472,7 @@
     else if (playMode === "b") resignedWinner = "White";
     else resignedWinner = curState().turn === "w" ? "Black" : "White";
     cancelSearch();
+    clearPremove();
     stopClock();
     render();
   });
@@ -1334,6 +1482,7 @@
     if (!reason || gameOver) return;
     drawClaimedReason = reason;
     cancelSearch();
+    clearPremove();
     stopClock();
     render();
   });
@@ -1346,6 +1495,7 @@
   document.getElementById("undoBtn").addEventListener("click", () => {
     if (viewPly === 0) return;
     cancelSearch();
+    clearPremove();
     timeoutWinner = null;
     resignedWinner = null;
     drawClaimedReason = null;
@@ -1406,6 +1556,11 @@
   window.addEventListener("keydown", (e) => {
     const tag = document.activeElement ? document.activeElement.tagName : "";
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (e.key === "Escape" && (premove || premoveSel >= 0)) {
+      clearPremove();
+      render();
+      return;
+    }
     if (e.key === "Escape" && pgnModal.classList.contains("open")) {
       pgnModal.classList.remove("open");
       return;

@@ -43,6 +43,8 @@ public:
     void set_threads(int n);
     int threads() const { return num_threads_; }
     void set_tb_probe_depth(int d) { tb_probe_depth_ = (d < 1 ? 1 : (d > 64 ? 64 : d)); }
+    void set_fifty_move_rule(bool enable) { fifty_move_rule_ = enable; }
+    bool fifty_move_rule() const { return fifty_move_rule_; }
     void stop() { stop_.store(true, std::memory_order_relaxed); }
 
     SearchResult search(Board& board, const SearchLimits& limits);
@@ -80,6 +82,7 @@ private:
     std::atomic<bool> stop_{false};
     int num_threads_ = 1;
     int tb_probe_depth_ = 1;
+    bool fifty_move_rule_ = true;
     std::vector<std::unique_ptr<Worker>> workers_;
 
     uint64_t max_nodes_ = 0;
@@ -93,7 +96,7 @@ private:
     void check_time(Worker& w);
     int64_t elapsed_ms() const;
 
-    static int eval_node(const Worker& w, const Board& board, int ply);
+    int eval_node(const Worker& w, const Board& board, int ply) const;
     static void update_stat(int16_t& entry, int bonus);
     void update_quiet_histories(Worker& w, const Board& board, Move m, int ply, int bonus);
     void update_cap_history(Worker& w, const Board& board, Move m, int bonus);

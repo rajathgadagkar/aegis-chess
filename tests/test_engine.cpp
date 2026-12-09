@@ -140,6 +140,25 @@ void test_tactics() {
         check(res.best_move.to_uci() == "d2d5",
               "Tactic: Capture hanging queen (Rxd5), got " + res.best_move.to_uci());
     }
+
+    // 6. FiftyMoveRule toggle: KQvK at halfmove 99 (no mate in 1)
+    {
+        Board b;
+        b.set_fen("7k/8/8/8/8/8/5Q2/4K3 w - - 99 60");
+        searcher.set_fifty_move_rule(true);
+        searcher.clear_tt();
+        SearchResult r_on = searcher.search(b, lim);
+
+        searcher.set_fifty_move_rule(false);
+        searcher.clear_tt();
+        SearchResult r_off = searcher.search(b, lim);
+
+        searcher.set_fifty_move_rule(true);
+        searcher.clear_tt();
+        check(r_on.score == 0 && r_off.score > 500,
+              "Search: FiftyMoveRule=true scores 0 at hmc=99, FiftyMoveRule=false scores theoretical win (" +
+                  std::to_string(r_on.score) + " vs " + std::to_string(r_off.score) + ")");
+    }
 }
 
 void test_see() {

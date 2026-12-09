@@ -178,6 +178,11 @@ void UCIEngine::handle_setoption(const std::string& args) {
         }
     } else if (name == "SyzygyProbeDepth" && !value.empty()) {
         searcher_.set_tb_probe_depth(std::clamp(std::stoi(value), 1, 64));
+    } else if (name == "FiftyMoveRule" && !value.empty()) {
+        bool en = (value == "true" || value == "True" || value == "1");
+        searcher_.set_fifty_move_rule(en);
+        tb::set_rule50(en);
+        searcher_.clear_tt();
     }
 }
 
@@ -231,6 +236,7 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name BookFile type string default <empty>\n"
                   << "option name SyzygyPath type string default <empty>\n"
                   << "option name SyzygyProbeDepth type spin default 1 min 1 max 64\n"
+                  << "option name FiftyMoveRule type check default true\n"
                   << "uciok" << std::endl;
     } else if (cmd == "isready") {
         std::cout << "readyok" << std::endl;

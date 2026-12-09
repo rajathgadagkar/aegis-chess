@@ -91,11 +91,13 @@ void Searcher::check_time(Worker& w) {
     }
 }
 
-int Searcher::eval_node(const Worker& w, const Board& board, int ply) {
+int Searcher::eval_node(const Worker& w, const Board& board, int ply) const {
     int ev = w.use_nnue ? w.nnue_stack.evaluate(board.side(), ply) : evaluate(board);
-    int hmc = board.halfmove_clock();
-    if (hmc >= 14) {
-        ev = (ev * (200 - std::min(hmc, 100))) / 200;
+    if (fifty_move_rule_) {
+        int hmc = board.halfmove_clock();
+        if (hmc >= 14) {
+            ev = (ev * (200 - std::min(hmc, 100))) / 200;
+        }
     }
     return ev;
 }
@@ -304,7 +306,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     Move excluded = w.excluded_move[ply];
 
     if (!is_root && excluded.is_null()) {
-        if (board.is_repetition() || board.is_fifty_move_draw() || board.is_insufficient_material()) {
+        if (board.is_repetition() || (fifty_move_rule_ && board.is_fifty_move_draw()) || board.is_insufficient_material()) {
             return 0;
         }
         if (depth >= tb_probe_depth_ && popcount(board.all_occ()) <= tb::max_pieces()) {

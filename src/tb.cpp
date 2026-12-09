@@ -892,6 +892,7 @@ bool load_dtz_table(SyzygyTable& t) {
 std::string g_tb_path;
 int g_loaded_tables = 0;
 int g_max_pieces = 4;
+bool g_rule50 = true;
 std::unordered_map<std::string, SyzygyTable> g_syzygy;
 std::mutex g_tb_mutex;
 
@@ -1176,6 +1177,8 @@ bool set_path(const std::string& p) {
 const std::string& path() { return g_tb_path; }
 int loaded_tables() { return g_loaded_tables; }
 int max_pieces() { return g_max_pieces; }
+void set_rule50(bool enable) { g_rule50 = enable; }
+bool rule50() { return g_rule50; }
 
 bool probe_kpk_white(Color stm, int wk, int bk, int psq) {
     if (!g_initialized) init();
@@ -1289,13 +1292,18 @@ bool probe_root_dtz(const Board& board, Move& best_move, int& score) {
         if (child_wdl == WDL_NONE) continue;
         WDL my_wdl = static_cast<WDL>(-child_wdl);
 
-        // Adjust for 50-move rule when DTZ is known
+        // Adjust for 50-move rule when DTZ is known and rule50 is enabled
         int eff_wdl = static_cast<int>(my_wdl);
         int dtz_plies = (child_dtz >= 0) ? (child_dtz + 1) : 50;
-        if (my_wdl == WDL_WIN && !zeroing && board.halfmove_clock() + dtz_plies > 100) {
-            eff_wdl = static_cast<int>(WDL_CURSED_WIN);
-        } else if (my_wdl == WDL_LOSS && !zeroing && board.halfmove_clock() + dtz_plies > 100) {
-            eff_wdl = static_cast<int>(WDL_BLESSED_LOSS);
+        if (g_rule50) {
+            if (my_wdl == WDL_WIN && !zeroing && board.halfmove_clock() + dtz_plies > 100) {
+                eff_wdl = static_cast<int>(WDL_CURSED_WIN);
+            } else if (my_wdl == WDL_LOSS && !zeroing && board.halfmove_clock() + dtz_plies > 100) {
+                eff_wdl = static_cast<int>(WDL_BLESSED_LOSS);
+            }
+        } else {
+            if (my_wdl == WDL_CURSED_WIN) eff_wdl = static_cast<int>(WDL_WIN);
+            else if (my_wdl == WDL_BLESSED_LOSS) eff_wdl = static_cast<int>(WDL_LOSS);
         }
 
         // Higher rank is better: prioritize WDL class, then zeroing/shorter DTZ for wins,
@@ -1327,7 +1335,8 @@ bool probe_root_dtz(const Board& board, Move& best_move, int& score) {
 int probe_score(const Board& board, int ply) {
     WDL wdl = probe_wdl(board);
     if (wdl == WDL_NONE) return SCORE_NONE;
-    if (wdl == WDL_DRAW || wdl == WDL_CURSED_WIN || wdl == WDL_BLESSED_LOSS) return 0;
+    if (wdl == WDL_DRAW) return 0;
+    if (g_rule50 && (wdl == WDL_CURSED_WIN || wdl == WDL_BLESSED_LOSS)) return 0;
 
     int progress = 0;
     Bitboard wp = board.piece_bb(WHITE, PAWN);
@@ -1352,7 +1361,7 @@ int probe_score(const Board& board, int ply) {
         progress = (7 - rank_of(psq)) * 40 - dist * 8 + wk_dist * 4;
     }
 
-    if (wdl == WDL_WIN) return (SCORE_TB_WIN - ply + progress);
+    if (wdl == WDL_WIN || wdl == WDL_CURSED_WIN) return (SCORE_TB_WIN - ply + progress);
     return -(SCORE_TB_WIN - ply + progress);
 }
 

@@ -599,14 +599,18 @@ function evaluate(s) {
 
   const mgP = Math.min(phase, 24), egP = 24 - mgP;
   const score = Math.trunc(((mgW - mgB) * mgP + (egW - egB) * egP) / 24);
-  return (s.turn === "w" ? score : -score) + 12;
+  let ev = (s.turn === "w" ? score : -score) + 12;
+  if (respect50MoveRule && s.halfmove >= 14) {
+    ev = Math.trunc((ev * (200 - Math.min(s.halfmove, 100))) / 200);
+  }
+  return ev;
 }
 
 const TT = new Map();
 const KILLERS = Array.from({ length: 64 }, () => [0, 0]);
 const HISTORY = [new Int32Array(4096), new Int32Array(4096)];
 const ROOT_NODES = new Float64Array(4096);
-let nodes = 0, stopTime = 0, aborted = false;
+let nodes = 0, stopTime = 0, aborted = false, respect50MoveRule = true;
 
 function moveCode(m) {
   return (m.from << 7) | m.to | (m.promo ? m.promo.charCodeAt(0) << 14 : 0);
@@ -657,7 +661,7 @@ function negamax(s, depth, alpha, beta, ply, pvOut, allowNull) {
   nodes++;
   if ((nodes & 2047) === 0 && performance.now() >= stopTime) { aborted = true; return 0; }
   const isRoot = ply === 0;
-  if (!isRoot && (s.halfmove >= 100 || isInsufficientMaterial(s))) return 0;
+  if (!isRoot && ((respect50MoveRule && s.halfmove >= 100) || isInsufficientMaterial(s))) return 0;
 
   if (!isRoot) {
     const tb = probeTB(s, ply);
@@ -768,6 +772,11 @@ self.onmessage = (e) => {
   }
 
   const { id, fen, movetime, mode, clockMs, incMs, useBook } = data;
+  const nextRule50 = data.fiftyMoveRule !== false;
+  if (nextRule50 !== respect50MoveRule) {
+    respect50MoveRule = nextRule50;
+    TT.clear();
+  }
   activeSearchId = id;
   const state = parseFEN(fen);
   const legal = generateMoves(state, false);

@@ -29,6 +29,8 @@ bool set_path(const std::string& path);
 const std::string& path();
 int loaded_tables();
 int max_pieces();
+void set_rule50(bool enable);
+bool rule50();
 
 // Probe exact WDL (built-in 2/3/4-piece + disk 3/4/5-piece Syzygy .rtbw).
 // Returns WDL from side-to-move's perspective, or WDL_NONE if not covered.
