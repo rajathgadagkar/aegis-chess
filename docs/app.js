@@ -419,6 +419,7 @@
   let userMarks = new Map();    // sq -> 'green' | 'red' | 'amber'
   let searchId = 0;
   let pendingPurpose = null;
+  let latestBestMove = null;
   let gameOver = false;
   let timeoutWinner = null;
 
@@ -456,8 +457,12 @@
   const boardStage = document.getElementById("boardStage");
   const arrowLayer = document.getElementById("arrowLayer");
   const userArrowLayer = document.getElementById("userArrowLayer");
+  const statusBanner = document.getElementById("statusBanner");
   const statusText = document.getElementById("statusText");
   const thinkingPill = document.getElementById("thinkingPill");
+  const moveNowBtn = document.getElementById("moveNowBtn");
+  const presetSelect = document.getElementById("presetSelect");
+  const copyFenBtn = document.getElementById("copyFenBtn");
   const mDepth = document.getElementById("mDepth");
   const mScore = document.getElementById("mScore");
   const mNps = document.getElementById("mNps");
@@ -757,6 +762,8 @@
     boardEl.innerHTML = "";
     const inChk = isAttacked(s.board, kingSq(s.board, s.turn), s.turn === "w" ? "b" : "w");
     const kSq = kingSq(s.board, s.turn);
+    statusBanner.classList.toggle("status-over", gameOver);
+    statusBanner.classList.toggle("status-check", !gameOver && inChk);
 
     for (let idx = 0; idx < 64; idx++) {
       const sq = flipped ? 63 - idx : idx;
@@ -802,15 +809,28 @@
       boardEl.appendChild(div);
     }
 
+    const qualityBadge = (ply) => {
+      if (!evalVisible() || ply < 1 || !timeline[ply] || !timeline[ply - 1]) return "";
+      const prevCp = timeline[ply - 1].evalCp;
+      const curCp = timeline[ply].evalCp;
+      if (prevCp == null || curCp == null) return "";
+      if (Math.abs(prevCp) > 15000 || Math.abs(curCp) > 15000) return "";
+      const isWhiteMove = (ply % 2) === 1;
+      const drop = isWhiteMove ? (prevCp - curCp) : (curCp - prevCp);
+      if (drop >= 250) return '<span class="q-blunder" title="Blunder">??</span>';
+      if (drop >= 120) return '<span class="q-mistake" title="Mistake">?</span>';
+      if (drop >= 60)  return '<span class="q-inacc" title="Inaccuracy">?!</span>';
+      return "";
+    };
     let mHtml = "";
     for (let i = 1; i < timeline.length; i += 2) {
       const num = ((i - 1) >> 1) + 1;
       const wCls = i === viewPly ? "move-ply active" : "move-ply";
       const bCls = (i + 1) === viewPly ? "move-ply active" : "move-ply";
       const bSpan = timeline[i + 1]
-        ? `<span class="${bCls}" data-ply="${i + 1}">${timeline[i + 1].san}</span>`
+        ? `<span class="${bCls}" data-ply="${i + 1}">${timeline[i + 1].san}${qualityBadge(i + 1)}</span>`
         : "<span></span>";
-      mHtml += `<div class="move-row"><span class="move-num">${num}.</span><span class="${wCls}" data-ply="${i}">${timeline[i].san}</span>${bSpan}</div>`;
+      mHtml += `<div class="move-row"><span class="move-num">${num}.</span><span class="${wCls}" data-ply="${i}">${timeline[i].san}${qualityBadge(i)}</span>${bSpan}</div>`;
     }
     movesBox.innerHTML = mHtml;
     const activeEl = movesBox.querySelector(".move-ply.active");
@@ -1005,13 +1025,17 @@
   function cancelSearch() {
     searchId++;
     pendingPurpose = null;
+    latestBestMove = null;
     thinkingPill.classList.remove("show");
+    moveNowBtn.classList.add("hidden");
   }
 
   function startEngineSearch(purpose) {
     searchId++;
     pendingPurpose = purpose;
+    latestBestMove = null;
     thinkingPill.classList.add("show");
+    moveNowBtn.classList.add("hidden");
     const s = curState();
     const isAuto = timeSelect.value === "auto";
     const mode = purpose === "analyze" ? "analyze" : (isAuto ? "auto" : "fixed");
@@ -1039,6 +1063,10 @@
     if (msg.type === "info") {
       const cpW = msg.score * whiteSign;
       timeline[viewPly].evalCp = cpW;
+      if (msg.pv && msg.pv.length) {
+        latestBestMove = msg.pv[0];
+        if (pendingPurpose === "play") moveNowBtn.classList.remove("hidden");
+      }
       if (evalVisible()) {
         mDepth.textContent = msg.depth;
         mNps.textContent = msg.nps >= 1000 ? (msg.nps / 1000).toFixed(1) + "k" : msg.nps;
@@ -1056,8 +1084,10 @@
       }
     } else if (msg.type === "done") {
       thinkingPill.classList.remove("show");
+      moveNowBtn.classList.add("hidden");
       const purpose = pendingPurpose;
       pendingPurpose = null;
+      latestBestMove = null;
       if (!msg.move) return;
       const cpW = msg.score * whiteSign;
       timeline[viewPly].evalCp = cpW;
@@ -1271,17 +1301,70 @@
     jumpToPly(ply);
   });
 
+  moveNowBtn.addEventListener("click", () => {
+    if (pendingPurpose === "play" && latestBestMove) {
+      const m = latestBestMove;
+      cancelSearch();
+      commitMove(m);
+    }
+  });
+
+  presetSelect.addEventListener("change", () => {
+    if (presetSelect.value) {
+      resetGame(presetSelect.value);
+      presetSelect.value = "";
+    }
+  });
+
+  copyFenBtn.addEventListener("click", () => {
+    if (navigator.clipboard) navigator.clipboard.writeText(fenInput.value.trim());
+    statusText.textContent = "FEN copied to clipboard";
+  });
+
   window.addEventListener("keydown", (e) => {
-    if (document.activeElement === fenInput || document.activeElement === pgnInput) return;
+    const tag = document.activeElement ? document.activeElement.tagName : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     if (e.key === "Escape" && pgnModal.classList.contains("open")) {
       pgnModal.classList.remove("open");
       return;
     }
-    if (activeTab === "analysis") {
-      if (e.key === "ArrowLeft") { e.preventDefault(); jumpToPly(viewPly - 1); }
-      else if (e.key === "ArrowRight") { e.preventDefault(); jumpToPly(viewPly + 1); }
-      else if (e.key === "Home") { e.preventDefault(); jumpToPly(0); }
-      else if (e.key === "End") { e.preventDefault(); jumpToPly(timeline.length - 1); }
+    if (e.key === "Escape" && promoModal.classList.contains("open")) {
+      promoModal.classList.remove("open");
+      return;
+    }
+    const hasMod = e.ctrlKey || e.metaKey || e.altKey;
+    if ((e.key === "z" || e.key === "Z") && !e.altKey) {
+      e.preventDefault();
+      document.getElementById("undoBtn").click();
+      return;
+    }
+    if (hasMod) return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      if (activeTab !== "analysis" && timeline.length > 1) switchTab("analysis");
+      jumpToPly(viewPly - 1);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      if (activeTab !== "analysis" && timeline.length > 1) switchTab("analysis");
+      jumpToPly(viewPly + 1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      if (activeTab !== "analysis" && timeline.length > 1) switchTab("analysis");
+      jumpToPly(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      if (activeTab !== "analysis" && timeline.length > 1) switchTab("analysis");
+      jumpToPly(timeline.length - 1);
+    } else if (e.key === "f" || e.key === "F") {
+      e.preventDefault();
+      flipped = !flipped;
+      render();
+    } else if (e.key === "n" || e.key === "N") {
+      e.preventDefault();
+      resetGame(START_FEN);
+    } else if ((e.key === "h" || e.key === "H") && evalVisible() && !gameOver && pendingPurpose !== "play") {
+      e.preventDefault();
+      startEngineSearch("hint");
     }
   });
 

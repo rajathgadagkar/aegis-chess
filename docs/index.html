@@ -258,9 +258,30 @@
       padding: 9px 12px; border-radius: 8px; background: var(--surface);
       border: 1px solid var(--border); font-weight: 600; font-size: 0.88rem;
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      transition: border-color 0.2s, background 0.2s;
     }
+    .status-banner.status-check { border-color: #f59e0b; background: rgba(245, 158, 11, 0.12); }
+    .status-banner.status-over { border-color: #38bdf8; background: rgba(56, 189, 248, 0.14); }
+    .status-actions { display: flex; align-items: center; gap: 6px; }
     .thinking-pill { font-size: 0.72rem; color: var(--accent); display: none; white-space: nowrap; }
     .thinking-pill.show { display: inline; }
+    .move-now-btn {
+      padding: 3px 8px; font-size: 0.72rem; border-radius: 5px;
+      background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.45); color: var(--accent);
+    }
+    .q-blunder { color: #f87171; font-weight: 700; margin-left: 2px; font-size: 0.74rem; }
+    .q-mistake { color: #fb923c; font-weight: 700; margin-left: 2px; font-size: 0.74rem; }
+    .q-inacc   { color: #facc15; font-weight: 700; margin-left: 2px; font-size: 0.74rem; }
+    .preset-row { display: flex; gap: 6px; align-items: center; }
+    .preset-row select { flex: 1; }
+    .shortcut-bar {
+      font-size: 0.7rem; color: var(--muted); text-align: center;
+      padding-top: 2px; letter-spacing: 0.01em;
+    }
+    .shortcut-bar kbd {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 4px;
+      padding: 1px 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.67rem; color: var(--text);
+    }
 
     .toggle-row {
       display: flex;
@@ -362,8 +383,8 @@
 <body>
   <header>
     <div class="brand">
-      <h1>AegisChess</h1>
-      <span class="badge">v2.4.0 Studio</span>
+      <h1 style="background:linear-gradient(90deg,#f8fafc,#38bdf8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">AegisChess</h1>
+      <span class="badge">v2.6.0 Studio</span>
     </div>
     <div class="header-right">
       <select id="themeSelect" aria-label="Board theme" title="Board Theme">
@@ -420,9 +441,12 @@
     </section>
 
     <aside class="sidebar">
-      <div class="status-banner">
+      <div id="statusBanner" class="status-banner">
         <span id="statusText">White to move</span>
-        <span id="thinkingPill" class="thinking-pill">Searching...</span>
+        <div class="status-actions">
+          <span id="thinkingPill" class="thinking-pill">Searching...</span>
+          <button id="moveNowBtn" class="move-now-btn hidden" title="Play current best move immediately">Move Now</button>
+        </div>
       </div>
 
       <div id="playEvalToggleRow" class="toggle-row">
@@ -483,11 +507,24 @@
         </div>
       </div>
 
-      <div id="analysisControls" class="nav-grid hidden">
-        <button id="navStartBtn" title="Start of game">|&lt;</button>
-        <button id="navPrevBtn" title="Previous move (Left Arrow)">&lt;</button>
-        <button id="navNextBtn" title="Next move (Right Arrow)">&gt;</button>
-        <button id="navEndBtn" title="Latest move">&gt;|</button>
+      <div id="analysisControls" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="nav-grid">
+          <button id="navStartBtn" title="Start of game (Home)">|&lt;</button>
+          <button id="navPrevBtn" title="Previous move (Left Arrow)">&lt;</button>
+          <button id="navNextBtn" title="Next move (Right Arrow)">&gt;</button>
+          <button id="navEndBtn" title="Latest move (End)">&gt;|</button>
+        </div>
+        <div class="preset-row">
+          <select id="presetSelect" aria-label="Test position presets">
+            <option value="">Load Test Position...</option>
+            <option value="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1">Starting Position</option>
+            <option value="4k3/8/4K3/4P3/8/8/8/8 w - - 0 1">KPK Exact Win (Tablebase)</option>
+            <option value="7k/7P/8/8/2B5/8/8/4K3 w - - 0 1">KBPK Wrong-Bishop Draw (Tablebase)</option>
+            <option value="3r2k1/5ppp/8/8/8/8/5PPP/3QR1K1 w - - 0 1">Back-Rank Mate in 2 (Qd8+)</option>
+            <option value="r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1">Kiwipete Tactical Suite</option>
+            <option value="rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 0 6">Sicilian Najdorf</option>
+          </select>
+        </div>
       </div>
 
       <div class="btn-grid">
@@ -504,8 +541,10 @@
 
       <div class="fen-row">
         <input id="fenInput" type="text" spellcheck="false" aria-label="FEN string" />
-        <button id="loadFenBtn">Load FEN</button>
+        <button id="copyFenBtn" title="Copy current FEN">Copy</button>
+        <button id="loadFenBtn">Load</button>
       </div>
+      <div class="shortcut-bar"><kbd>←</kbd><kbd>→</kbd> Step · <kbd>F</kbd> Flip · <kbd>Z</kbd> Undo · <kbd>N</kbd> New</div>
     </aside>
   </main>
 

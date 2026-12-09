@@ -92,10 +92,12 @@ void Searcher::check_time(Worker& w) {
 }
 
 int Searcher::eval_node(const Worker& w, const Board& board, int ply) {
-    if (w.use_nnue) {
-        return w.nnue_stack.evaluate(board.side(), ply);
+    int ev = w.use_nnue ? w.nnue_stack.evaluate(board.side(), ply) : evaluate(board);
+    int hmc = board.halfmove_clock();
+    if (hmc >= 14) {
+        ev = (ev * (200 - std::min(hmc, 100))) / 200;
     }
-    return evaluate(board);
+    return ev;
 }
 
 void Searcher::update_stat(int16_t& entry, int bonus) {
@@ -387,7 +389,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             }
         }
 
-        // Null-move pruning
+        // Null-move pruning with high-depth verification against zugzwang
         if (allow_null && !is_pv && !in_chk && depth >= 3 &&
             eval >= beta && board.has_non_pawn_material(board.side())) {
             int R = 3 + depth / 3 + std::min((eval - beta) / 200, 3);
@@ -400,7 +402,12 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             board.unmake_null_move(undo);
 
             if (stop_.load(std::memory_order_relaxed)) return 0;
-            if (score >= beta && score < SCORE_MATE_IN_MAX) return beta;
+            if (score >= beta && score < SCORE_MATE_IN_MAX) {
+                if (depth < 12) return beta;
+                int ver = negamax(w, board, depth - 1 - R, beta - 1, beta, ply, false, cut_node);
+                if (stop_.load(std::memory_order_relaxed)) return 0;
+                if (ver >= beta) return beta;
+            }
         }
 
         // ProbCut: shallow reduced search on good captures to prune high-confidence fail-highs
@@ -479,7 +486,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
         int move_hist = is_quiet ? (scores[i] < 500000 ? scores[i] : get_quiet_history(w, board, m, ply)) : 0;
 
-        // Main-search LMP, History & SEE pruning
+        // Main-search LMP, History, Capture-History & SEE pruning
         if (!is_root && !is_pv && !in_chk && excluded.is_null() &&
             best_score > -SCORE_MATE_IN_MAX && depth <= 6 && legal_moves > 0) {
             if (is_quiet && depth <= 4 && legal_moves >= lmp_limit) {
@@ -487,6 +494,15 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             }
             if (is_quiet && depth <= 2 && legal_moves >= 4 && move_hist < -4000 * depth) {
                 continue;
+            }
+            if (m.is_capture() && !m.is_promotion() && depth <= 4) {
+                Piece mp = board.piece_on(m.from());
+                PieceType vic = m.is_ep() ? PAWN : type_of(board.piece_on(m.to()));
+                if (mp != NO_PIECE && vic < PIECE_TYPE_NB &&
+                    w.cap_history[mp][m.to()][vic] < -3500 * depth &&
+                    !board.see_ge(m, 0)) {
+                    continue;
+                }
             }
             int see_thresh = is_quiet ? (-50 * depth * depth) : (-85 * depth);
             if (!m.is_promotion() && !board.see_ge(m, see_thresh)) {
@@ -577,7 +593,8 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             score = -negamax(w, board, new_depth - reduction, -alpha - 1, -alpha, ply + 1, true, true);
             if (score > alpha && reduction > 0) {
                 bool do_deeper = (score >= best_score + 60 + 2 * new_depth);
-                int re_depth = new_depth + (do_deeper ? 1 : 0);
+                bool do_shallower = (score < best_score + new_depth);
+                int re_depth = new_depth + (do_deeper ? 1 : 0) - (do_shallower ? 1 : 0);
                 score = -negamax(w, board, re_depth, -alpha - 1, -alpha, ply + 1, true, !cut_node);
             }
             if (score > alpha && score < beta) {
@@ -607,7 +624,8 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                 }
 
                 if (alpha >= beta) {
-                    int bonus = std::min(depth * depth * 16, 2048);
+                    int h_depth = depth + (static_ev <= orig_alpha ? 1 : 0);
+                    int bonus = std::min(h_depth * h_depth * 16, 2048);
                     if (is_quiet) {
                         if (w.killers[ply][0] != m) {
                             w.killers[ply][1] = w.killers[ply][0];
@@ -717,17 +735,21 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
             beta  = std::min( SCORE_INF, prev_score + delta);
         }
 
+        int asp_depth = search_depth;
         while (true) {
-            score = negamax(w, board, search_depth, alpha, beta, 0, true, false);
+            score = negamax(w, board, asp_depth, alpha, beta, 0, true, false);
             if (stop_.load(std::memory_order_relaxed) && depth > 1) {
                 break;
             }
             if (score <= alpha) {
+                beta = (alpha + beta) / 2;
                 alpha = std::max(-SCORE_INF, score - delta);
+                asp_depth = search_depth;
                 delta *= 2;
                 if (delta > 1000) alpha = -SCORE_INF;
             } else if (score >= beta) {
                 beta = std::min(SCORE_INF, score + delta);
+                if (asp_depth > 1 && std::abs(score) < SCORE_MATE_IN_MAX) --asp_depth;
                 delta *= 2;
                 if (delta > 1000) beta = SCORE_INF;
             } else {
