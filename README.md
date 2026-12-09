@@ -23,6 +23,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v2.0.0` | **Built-In GM Opening Book** (`341` positions, `OwnBook` / `BookBestMove`), **Singular Multi-Cut**, **Negative Singular Extensions**, **History Leaf Pruning**, **1.02M-Pos NNUE** (`15,000` d5 games, 50 epochs), **Web Studio v2.0** | `24,724` nodes (`6 ms`, `4.12M nps`) | **+11.6 Elo** HCE (`+8 =15 -7`, book off), **+107.5 Elo** NNUE (`+12 =2 -6`) |
 | `v2.1.0` | **ARM NEON / x86 AVX2 SIMD NNUE** (`+59%` deeper-search NPS), **ProbCut**, **Non-Pawn Correction History**, **2.06M-Pos NNUE** (`30,000` d5 games, 60 epochs) | `24,993` HCE (`3.57M nps`) / `27,736` NNUE (`3.96M nps`) | **+58.5 Elo** HCE (`+11 =13 -6`), **+269.4 Elo** NNUE (`+14 =5 -1`), **+17.4 Elo** NNUE vs HCE (`+8 =5 -7`) |
 | `v2.2.0` | **1-Ply & 2-Ply Continuation History** (`conthist`), **Cut-Node LMR**, **Smooth History LMR**, **NNUE Default** (`UseNNUE=true` with graceful HCE fallback) | `24,987` HCE (`3.12M nps`) | **+94.9 Elo** NNUE (`+13 =12 -5`) |
+| `v2.3.0` | **External Opening Books** (`BookFile`, `AEGISBK1` 16-byte binary + text UCI), **Exact Retrograde KPK Bitbase** (`196,608` states, `SyzygyPath`/`SyzygyProbeDepth`), **Multi-Gen 10M+ Binary Shard NNUE Trainer** (`AEGISDS1`) & **Gen-2 NNUE** (`829k` NNUE self-play fine-tune) | `16,265` NNUE (`2.71M nps`) | **+23.2 Elo** NNUE (`+11 =10 -9`) |
 
 ## Engine Architecture
 
@@ -35,7 +36,8 @@ Every major search and evaluation milestone is tracked against its immediate pre
 ### Search
 - **Iterative Deepening** with **Aspiration Windows** (`±25 cp` initial window, exponential widening on fail-low/high) and **Dynamic Time Management** (soft time extensions on score drops or best-move instability, early stop on stable best moves).
 - **Principal Variation Search (PVS)** with **Lazy SMP** parallel search over a **4-way set-associative, 64-byte cache-line-aligned** lockless XOR-verified atomic Transposition Table with 8-bit **generation aging**, depth/age/bound quality replacement, and **hardware cache prefetching**.
-- **Built-In Opening Book**: Zero-dependency Zobrist-keyed GM opening repertoire (`include/book.hpp`, `src/book.cpp`, **341 unique positions** across 33 major lines) with weighted random or deterministic best-move probing (`OwnBook` / `BookBestMove` UCI options).
+- **Built-In & External Opening Books**: Zero-dependency Zobrist-keyed GM opening repertoire (`include/book.hpp`, `src/book.cpp`, **341 unique positions** across 33 major lines) plus external `BookFile` support for sorted 16-byte big-endian `AEGISBK1` binary books (Polyglot 15-bit move encoding, `O(log N)` binary search, `save_binary()` export) and plain-text UCI repertoire files, with weighted random or deterministic best-move probing (`OwnBook` / `BookBestMove` / `BookFile`).
+- **Endgame Tablebases & Exact KPK Bitbase**: Built-in retrograde-analyzed exact **KPK bitbase** (`include/tb.hpp`, `src/tb.cpp`, all `196,608` states solved at startup in `< 5 ms`) plus trivial 3/4-piece draws probed in both `negamax` and `quiescence`, alongside `SyzygyPath` and `SyzygyProbeDepth` UCI configuration.
 - **Selectivity, Extensions & Pruning**:
   - **Singular Extensions** (`depth >= 8`) with **Singular Multi-Cut** (`s_beta >= beta`) and **Negative Singular Extensions** (`-1` ply when the TT move is not singular above beta)
   - **ProbCut** (`depth >= 5` non-PV nodes, SEE-filtered shallow capture verification at `beta + 200 + 50 * !improving`)
@@ -47,9 +49,8 @@ Every major search and evaluation milestone is tracked against its immediate pre
 
 ### Evaluation
 - **Dual Evaluation Backends** (selectable via UCI `UseNNUE` & `EvalFile`):
-  - **SIMD-Accelerated Perspective NNUE (Default when `networks/aegis-v1.nnue` is present)**: `(768 -> 128)x2 -> 1` SCReLU quantized `int16`/`int32` (`QA=255, QB=64`) dual-perspective neural network with **ARM NEON / x86 AVX2** vectorized accumulator updates & SCReLU inference (`3.96M nps` bench, `+59%` deeper-search NPS over scalar), portable `AEGISNN1` binary format (`networks/aegis-v1.nnue`, ~193 KB), and a built-in multi-threaded C++17 trainer (`tools/nnue_trainer.cpp`).
+  - **SIMD-Accelerated Perspective NNUE (Default when `networks/aegis-v1.nnue` is present)**: `(768 -> 128)x2 -> 1` SCReLU quantized `int16`/`int32` (`QA=255, QB=64`) dual-perspective neural network with **ARM NEON / x86 AVX2** vectorized accumulator updates & SCReLU inference, portable `AEGISNN1` binary format (`networks/aegis-v1.nnue`, ~193 KB), and a multi-generation C++17 trainer (`tools/nnue_trainer.cpp`) supporting `--selfplay-net`, `--resume`, and compact `AEGISDS1` binary dataset shards (`~40 bytes/pos`, scaling to 10M+ positions in ~400 MB).
   - **Handcrafted Evaluation (Automatic Fallback)**: Tapered middlegame/endgame evaluation interpolated across 24 game-phase units with **PeSTO** material/PST anchors and **Texel-calibrated** structural weights.
-  - **Legacy Note**: Quantized `int16`/`int32` (`QA=255, QB=64`) dual-perspective neural network with **ARM NEON / x86 AVX2** vectorized accumulator updates & SCReLU inference (`3.96M nps` bench, `+59%` deeper-search NPS over scalar), portable `AEGISNN1` binary format (`networks/aegis-v1.nnue`, ~193 KB), and a built-in multi-threaded C++17 trainer (`tools/nnue_trainer.cpp`).
 - **Thread-Local Pawn Hash Table** (16,384 entries per worker, zero lock contention) caching pawn PSTs, **connected/phalanx pawns**, **passed pawns**, **isolated** and **doubled** pawn penalties, and pawn attack bitboards.
 - **Non-linear Concave Mobility Tables** for Knights, Bishops, Rooks, and Queens over enemy-pawn-filtered safe squares.
 - Positional & endgame terms: **unblocked passed pawn** bonus, **pawn threats** on enemy minor pieces, **rook battery** (doubled rooks), **king open / semi-open file** penalties (when enemy majors are present), quadratic **king-zone attack safety**, **knight outposts**, **rooks on the 7th rank**, endgame king proximity to passed pawns, **endgame mop-up** evaluation, **opposite-colored bishop** drawishness scaling, **bishop pair**, **open / semi-open rook files**, **king pawn shield**, and side-to-move tempo.
@@ -78,8 +79,11 @@ ctest --test-dir build --output-on-failure
 | :--- | :---: | :---: | :---: | :--- |
 | `Hash` | `spin` | `32` | `1 - 1024` | Transposition table size in MB |
 | `Threads` | `spin` | `1` | `1 - 64` | Number of Lazy SMP search threads |
-| `OwnBook` | `check` | `true` | `true / false` | Use built-in Zobrist GM opening book |
+| `OwnBook` | `check` | `true` | `true / false` | Use opening book (external `BookFile` if loaded, else built-in GM book) |
 | `BookBestMove` | `check` | `false` | `true / false` | Always play the highest-weight book move |
+| `BookFile` | `string` | `<empty>` | file path | Path to an external `AEGISBK1` binary `.bin` or plain-text UCI repertoire file |
+| `SyzygyPath` | `string` | `<empty>` | directory | Directory containing endgame tablebases (built-in exact KPK bitbase is always active) |
+| `SyzygyProbeDepth` | `spin` | `1` | `1 - 64` | Minimum remaining search depth to probe endgame tablebases |
 | `UseNNUE` | `check` | `true` | `true / false` | Enable `(768 -> 128)x2 -> 1` NNUE evaluation (auto-falls back to HCE if `EvalFile` is missing) |
 | `EvalFile` | `string` | `networks/aegis-v1.nnue` | file path | Path to an `AEGISNN1` quantized NNUE network |
 
@@ -112,8 +116,9 @@ make tuner
 ./aegis-tuner --load quiet-labeled.epd --epochs 1000
 
 make nnue-trainer
-./aegis-nnue-trainer --games 5000 --depth 5 --epochs 35 --out networks/aegis-v1.nnue
-./aegis-nnue-trainer --load massive-dataset.epd --epochs 40 --out networks/aegis-v2.nnue
+./aegis-nnue-trainer --selfplay-net networks/aegis-v1.nnue --games 25000 --depth 5 --threads 6 --epochs 0 --append-bin data/gen2.bin --seed 1
+./aegis-nnue-trainer --selfplay-net networks/aegis-v1.nnue --games 25000 --depth 5 --threads 6 --epochs 0 --append-bin data/gen2.bin --seed 2
+./aegis-nnue-trainer --load-bin data/gen2.bin --resume networks/aegis-v1.nnue --epochs 8 --lr 0.0003 --wdl 0.25 --out networks/aegis-v2.nnue
 ```
 
 ## Web Playground & Analysis Studio (`v2.0.0`)
@@ -139,8 +144,9 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] Built-in GM Opening Book (`341` positions), Singular Multi-Cut / Negative Extensions, History Leaf Pruning, 1.02M-position NNUE (`+107.5 Elo` over v1.9.0 net), and Web Studio v2.0
 - [x] ARM NEON / x86 AVX2 SIMD NNUE, ProbCut (`+58.5 Elo` HCE), Non-Pawn Correction History, and 2.06M-position NNUE (`+269.4 Elo` over v2.0.0 NNUE, `+17.4 Elo` over v2.1.0 HCE)
 - [x] 1-Ply & 2-Ply Continuation History, Cut-Node LMR, Smooth History LMR, and NNUE enabled by default (`UseNNUE=true` with graceful HCE fallback)
-- [ ] Multi-generation self-play NNUE scaling (`10M+` positions) & wider L1 architecture
-- [ ] External Polyglot `.bin` loader & Syzygy endgame tablebases
+- [x] External Opening Book support (`BookFile`, `AEGISBK1` 16-byte binary + plain-text UCI), Exact Retrograde KPK Bitbase (`196,608` states, `SyzygyPath`/`SyzygyProbeDepth`), and Multi-Gen `AEGISDS1` Binary Shard NNUE Trainer + Gen-2 NNUE (`+23.2 Elo` over v2.2.0)
+- [ ] Full 5/6-piece Syzygy WDL/DTZ disk probing & full Polyglot Zobrist book compatibility
+- [ ] 10M+ position multi-gen NNUE training run & wider L1 architecture (`256x2` / `512x2`)
 
 ## License
 

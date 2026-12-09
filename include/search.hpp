@@ -42,6 +42,7 @@ public:
     void clear_tt();
     void set_threads(int n);
     int threads() const { return num_threads_; }
+    void set_tb_probe_depth(int d) { tb_probe_depth_ = (d < 1 ? 1 : (d > 64 ? 64 : d)); }
     void stop() { stop_.store(true, std::memory_order_relaxed); }
 
     SearchResult search(Board& board, const SearchLimits& limits);
@@ -74,6 +75,7 @@ private:
     TranspositionTable tt_;
     std::atomic<bool> stop_{false};
     int num_threads_ = 1;
+    int tb_probe_depth_ = 1;
     std::vector<std::unique_ptr<Worker>> workers_;
 
     uint64_t max_nodes_ = 0;

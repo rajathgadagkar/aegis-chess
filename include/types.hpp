@@ -131,6 +131,7 @@ struct Move {
 };
 
 constexpr int SCORE_INF  = 32000;
+constexpr int SCORE_NONE = 32001;
 constexpr int SCORE_MATE = 30000;
 constexpr int SCORE_MATE_IN_MAX = 29000;
 constexpr int MAX_PLY = 128;

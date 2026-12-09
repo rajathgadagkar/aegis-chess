@@ -1,11 +1,110 @@
 #include "book.hpp"
 #include "movegen.hpp"
 #include <algorithm>
+#include <cstring>
+#include <fstream>
 #include <random>
+#include <sstream>
 
 namespace chess {
 
-void OpeningBook::add_line(const std::vector<std::string>& uci_moves, uint16_t weight) {
+namespace {
+
+constexpr char BOOK_MAGIC[8] = {'A', 'E', 'G', 'I', 'S', 'B', 'K', '1'};
+
+inline uint64_t read_be64(const uint8_t* p) {
+    return (static_cast<uint64_t>(p[0]) << 56) |
+           (static_cast<uint64_t>(p[1]) << 48) |
+           (static_cast<uint64_t>(p[2]) << 40) |
+           (static_cast<uint64_t>(p[3]) << 32) |
+           (static_cast<uint64_t>(p[4]) << 24) |
+           (static_cast<uint64_t>(p[5]) << 16) |
+           (static_cast<uint64_t>(p[6]) << 8)  |
+           (static_cast<uint64_t>(p[7]));
+}
+
+inline uint32_t read_be32(const uint8_t* p) {
+    return (static_cast<uint32_t>(p[0]) << 24) |
+           (static_cast<uint32_t>(p[1]) << 16) |
+           (static_cast<uint32_t>(p[2]) << 8)  |
+           (static_cast<uint32_t>(p[3]));
+}
+
+inline uint16_t read_be16(const uint8_t* p) {
+    return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) | p[1]);
+}
+
+inline void write_be64(uint8_t* p, uint64_t v) {
+    for (int i = 7; i >= 0; --i) { p[i] = static_cast<uint8_t>(v & 0xFF); v >>= 8; }
+}
+
+inline void write_be32(uint8_t* p, uint32_t v) {
+    for (int i = 3; i >= 0; --i) { p[i] = static_cast<uint8_t>(v & 0xFF); v >>= 8; }
+}
+
+inline void write_be16(uint8_t* p, uint16_t v) {
+    p[0] = static_cast<uint8_t>((v >> 8) & 0xFF);
+    p[1] = static_cast<uint8_t>(v & 0xFF);
+}
+
+} // namespace
+
+uint16_t OpeningBook::encode_polyglot_move(const Board& /*board*/, Move m) {
+    int from = m.from();
+    int to   = m.to();
+    if (m.flag() == KING_CASTLE) {
+        to = (from == E1) ? H1 : H8;
+    } else if (m.flag() == QUEEN_CASTLE) {
+        to = (from == E1) ? A1 : A8;
+    }
+    uint16_t promo = 0;
+    if (m.is_promotion()) {
+        switch (m.promo_piece()) {
+            case KNIGHT: promo = 1; break;
+            case BISHOP: promo = 2; break;
+            case ROOK:   promo = 3; break;
+            case QUEEN:  promo = 4; break;
+            default:     promo = 0; break;
+        }
+    }
+    return static_cast<uint16_t>((promo << 12) | ((from & 63) << 6) | (to & 63));
+}
+
+Move OpeningBook::decode_polyglot_move(const Board& board, uint16_t bits) {
+    int to    = bits & 63;
+    int from  = (bits >> 6) & 63;
+    int promo = (bits >> 12) & 7;
+
+    // Polyglot castling convention: king captures own rook square
+    Piece p = board.piece_on(from);
+    if (type_of(p) == KING) {
+        if (from == E1 && to == H1) to = G1;
+        else if (from == E1 && to == A1) to = C1;
+        else if (from == E8 && to == H8) to = G8;
+        else if (from == E8 && to == A8) to = C8;
+    }
+
+    Board copy = board;
+    MoveList legal;
+    generate_legal(copy, legal, false);
+    for (int i = 0; i < legal.size(); ++i) {
+        Move lm = legal[i];
+        if (lm.from() != from || lm.to() != to) continue;
+        if (promo == 0 && !lm.is_promotion()) return lm;
+        if (promo != 0 && lm.is_promotion()) {
+            PieceType want = QUEEN;
+            if (promo == 1) want = KNIGHT;
+            else if (promo == 2) want = BISHOP;
+            else if (promo == 3) want = ROOK;
+            else if (promo == 4) want = QUEEN;
+            if (lm.promo_piece() == want) return lm;
+        }
+    }
+    return Move{};
+}
+
+void OpeningBook::add_line_to(std::unordered_map<Key, std::vector<BookEntry>>& map,
+                              const std::vector<std::string>& uci_moves, uint16_t weight) {
     Board b;
     b.set_fen(Board::STARTPOS_FEN);
 
@@ -22,7 +121,7 @@ void OpeningBook::add_line(const std::vector<std::string>& uci_moves, uint16_t w
         if (found.is_null()) break;
 
         Key key = b.hash();
-        auto& vec = entries_[key];
+        auto& vec = map[key];
         bool merged = false;
         for (auto& e : vec) {
             if (e.move == found) {
@@ -40,11 +139,14 @@ void OpeningBook::add_line(const std::vector<std::string>& uci_moves, uint16_t w
     }
 }
 
+void OpeningBook::add_line(const std::vector<std::string>& uci_moves, uint16_t weight) {
+    add_line_to(entries_, uci_moves, weight);
+}
+
 void OpeningBook::init() {
     if (initialized_) return;
     entries_.clear();
 
-    // Curated classical & modern grandmaster opening repertoire
     struct LineSpec {
         uint16_t weight;
         std::vector<std::string> moves;
@@ -111,14 +213,115 @@ void OpeningBook::init() {
     initialized_ = true;
 }
 
-Move OpeningBook::probe(const Board& board, bool best_only) const {
-    if (!initialized_) return Move{};
-    auto it = entries_.find(board.hash());
-    if (it == entries_.end() || it->second.empty()) return Move{};
+void OpeningBook::clear_external() {
+    ext_records_.clear();
+    ext_entries_.clear();
+    ext_path_.clear();
+}
 
-    const auto& vec = it->second;
+bool OpeningBook::load_file(const std::string& path) {
+    if (path.empty() || path == "<empty>") {
+        clear_external();
+        return true;
+    }
 
-    // Verify legality defensively (protects against any Zobrist collision)
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+
+    char magic[8]{};
+    in.read(magic, 8);
+    if (in && std::memcmp(magic, BOOK_MAGIC, 8) == 0) {
+        std::vector<BinaryBookRecord> recs;
+        uint8_t buf[16];
+        while (in.read(reinterpret_cast<char*>(buf), 16)) {
+            BinaryBookRecord r;
+            r.key       = read_be64(buf);
+            r.move_bits = read_be16(buf + 8);
+            r.weight    = read_be16(buf + 10);
+            r.learn     = read_be32(buf + 12);
+            recs.push_back(r);
+        }
+        if (recs.empty()) return false;
+        std::sort(recs.begin(), recs.end(), [](const BinaryBookRecord& a, const BinaryBookRecord& b) {
+            return (a.key != b.key) ? (a.key < b.key) : (a.weight > b.weight);
+        });
+        ext_records_ = std::move(recs);
+        ext_entries_.clear();
+        ext_path_ = path;
+        return true;
+    }
+
+    // Fallback: plain-text UCI repertoire file (lines of: "e2e4 e7e5 g1f3 b8c6 | 20")
+    std::ifstream tin(path);
+    if (!tin) return false;
+    std::unordered_map<Key, std::vector<BookEntry>> parsed;
+    std::string line;
+    while (std::getline(tin, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        uint16_t weight = 10;
+        size_t bar = line.find('|');
+        if (bar != std::string::npos) {
+            try {
+                weight = static_cast<uint16_t>(std::clamp(std::stoi(line.substr(bar + 1)), 1, 60000));
+            } catch (...) {
+                weight = 10;
+            }
+            line = line.substr(0, bar);
+        }
+        std::istringstream iss(line);
+        std::vector<std::string> moves;
+        std::string tok;
+        while (iss >> tok) moves.push_back(tok);
+        if (!moves.empty()) {
+            add_line_to(parsed, moves, weight);
+        }
+    }
+    if (parsed.empty()) return false;
+    ext_entries_ = std::move(parsed);
+    ext_records_.clear();
+    ext_path_ = path;
+    return true;
+}
+
+bool OpeningBook::save_binary(const std::string& path) const {
+    std::vector<BinaryBookRecord> recs;
+    if (!ext_records_.empty()) {
+        recs = ext_records_;
+    } else {
+        const auto& src = !ext_entries_.empty() ? ext_entries_ : entries_;
+        Board dummy;
+        for (const auto& kv : src) {
+            for (const auto& e : kv.second) {
+                BinaryBookRecord r;
+                r.key       = kv.first;
+                r.move_bits = encode_polyglot_move(dummy, e.move);
+                r.weight    = e.weight;
+                r.learn     = 0;
+                recs.push_back(r);
+            }
+        }
+    }
+    std::sort(recs.begin(), recs.end(), [](const BinaryBookRecord& a, const BinaryBookRecord& b) {
+        return (a.key != b.key) ? (a.key < b.key) : (a.weight > b.weight);
+    });
+
+    std::ofstream out(path, std::ios::binary);
+    if (!out) return false;
+    out.write(BOOK_MAGIC, 8);
+    uint8_t buf[16];
+    for (const auto& r : recs) {
+        write_be64(buf, r.key);
+        write_be16(buf + 8, r.move_bits);
+        write_be16(buf + 10, r.weight);
+        write_be32(buf + 12, r.learn);
+        out.write(reinterpret_cast<const char*>(buf), 16);
+    }
+    return static_cast<bool>(out);
+}
+
+Move OpeningBook::select_from_candidates(const Board& board, const std::vector<BookEntry>& vec,
+                                         bool best_only) const {
+    if (vec.empty()) return Move{};
     Board copy = board;
     MoveList legal;
     generate_legal(copy, legal, false);
@@ -153,6 +356,44 @@ Move OpeningBook::probe(const Board& board, bool best_only) const {
         if (pick < acc) return e.move;
     }
     return valid.back().move;
+}
+
+Move OpeningBook::probe(const Board& board, bool best_only) const {
+    Key key = board.hash();
+
+    // 1. Probe external sorted binary book via O(log N) lower_bound
+    if (!ext_records_.empty()) {
+        auto it = std::lower_bound(ext_records_.begin(), ext_records_.end(), key,
+                                   [](const BinaryBookRecord& r, uint64_t k) {
+                                       return r.key < k;
+                                   });
+        if (it != ext_records_.end() && it->key == key) {
+            std::vector<BookEntry> cands;
+            for (; it != ext_records_.end() && it->key == key; ++it) {
+                Move m = decode_polyglot_move(board, it->move_bits);
+                if (!m.is_null() && it->weight > 0) {
+                    cands.push_back({m, it->weight});
+                }
+            }
+            if (!cands.empty()) {
+                return select_from_candidates(board, cands, best_only);
+            }
+        }
+    }
+
+    // 2. Probe external text book if loaded
+    if (!ext_entries_.empty()) {
+        auto it = ext_entries_.find(key);
+        if (it != ext_entries_.end() && !it->second.empty()) {
+            return select_from_candidates(board, it->second, best_only);
+        }
+    }
+
+    // 3. Fallback to built-in GM book
+    if (!initialized_) return Move{};
+    auto it = entries_.find(key);
+    if (it == entries_.end() || it->second.empty()) return Move{};
+    return select_from_candidates(board, it->second, best_only);
 }
 
 } // namespace chess

@@ -4,6 +4,7 @@
 #include "movegen.hpp"
 #include "nnue.hpp"
 #include "search.hpp"
+#include "tb.hpp"
 #include "zobrist.hpp"
 
 #include <algorithm>
@@ -90,7 +91,89 @@ bool load_epd(const std::string& path, std::vector<Sample>& out) {
     return !out.empty();
 }
 
-void generate_selfplay(int num_games, int depth, int threads,
+constexpr char DS_MAGIC[8] = {'A', 'E', 'G', 'I', 'S', 'D', 'S', '1'};
+
+bool save_bin(const std::string& path, const std::vector<Sample>& samples,
+              size_t begin_idx, bool append) {
+    if (begin_idx > samples.size()) return false;
+    uint64_t add_count = static_cast<uint64_t>(samples.size() - begin_idx);
+    std::fstream fs;
+    bool existing = false;
+    uint64_t prev_count = 0;
+
+    if (append) {
+        fs.open(path, std::ios::in | std::ios::out | std::ios::binary);
+        if (fs.is_open()) {
+            char magic[8]{};
+            fs.read(magic, 8);
+            fs.read(reinterpret_cast<char*>(&prev_count), sizeof(prev_count));
+            if (fs && std::memcmp(magic, DS_MAGIC, 8) == 0) {
+                existing = true;
+            } else {
+                fs.close();
+            }
+        }
+    }
+
+    if (existing) {
+        fs.seekp(0, std::ios::end);
+    } else {
+        fs.open(path, std::ios::out | std::ios::binary | std::ios::trunc);
+        if (!fs) return false;
+        fs.write(DS_MAGIC, 8);
+        uint64_t zero = 0;
+        fs.write(reinterpret_cast<const char*>(&zero), sizeof(zero));
+    }
+
+    for (size_t i = begin_idx; i < samples.size(); ++i) {
+        const Sample& s = samples[i];
+        uint8_t wdl_code = (s.wdl_white > 0.75f) ? 2 : (s.wdl_white < 0.25f ? 0 : 1);
+        fs.write(reinterpret_cast<const char*>(&s.count), 1);
+        fs.write(reinterpret_cast<const char*>(&s.stm), 1);
+        fs.write(reinterpret_cast<const char*>(&s.score_white), sizeof(s.score_white));
+        fs.write(reinterpret_cast<const char*>(&wdl_code), 1);
+        fs.write(reinterpret_cast<const char*>(s.white_feats),
+                 static_cast<std::streamsize>(s.count) * static_cast<std::streamsize>(sizeof(uint16_t)));
+    }
+
+    uint64_t new_total = prev_count + add_count;
+    fs.seekp(8, std::ios::beg);
+    fs.write(reinterpret_cast<const char*>(&new_total), sizeof(new_total));
+    return static_cast<bool>(fs);
+}
+
+bool load_bin(const std::string& path, std::vector<Sample>& out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    char magic[8]{};
+    uint64_t count = 0;
+    in.read(magic, 8);
+    in.read(reinterpret_cast<char*>(&count), sizeof(count));
+    if (!in || std::memcmp(magic, DS_MAGIC, 8) != 0) return false;
+
+    out.reserve(out.size() + static_cast<size_t>(count));
+    for (uint64_t i = 0; i < count; ++i) {
+        Sample s;
+        uint8_t wdl_code = 1;
+        in.read(reinterpret_cast<char*>(&s.count), 1);
+        in.read(reinterpret_cast<char*>(&s.stm), 1);
+        in.read(reinterpret_cast<char*>(&s.score_white), sizeof(s.score_white));
+        in.read(reinterpret_cast<char*>(&wdl_code), 1);
+        if (!in || s.count > 32) return false;
+        in.read(reinterpret_cast<char*>(s.white_feats),
+                static_cast<std::streamsize>(s.count) * static_cast<std::streamsize>(sizeof(uint16_t)));
+        if (!in) return false;
+        s.wdl_white = (wdl_code == 2) ? 1.0f : (wdl_code == 0 ? 0.0f : 0.5f);
+        for (uint8_t f = 0; f < s.count; ++f) {
+            uint16_t wf = s.white_feats[f];
+            s.black_feats[f] = static_cast<uint16_t>(((wf < 384) ? (wf + 384) : (wf - 384)) ^ 56);
+        }
+        out.push_back(s);
+    }
+    return true;
+}
+
+void generate_selfplay(int num_games, int depth, int threads, uint64_t base_seed,
                        const std::string& save_epd, std::vector<Sample>& dataset) {
     std::atomic<int> games_done{0};
     std::mutex ds_mtx;
@@ -100,7 +183,7 @@ void generate_selfplay(int num_games, int depth, int threads,
     }
 
     auto worker_fn = [&](int tid) {
-        std::mt19937_64 rng(0xAE615001ULL + static_cast<uint64_t>(tid) * 999983ULL);
+        std::mt19937_64 rng(base_seed + static_cast<uint64_t>(tid) * 999983ULL);
         Searcher searcher(8, 1);
 
         struct PendingPos {
@@ -234,6 +317,15 @@ struct FloatNet {
         out_b = 0.0f;
     }
 
+    void load_from_quantized(const nnue::Network& q) {
+        const float inv_qa = 1.0f / static_cast<float>(nnue::QA);
+        const float inv_qb = 1.0f / static_cast<float>(nnue::QB);
+        for (int i = 0; i < IN_SZ * HID_SZ; ++i) ft_w[i] = static_cast<float>(q.ft_weights[i]) * inv_qa;
+        for (int i = 0; i < HID_SZ; ++i) ft_b[i] = static_cast<float>(q.ft_biases[i]) * inv_qa;
+        for (int i = 0; i < 2 * HID_SZ; ++i) out_w[i] = static_cast<float>(q.out_weights[i]) * inv_qb;
+        out_b = static_cast<float>(q.out_bias) * inv_qa * inv_qb;
+    }
+
     nnue::Network quantize() const {
         nnue::Network q;
         for (int i = 0; i < IN_SZ * HID_SZ; ++i) {
@@ -329,30 +421,47 @@ void adam_step(float& param, float& m, float& v, float g,
 int main(int argc, char** argv) {
     attacks::init();
     zobrist::init();
+    tb::init();
 
-    int num_games = 1200;
+    int num_games = 0;
+    bool games_set = false;
     int depth = 5;
     int epochs = 40;
     int batch_size = 4096;
     int threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
     float lr = 0.005f;
     float wdl_weight = 0.25f;
+    uint64_t seed = 0xAE615001ULL;
     std::string load_path;
+    std::vector<std::string> load_bins;
     std::string save_epd;
+    std::string save_bin_path;
+    std::string append_bin_path;
+    std::string selfplay_net_path;
+    std::string resume_net_path;
     std::string out_nnue = "networks/aegis-v1.nnue";
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--games" && i + 1 < argc) num_games = std::stoi(argv[++i]);
+        if (arg == "--games" && i + 1 < argc) { num_games = std::stoi(argv[++i]); games_set = true; }
         else if (arg == "--depth" && i + 1 < argc) depth = std::stoi(argv[++i]);
         else if (arg == "--epochs" && i + 1 < argc) epochs = std::stoi(argv[++i]);
         else if (arg == "--batch" && i + 1 < argc) batch_size = std::stoi(argv[++i]);
         else if (arg == "--threads" && i + 1 < argc) threads = std::stoi(argv[++i]);
         else if (arg == "--lr" && i + 1 < argc) lr = std::stof(argv[++i]);
         else if (arg == "--wdl" && i + 1 < argc) wdl_weight = std::stof(argv[++i]);
+        else if (arg == "--seed" && i + 1 < argc) seed = std::stoull(argv[++i]);
         else if (arg == "--load" && i + 1 < argc) load_path = argv[++i];
+        else if (arg == "--load-bin" && i + 1 < argc) load_bins.push_back(argv[++i]);
         else if (arg == "--save-epd" && i + 1 < argc) save_epd = argv[++i];
+        else if (arg == "--save-bin" && i + 1 < argc) save_bin_path = argv[++i];
+        else if (arg == "--append-bin" && i + 1 < argc) append_bin_path = argv[++i];
+        else if (arg == "--selfplay-net" && i + 1 < argc) selfplay_net_path = argv[++i];
+        else if (arg == "--resume" && i + 1 < argc) resume_net_path = argv[++i];
         else if (arg == "--out" && i + 1 < argc) out_nnue = argv[++i];
+    }
+    if (!games_set && load_path.empty() && load_bins.empty()) {
+        num_games = 1200;
     }
 
     std::cout << "=== AegisChess NNUE Trainer ((768 -> " << HID_SZ << ")x2 -> 1 SCReLU) ===" << std::endl;
@@ -364,14 +473,57 @@ int main(int argc, char** argv) {
     auto t0 = std::chrono::steady_clock::now();
 
     if (!load_path.empty()) {
-        std::cout << "Loading dataset from " << load_path << "..." << std::endl;
+        std::cout << "Loading EPD dataset from " << load_path << "..." << std::endl;
         if (!load_epd(load_path, dataset)) {
             std::cerr << "Failed to load EPD dataset: " << load_path << std::endl;
             return 1;
         }
-    } else {
+    }
+    for (const auto& bp : load_bins) {
+        size_t before = dataset.size();
+        std::cout << "Loading binary shard " << bp << "..." << std::endl;
+        if (!load_bin(bp, dataset)) {
+            std::cerr << "Failed to load binary shard: " << bp << std::endl;
+            return 1;
+        }
+        std::cout << "  Loaded " << (dataset.size() - before) << " positions" << std::endl;
+    }
+
+    if (num_games > 0) {
+        if (!selfplay_net_path.empty()) {
+            if (!nnue::load_network(selfplay_net_path)) {
+                std::cerr << "Failed to load self-play network: " << selfplay_net_path << std::endl;
+                return 1;
+            }
+            nnue::set_enabled(true);
+            std::cout << "Self-play eval: NNUE (" << selfplay_net_path << ")" << std::endl;
+        } else {
+            nnue::set_enabled(false);
+            std::cout << "Self-play eval: HCE" << std::endl;
+        }
+        size_t before_gen = dataset.size();
         std::cout << "Generating " << num_games << " self-play games at depth " << depth << "..." << std::endl;
-        generate_selfplay(num_games, depth, threads, save_epd, dataset);
+        generate_selfplay(num_games, depth, threads, seed, save_epd, dataset);
+
+        if (!save_bin_path.empty()) {
+            if (save_bin(save_bin_path, dataset, before_gen, false)) {
+                std::cout << "Saved " << (dataset.size() - before_gen) << " positions to " << save_bin_path << std::endl;
+            } else {
+                std::cerr << "Failed to save binary shard: " << save_bin_path << std::endl;
+            }
+        }
+        if (!append_bin_path.empty()) {
+            if (save_bin(append_bin_path, dataset, before_gen, true)) {
+                std::cout << "Appended " << (dataset.size() - before_gen) << " positions to " << append_bin_path << std::endl;
+            } else {
+                std::cerr << "Failed to append binary shard: " << append_bin_path << std::endl;
+            }
+        }
+    }
+
+    if (epochs <= 0) {
+        std::cout << "Data generation complete (" << dataset.size() << " total positions). Skipping training." << std::endl;
+        return 0;
     }
 
     if (dataset.size() < 200) {
@@ -391,7 +543,16 @@ int main(int argc, char** argv) {
     size_t train_size = dataset.size() - val_size;
 
     FloatNet net;
-    net.init_random(1337ULL);
+    if (!resume_net_path.empty()) {
+        if (!nnue::load_network(resume_net_path)) {
+            std::cerr << "Failed to load resume network: " << resume_net_path << std::endl;
+            return 1;
+        }
+        net.load_from_quantized(nnue::global_network());
+        std::cout << "Resumed weights from " << resume_net_path << std::endl;
+    } else {
+        net.init_random(1337ULL);
+    }
 
     FloatNet m_state, v_state;
     std::vector<Grads> tgrads(static_cast<size_t>(threads));

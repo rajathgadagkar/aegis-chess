@@ -3,6 +3,7 @@
 #include "eval.hpp"
 #include "movegen.hpp"
 #include "nnue.hpp"
+#include "tb.hpp"
 #include "zobrist.hpp"
 #include <algorithm>
 #include <chrono>
@@ -15,6 +16,7 @@ namespace chess {
 UCIEngine::UCIEngine() {
     attacks::init();
     zobrist::init();
+    tb::init();
     board_.set_fen(Board::STARTPOS_FEN);
     book_.init();
     if (nnue::load_network("networks/aegis-v1.nnue")) {
@@ -158,6 +160,23 @@ void UCIEngine::handle_setoption(const std::string& args) {
         own_book_ = (value == "true" || value == "True" || value == "1");
     } else if (name == "BookBestMove" && !value.empty()) {
         book_best_move_ = (value == "true" || value == "True" || value == "1");
+    } else if (name == "BookFile") {
+        if (value.empty() || value == "<empty>") {
+            book_.clear_external();
+        } else if (book_.load_file(value)) {
+            std::cout << "info string Loaded opening book: " << value
+                      << " (" << book_.external_entry_count() << " entries)" << std::endl;
+        } else {
+            std::cout << "info string Failed to load opening book: " << value << std::endl;
+        }
+    } else if (name == "SyzygyPath") {
+        tb::set_path(value == "<empty>" ? "" : value);
+        if (!tb::path().empty()) {
+            std::cout << "info string Tablebase path set: " << tb::path()
+                      << " (" << tb::loaded_tables() << " external tables + built-in KPK bitbase)" << std::endl;
+        }
+    } else if (name == "SyzygyProbeDepth" && !value.empty()) {
+        searcher_.set_tb_probe_depth(std::clamp(std::stoi(value), 1, 64));
     }
 }
 
@@ -208,6 +227,9 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name EvalFile type string default networks/aegis-v1.nnue\n"
                   << "option name OwnBook type check default true\n"
                   << "option name BookBestMove type check default false\n"
+                  << "option name BookFile type string default <empty>\n"
+                  << "option name SyzygyPath type string default <empty>\n"
+                  << "option name SyzygyProbeDepth type spin default 1 min 1 max 64\n"
                   << "uciok" << std::endl;
     } else if (cmd == "isready") {
         std::cout << "readyok" << std::endl;
@@ -227,6 +249,10 @@ void UCIEngine::handle_command(const std::string& line) {
         if (nnue::is_loaded()) {
             std::cout << " | NNUE: " << nnue::evaluate_direct(board_) << " cp"
                       << (nnue::is_enabled() ? " [active]" : " [loaded]");
+        }
+        tb::WDL wdl = tb::probe_wdl(board_);
+        if (wdl != tb::WDL_NONE) {
+            std::cout << " | TB: " << (wdl == tb::WDL_WIN ? "WIN" : (wdl == tb::WDL_LOSS ? "LOSS" : "DRAW"));
         }
         std::cout << "\n";
     } else if (cmd == "bench") {

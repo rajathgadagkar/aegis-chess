@@ -5,8 +5,10 @@
 #include "movegen.hpp"
 #include "nnue.hpp"
 #include "search.hpp"
+#include "tb.hpp"
 #include "zobrist.hpp"
 #include <cstdio>
+#include <fstream>
 #include <cassert>
 #include <cstdint>
 #include <iostream>
@@ -241,6 +243,90 @@ void test_book() {
         if (legal[i] == bm) is_legal = true;
     }
     check(!bm.is_null() && is_legal, "Book: Startpos probe returns legal move (" + bm.to_uci() + ")");
+
+    // Binary AEGISBK1 export & external binary load round-trip
+    {
+        const std::string bin_path = "/tmp/aegis_test_book.bin";
+        bool saved = book.save_binary(bin_path);
+        OpeningBook ext_book;
+        bool loaded = saved && ext_book.load_file(bin_path);
+        Move ext_bm = ext_book.probe(sp, true);
+        std::remove(bin_path.c_str());
+        check(loaded && ext_book.has_external() && !ext_bm.is_null() && ext_bm == bm,
+              "Book: Binary AEGISBK1 save/load round-trip matches best move");
+    }
+
+    // Polyglot 15-bit castling & promotion encode/decode
+    {
+        Board cb;
+        cb.set_fen("r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq - 0 1");
+        Move oo(E1, G1, KING_CASTLE);
+        uint16_t bits = OpeningBook::encode_polyglot_move(cb, oo);
+        Move dec = OpeningBook::decode_polyglot_move(cb, bits);
+        check(dec == oo, "Book: Polyglot 15-bit castling encode/decode (e1g1 <-> e1h1)");
+
+        Board pb;
+        pb.set_fen("k7/4P3/8/8/8/8/8/4K3 w - - 0 1");
+        Move promo(E7, E8, PROMO_Q);
+        uint16_t pbits = OpeningBook::encode_polyglot_move(pb, promo);
+        Move pdec = OpeningBook::decode_polyglot_move(pb, pbits);
+        check(pdec == promo, "Book: Polyglot 15-bit promotion encode/decode (e7e8q)");
+    }
+
+    // Plain-text UCI repertoire file loading
+    {
+        const std::string txt_path = "/tmp/aegis_test_book.txt";
+        { std::ofstream out(txt_path); out << "# Custom repertoire\ne2e4 e7e5 g1f3 b8c6 | 100\n"; }
+        OpeningBook txt_book;
+        bool loaded = txt_book.load_file(txt_path);
+        Board pos;
+        pos.set_fen(Board::STARTPOS_FEN);
+        Move m1 = txt_book.probe(pos, true);
+        std::remove(txt_path.c_str());
+        check(loaded && txt_book.has_external() && m1.to_uci() == "e2e4",
+              "Book: Plain-text UCI repertoire file loads and probes e2e4");
+    }
+}
+
+void test_tb() {
+    check(tb::is_initialized(), "TB: Exact KPK bitbase initialized");
+
+    // 1. Classic winning KPK (White King ahead of pawn on 6th rank)
+    {
+        Board b;
+        b.set_fen("4k3/8/4K3/4P3/8/8/8/8 w - - 0 1");
+        check(tb::probe_wdl(b) == tb::WDL_WIN, "TB: KPK White win (Ke6, Pe5 vs Ke8, WTM)");
+        b.set_fen("4k3/8/4K3/4P3/8/8/8/8 b - - 0 1");
+        check(tb::probe_wdl(b) == tb::WDL_LOSS, "TB: KPK Black loss (Ke6, Pe5 vs Ke8, BTM)");
+    }
+
+    // 2. Classic drawn KPK (White pawn on 6th, White to move -> stalemate draw)
+    {
+        Board b;
+        b.set_fen("4k3/8/4P3/4K3/8/8/8/8 w - - 0 1");
+        check(tb::probe_wdl(b) == tb::WDL_DRAW, "TB: KPK theoretical draw (Ke5, Pe6 vs Ke8, WTM)");
+    }
+
+    // 3. Rook-pawn draw (Black king in corner)
+    {
+        Board b;
+        b.set_fen("7k/8/8/8/8/8/7P/7K w - - 0 1");
+        check(tb::probe_wdl(b) == tb::WDL_DRAW, "TB: KPK rook-pawn draw (Kh1, Ph2 vs Kh8)");
+    }
+
+    // 4. Black-pawn symmetry (Black King ahead of pawn on 3rd rank)
+    {
+        Board b;
+        b.set_fen("8/8/8/8/4p3/4k3/8/4K3 b - - 0 1");
+        check(tb::probe_wdl(b) == tb::WDL_WIN, "TB: KPK Black-pawn symmetry win (Ke3, pe4 vs Ke1, BTM)");
+    }
+
+    // 5. Trivial 3-piece draw (KN vs K)
+    {
+        Board b;
+        b.set_fen("4k3/8/8/8/8/8/4N3/4K3 w - - 0 1");
+        check(tb::probe_wdl(b) == tb::WDL_DRAW, "TB: Trivial 3-piece draw (KN vs K)");
+    }
 }
 
 } // namespace
@@ -248,6 +334,7 @@ void test_book() {
 int main() {
     attacks::init();
     zobrist::init();
+    tb::init();
 
     std::cout << "=== AegisChess Test Suite ===\n";
     test_fen_and_zobrist();
@@ -255,6 +342,7 @@ int main() {
     test_see();
     test_nnue();
     test_book();
+    test_tb();
     test_tactics();
 
     std::cout << "\nSummary: " << g_passed << " passed, " << g_failed << " failed.\n";

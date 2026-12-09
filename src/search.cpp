@@ -1,6 +1,7 @@
 #include "search.hpp"
 #include "eval.hpp"
 #include "movegen.hpp"
+#include "tb.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -194,6 +195,11 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) 
 
     if (ply >= MAX_PLY - 1) return eval_node(w, board, ply);
 
+    if (popcount(board.all_occ()) <= 4) {
+        int tb_sc = tb::probe_score(board, ply);
+        if (tb_sc != SCORE_NONE) return tb_sc;
+    }
+
     int orig_alpha = alpha;
     bool is_pv = (beta - alpha > 1);
 
@@ -285,6 +291,13 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     if (!is_root && excluded.is_null()) {
         if (board.is_repetition() || board.is_fifty_move_draw() || board.is_insufficient_material()) {
             return 0;
+        }
+        if (depth >= tb_probe_depth_ && popcount(board.all_occ()) <= 4) {
+            int tb_sc = tb::probe_score(board, ply);
+            if (tb_sc != SCORE_NONE) {
+                tt_.store(board.hash(), depth, tb_sc, TT_EXACT, Move{}, ply);
+                return tb_sc;
+            }
         }
         alpha = std::max(alpha, -SCORE_MATE + ply);
         beta  = std::min(beta,   SCORE_MATE - ply - 1);
