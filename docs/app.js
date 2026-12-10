@@ -326,7 +326,7 @@
 
   let worker = null;
   function spawnWorker() {
-    const w = new Worker("./engine-worker.js?v=3.7.0");
+    const w = new Worker("./engine-worker.js?v=3.8.0");
     w.onmessage = handleWorkerMessage;
     return w;
   }
