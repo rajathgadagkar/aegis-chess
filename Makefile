@@ -42,12 +42,26 @@ CORE_SRCS := \
 
 HEADERS := $(wildcard include/*.hpp)
 
-.PHONY: all tune test bench tuner nnue-trainer clean
+.PHONY: all pgo tune test bench tuner nnue-trainer clean
 
 all: $(TARGET)
 
 $(TARGET): $(CORE_SRCS) $(HEADERS) src/main.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $(CORE_SRCS) src/main.cpp
+
+pgo: $(CORE_SRCS) $(HEADERS) src/main.cpp
+	@if $(CXX) --version 2>&1 | grep -qi clang; then \
+		$(CXX) $(CXXFLAGS) -fprofile-instr-generate -o $(TARGET) $(CORE_SRCS) src/main.cpp && \
+		LLVM_PROFILE_FILE="aegis.profraw" ./$(TARGET) bench > /dev/null && \
+		(xcrun llvm-profdata merge -output=aegis.profdata aegis.profraw 2>/dev/null || llvm-profdata merge -output=aegis.profdata aegis.profraw) && \
+		$(CXX) $(CXXFLAGS) -fprofile-instr-use=aegis.profdata -o $(TARGET) $(CORE_SRCS) src/main.cpp && \
+		rm -f aegis.profraw aegis.profdata; \
+	else \
+		$(CXX) $(CXXFLAGS) -fprofile-generate -o $(TARGET) $(CORE_SRCS) src/main.cpp && \
+		./$(TARGET) bench > /dev/null && \
+		$(CXX) $(CXXFLAGS) -fprofile-use -o $(TARGET) $(CORE_SRCS) src/main.cpp && \
+		rm -f *.gcda *.gcno; \
+	fi
 
 $(TUNE_BIN): $(CORE_SRCS) $(HEADERS) src/main.cpp
 	$(CXX) $(CXXFLAGS) -DAEGIS_TUNE -o $@ $(CORE_SRCS) src/main.cpp
@@ -74,4 +88,4 @@ tuner: $(TUNER_BIN)
 nnue-trainer: $(TRAINER_BIN)
 
 clean:
-	rm -f $(TARGET) $(TUNE_BIN) $(TEST_BIN) $(TUNER_BIN) $(TRAINER_BIN)
+	rm -f $(TARGET) $(TUNE_BIN) $(TEST_BIN) $(TUNER_BIN) $(TRAINER_BIN) aegis.profraw aegis.profdata *.gcda *.gcno

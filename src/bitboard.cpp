@@ -8,6 +8,7 @@ namespace chess::attacks {
 Bitboard PAWN_ATTACKS[COLOR_NB][SQUARE_NB]{};
 Bitboard KNIGHT_ATTACKS[SQUARE_NB]{};
 Bitboard KING_ATTACKS[SQUARE_NB]{};
+Bitboard BETWEEN_BB[SQUARE_NB][SQUARE_NB]{};
 
 namespace {
 
@@ -219,6 +220,21 @@ void init() {
 
     init_slider_magics(true);
     init_slider_magics(false);
+
+    for (int s1 = 0; s1 < SQUARE_NB; ++s1) {
+        Bitboard b1 = sq_bb(s1);
+        Bitboard b_rays = bishop_attacks(s1, 0ULL);
+        Bitboard r_rays = rook_attacks(s1, 0ULL);
+        for (int s2 = 0; s2 < SQUARE_NB; ++s2) {
+            if (s1 == s2) continue;
+            Bitboard b2 = sq_bb(s2);
+            if (b_rays & b2) {
+                BETWEEN_BB[s1][s2] = bishop_attacks(s1, b2) & bishop_attacks(s2, b1);
+            } else if (r_rays & b2) {
+                BETWEEN_BB[s1][s2] = rook_attacks(s1, b2) & rook_attacks(s2, b1);
+            }
+        }
+    }
 }
 
 Bitboard bishop_attacks(int sq, Bitboard occ) {

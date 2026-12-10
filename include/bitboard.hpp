@@ -41,6 +41,7 @@ void init();
 extern Bitboard PAWN_ATTACKS[COLOR_NB][SQUARE_NB];
 extern Bitboard KNIGHT_ATTACKS[SQUARE_NB];
 extern Bitboard KING_ATTACKS[SQUARE_NB];
+extern Bitboard BETWEEN_BB[SQUARE_NB][SQUARE_NB];
 
 Bitboard bishop_attacks(int sq, Bitboard occ);
 Bitboard rook_attacks(int sq, Bitboard occ);

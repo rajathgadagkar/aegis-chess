@@ -59,6 +59,7 @@ void Searcher::clear_tt() {
     for (auto& w : workers_) {
         std::memset(w->history, 0, sizeof(w->history));
         std::memset(w->piece_history, 0, sizeof(w->piece_history));
+        std::memset(w->pawn_history, 0, sizeof(w->pawn_history));
         std::memset(w->conthist, 0, sizeof(w->conthist));
         std::memset(w->cap_history, 0, sizeof(w->cap_history));
         std::memset(w->pawn_corr, 0, sizeof(w->pawn_corr));
@@ -139,6 +140,7 @@ void Searcher::update_quiet_histories(Worker& w, const Board& board, Move m, int
     Piece moved = board.piece_on(m.from());
     if (moved != NO_PIECE) {
         update_stat(w.piece_history[moved][m.to()], bonus);
+        update_stat(w.pawn_history[board.pawn_hash() & (Worker::PAWN_HIST_SIZE - 1)][moved][m.to()], bonus);
         if (ply >= 1 && w.prev_piece[ply - 1] != NO_PIECE && !w.prev_move[ply - 1].is_null()) {
             update_stat(w.conthist[w.prev_piece[ply - 1]][w.prev_move[ply - 1].to()][moved][m.to()], bonus);
         }
@@ -169,6 +171,7 @@ int Searcher::get_quiet_history(const Worker& w, const Board& board, Move m, int
     Piece moved = board.piece_on(m.from());
     if (moved != NO_PIECE) {
         h += w.piece_history[moved][m.to()] / 2;
+        h += w.pawn_history[board.pawn_hash() & (Worker::PAWN_HIST_SIZE - 1)][moved][m.to()] / 2;
         if (ply >= 1 && w.prev_piece[ply - 1] != NO_PIECE && !w.prev_move[ply - 1].is_null()) {
             h += w.conthist[w.prev_piece[ply - 1]][w.prev_move[ply - 1].to()][moved][m.to()];
         }
@@ -233,7 +236,7 @@ void Searcher::pick_best_move(Move* moves, int* scores, int count, int idx) cons
     }
 }
 
-int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) {
+int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, bool in_chk) {
     uint64_t ln = ++w.local_nodes;
     if ((ln & 1023) == 0) {
         w.nodes.store(ln, std::memory_order_relaxed);
@@ -254,7 +257,6 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) 
 
     int orig_alpha = alpha;
     bool is_pv = (beta - alpha > 1);
-    bool in_chk = board.in_check();
 
     TTEntry tt_entry;
     Move tt_move{};
@@ -287,7 +289,11 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) 
     }
 
     MoveList list;
-    generate_pseudo_legal(board, list, !in_chk);
+    if (in_chk) {
+        generate_evasions(board, list);
+    } else {
+        generate_pseudo_legal(board, list, true);
+    }
 
     int scores[256];
     for (int i = 0; i < list.size(); ++i) {
@@ -343,7 +349,8 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) 
         }
         ++legal_moves;
 
-        int score = -quiescence(w, board, -beta, -alpha, ply + 1);
+        bool child_chk = board.in_check();
+        int score = -quiescence(w, board, -beta, -alpha, ply + 1, child_chk);
         board.unmake_move(m, undo);
 
         if (stop_.load(std::memory_order_relaxed)) return 0;
@@ -367,7 +374,7 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply) 
     return best_score;
 }
 
-int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, int ply, bool allow_null, bool cut_node) {
+int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, int ply, bool allow_null, bool cut_node, bool in_chk) {
     w.pv_length[ply] = ply;
 
     uint64_t ln = ++w.local_nodes;
@@ -399,11 +406,10 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
     if (ply >= MAX_PLY - 1) return eval_node(w, board, ply);
 
-    bool in_chk = board.in_check();
     if (in_chk) ++depth;
 
     if (depth <= 0) {
-        return quiescence(w, board, alpha, beta, ply);
+        return quiescence(w, board, alpha, beta, ply, in_chk);
     }
 
     int orig_alpha = alpha;
@@ -501,7 +507,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         // Razoring
         if (!is_pv && !in_chk && depth <= 3 && std::abs(alpha) < SCORE_MATE_IN_MAX) {
             if (eval + params::RazorMargin * depth < alpha) {
-                int q_score = quiescence(w, board, alpha, beta, ply);
+                int q_score = quiescence(w, board, alpha, beta, ply, false);
                 if (q_score <= alpha) return q_score;
             }
         }
@@ -516,13 +522,13 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             if (ply + 1 < MAX_PLY) w.prior_reduction[ply + 1] = 0;
             if (w.use_nnue) w.nnue_stack.push_null(ply);
             board.make_null_move(undo);
-            int score = -negamax(w, board, depth - 1 - R, -beta, -beta + 1, ply + 1, false, !cut_node);
+            int score = -negamax(w, board, depth - 1 - R, -beta, -beta + 1, ply + 1, false, !cut_node, false);
             board.unmake_null_move(undo);
 
             if (stop_.load(std::memory_order_relaxed)) return 0;
             if (score >= beta && score < SCORE_MATE_IN_MAX) {
                 if (depth < 12) return beta;
-                int ver = negamax(w, board, depth - 1 - R, beta - 1, beta, ply, false, cut_node);
+                int ver = negamax(w, board, depth - 1 - R, beta - 1, beta, ply, false, cut_node, false);
                 if (stop_.load(std::memory_order_relaxed)) return 0;
                 if (ver >= beta) return beta;
             }
@@ -556,9 +562,10 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                         continue;
                     }
 
-                    int score = -quiescence(w, board, -prob_beta, -prob_beta + 1, ply + 1);
+                    bool pc_chk = board.in_check();
+                    int score = -quiescence(w, board, -prob_beta, -prob_beta + 1, ply + 1, pc_chk);
                     if (score >= prob_beta) {
-                        score = -negamax(w, board, prob_depth, -prob_beta, -prob_beta + 1, ply + 1, true, !cut_node);
+                        score = -negamax(w, board, prob_depth, -prob_beta, -prob_beta + 1, ply + 1, true, !cut_node, pc_chk);
                     }
                     board.unmake_move(cm, undo);
 
@@ -649,16 +656,34 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                     return true;
                 }
             } else if (stage == STAGE_GEN_CAPS) {
-                generate_pseudo_legal(board, caps, true);
-                for (int k = 0; k < caps.size(); ++k) {
-                    Move cm = caps[k];
-                    Piece mp = board.piece_on(cm.from());
-                    PieceType att = type_of(mp);
-                    PieceType vic = cm.is_ep() ? PAWN : (cm.is_capture() ? type_of(board.piece_on(cm.to())) : PAWN);
-                    int cap_h = (cm.is_capture() && mp != NO_PIECE && vic < PIECE_TYPE_NB)
-                                    ? w.cap_history[mp][cm.to()][vic]
-                                    : 0;
-                    cap_scores[k] = MVV_LVA[att][vic] * 100 + (cm.is_promotion() ? 9000 : 0) + cap_h;
+                if (in_chk) {
+                    generate_evasions(board, caps);
+                    for (int k = 0; k < caps.size(); ++k) {
+                        Move cm = caps[k];
+                        if (cm.is_capture() || cm.is_promotion()) {
+                            Piece mp = board.piece_on(cm.from());
+                            PieceType att = type_of(mp);
+                            PieceType vic = cm.is_ep() ? PAWN : (cm.is_capture() ? type_of(board.piece_on(cm.to())) : PAWN);
+                            int cap_h = (cm.is_capture() && mp != NO_PIECE && vic < PIECE_TYPE_NB)
+                                            ? w.cap_history[mp][cm.to()][vic]
+                                            : 0;
+                            cap_scores[k] = 1000000 + MVV_LVA[att][vic] * 100 + (cm.is_promotion() ? 9000 : 0) + cap_h;
+                        } else {
+                            cap_scores[k] = get_quiet_history(w, board, cm, ply, 0ULL);
+                        }
+                    }
+                } else {
+                    generate_pseudo_legal(board, caps, true);
+                    for (int k = 0; k < caps.size(); ++k) {
+                        Move cm = caps[k];
+                        Piece mp = board.piece_on(cm.from());
+                        PieceType att = type_of(mp);
+                        PieceType vic = cm.is_ep() ? PAWN : (cm.is_capture() ? type_of(board.piece_on(cm.to())) : PAWN);
+                        int cap_h = (cm.is_capture() && mp != NO_PIECE && vic < PIECE_TYPE_NB)
+                                        ? w.cap_history[mp][cm.to()][vic]
+                                        : 0;
+                        cap_scores[k] = MVV_LVA[att][vic] * 100 + (cm.is_promotion() ? 9000 : 0) + cap_h;
+                    }
                 }
                 cap_idx = 0;
                 stage = STAGE_GOOD_CAPS;
@@ -669,12 +694,21 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                     int cs = cap_scores[cap_idx];
                     ++cap_idx;
                     if (cm == tried_tt_move || cm == excluded) continue;
+                    if (in_chk) {
+                        out_m = cm;
+                        out_score = cs;
+                        return true;
+                    }
                     if (cm.is_promotion() || board.see_ge(cm, 0)) {
                         out_m = cm;
                         out_score = 1000000 + cs;
                         return true;
                     }
                     bad_caps[bad_cap_count++] = cm;
+                }
+                if (in_chk) {
+                    stage = STAGE_DONE;
+                    continue;
                 }
                 // Prepare killer & countermove candidates before generating all quiets
                 killer_cand_count = 0;
@@ -802,7 +836,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             int s_beta = std::max(-SCORE_MATE_IN_MAX, tt_score - 2 * depth);
             int s_depth = (depth - 1) / 2;
             w.excluded_move[ply] = m;
-            int s_score = negamax(w, board, s_depth, s_beta - 1, s_beta, ply, false, cut_node);
+            int s_score = negamax(w, board, s_depth, s_beta - 1, s_beta, ply, false, cut_node, in_chk);
             w.excluded_move[ply] = Move{};
 
             if (stop_.load(std::memory_order_relaxed)) return 0;
@@ -850,7 +884,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         int score;
         if (legal_moves == 1) {
             if (ply + 1 < MAX_PLY) w.prior_reduction[ply + 1] = 0;
-            score = -negamax(w, board, new_depth, -beta, -alpha, ply + 1, true, is_pv ? false : !cut_node);
+            score = -negamax(w, board, new_depth, -beta, -alpha, ply + 1, true, is_pv ? false : !cut_node, gives_check);
         } else {
             int reduction = 0;
             if (depth >= 3 && legal_moves >= 3 && !in_chk && !gives_check) {
@@ -883,17 +917,17 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             }
 
             if (ply + 1 < MAX_PLY) w.prior_reduction[ply + 1] = reduction;
-            score = -negamax(w, board, new_depth - reduction, -alpha - 1, -alpha, ply + 1, true, true);
+            score = -negamax(w, board, new_depth - reduction, -alpha - 1, -alpha, ply + 1, true, true, gives_check);
             if (score > alpha && reduction > 0) {
                 if (ply + 1 < MAX_PLY) w.prior_reduction[ply + 1] = 0;
                 bool do_deeper = (score >= best_score + params::LMRDeeperMargin + 2 * new_depth);
                 bool do_shallower = (score < best_score + new_depth);
                 int re_depth = new_depth + (do_deeper ? 1 : 0) - (do_shallower ? 1 : 0);
-                score = -negamax(w, board, re_depth, -alpha - 1, -alpha, ply + 1, true, !cut_node);
+                score = -negamax(w, board, re_depth, -alpha - 1, -alpha, ply + 1, true, !cut_node, gives_check);
             }
             if (score > alpha && score < beta) {
                 if (ply + 1 < MAX_PLY) w.prior_reduction[ply + 1] = 0;
-                score = -negamax(w, board, new_depth, -beta, -alpha, ply + 1, true, false);
+                score = -negamax(w, board, new_depth, -beta, -alpha, ply + 1, true, false, gives_check);
             }
         }
 
@@ -1019,6 +1053,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
     result.best_move = root_legal[0];
 
     int max_d = std::clamp(limits.max_depth, 1, MAX_PLY - 1);
+    bool root_in_chk = board.in_check();
     int prev_score = 0;
     Move prev_best{};
     int best_stability = 0;
@@ -1041,7 +1076,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
 
         int asp_depth = search_depth;
         while (true) {
-            score = negamax(w, board, asp_depth, alpha, beta, 0, true, false);
+            score = negamax(w, board, asp_depth, alpha, beta, 0, true, false, root_in_chk);
             if (stop_.load(std::memory_order_relaxed) && depth > 1) {
                 break;
             }
@@ -1198,21 +1233,58 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
         }
     }
 
+    std::vector<SearchResult> results(num_threads_);
     std::vector<std::thread> helpers;
     helpers.reserve(num_threads_ - 1);
     for (int i = 1; i < num_threads_; ++i) {
-        helpers.emplace_back([this, i, board, limits]() {
-            run_worker(*workers_[i], board, limits, false);
+        helpers.emplace_back([this, i, board, limits, &results]() {
+            results[i] = run_worker(*workers_[i], board, limits, false);
         });
     }
 
-    SearchResult result = run_worker(*workers_[0], board, limits, true);
+    results[0] = run_worker(*workers_[0], board, limits, true);
 
     stop_.store(true, std::memory_order_relaxed);
     for (auto& t : helpers) {
         if (t.joinable()) t.join();
     }
 
+    int best_idx = 0;
+    if (num_threads_ > 1) {
+        int min_score = SCORE_INF;
+        int mate_idx = -1;
+        for (int i = 0; i < num_threads_; ++i) {
+            if (results[i].best_move.is_null() || results[i].depth <= 0) continue;
+            if (results[i].score > SCORE_MATE_IN_MAX) {
+                if (mate_idx == -1 || results[i].score > results[mate_idx].score) {
+                    mate_idx = i;
+                }
+            }
+            if (results[i].score < min_score) min_score = results[i].score;
+        }
+        if (mate_idx != -1) {
+            best_idx = mate_idx;
+        } else if (min_score < SCORE_INF) {
+            int64_t best_vote = -1;
+            for (int i = 0; i < num_threads_; ++i) {
+                if (results[i].best_move.is_null() || results[i].depth <= 0) continue;
+                Move cand = results[i].best_move;
+                int64_t vote = 0;
+                for (int j = 0; j < num_threads_; ++j) {
+                    if (results[j].best_move == cand && results[j].depth > 0) {
+                        vote += static_cast<int64_t>(results[j].score - min_score + 10) * results[j].depth;
+                    }
+                }
+                if (vote > best_vote ||
+                    (vote == best_vote && results[i].depth > results[best_idx].depth)) {
+                    best_vote = vote;
+                    best_idx = i;
+                }
+            }
+        }
+    }
+
+    SearchResult result = std::move(results[best_idx]);
     result.nodes = total_nodes();
     result.elapsed_ms = elapsed_ms();
     return result;

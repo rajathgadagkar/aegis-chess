@@ -363,6 +363,178 @@ void generate_quiets(const Board& board, MoveList& list) {
     }
 }
 
+void generate_evasions(const Board& board, MoveList& list) {
+    list.count = 0;
+
+    Color us = board.side();
+    Color them = ~us;
+    int ksq = board.king_sq(us);
+    Bitboard us_occ = board.color_bb(us);
+    Bitboard them_occ = board.color_bb(them);
+    Bitboard all_occ = us_occ | them_occ;
+    Bitboard occ_no_king = all_occ ^ sq_bb(ksq);
+
+    // 1. Legal king evasions (filter out attacked destination squares using occupancy without our king)
+    Bitboard king_moves = attacks::KING_ATTACKS[ksq] & ~us_occ;
+    while (king_moves) {
+        int to = pop_lsb(king_moves);
+        if ((board.attackers_to(to, occ_no_king) & them_occ) == 0) {
+            bool cap = (sq_bb(to) & them_occ) != 0;
+            list.push(Move(ksq, to, cap ? CAPTURE : QUIET));
+        }
+    }
+
+    // 2. Find checking pieces; if double check, only king evasions are possible
+    Bitboard checkers = board.attackers_to(ksq, all_occ) & them_occ;
+    if (!checkers || (checkers & (checkers - 1))) {
+        return;
+    }
+
+    // 3. Single check: non-king pieces can either capture the checker or interpose on BETWEEN_BB
+    int checker_sq = lsb(checkers);
+    Bitboard block_mask = attacks::BETWEEN_BB[ksq][checker_sq];
+    Bitboard target_mask = block_mask | checkers;
+    Bitboard empty = ~all_occ;
+
+    // 3a. Pawns
+    Bitboard pawns = board.piece_bb(us, PAWN);
+    if (us == WHITE) {
+        Bitboard single_push = (pawns << 8) & empty;
+        Bitboard push_evade = single_push & block_mask;
+        Bitboard promo_push = push_evade & RANK_8_BB;
+        Bitboard quiet_push = push_evade & ~RANK_8_BB;
+        Bitboard double_push = (((single_push & RANK_3_BB) << 8) & empty) & block_mask;
+
+        while (quiet_push) {
+            int to = pop_lsb(quiet_push);
+            list.push(Move(to - 8, to, QUIET));
+        }
+        while (double_push) {
+            int to = pop_lsb(double_push);
+            list.push(Move(to - 16, to, DOUBLE_PAWN_PUSH));
+        }
+        while (promo_push) {
+            int to = pop_lsb(promo_push);
+            push_promotions(list, to - 8, to, false);
+        }
+
+        Bitboard cap_left = ((pawns & ~FILE_A_BB) << 7) & checkers;
+        Bitboard cap_right = ((pawns & ~FILE_H_BB) << 9) & checkers;
+        while (cap_left) {
+            int to = pop_lsb(cap_left);
+            if (rank_of(to) == 7) push_promotions(list, to - 7, to, true);
+            else list.push(Move(to - 7, to, CAPTURE));
+        }
+        while (cap_right) {
+            int to = pop_lsb(cap_right);
+            if (rank_of(to) == 7) push_promotions(list, to - 9, to, true);
+            else list.push(Move(to - 9, to, CAPTURE));
+        }
+
+        if (board.ep_square() != NO_SQ) {
+            int ep = board.ep_square();
+            if (checker_sq == ep - 8 || (sq_bb(ep) & block_mask)) {
+                Bitboard ep_attackers = attacks::PAWN_ATTACKS[BLACK][ep] & pawns;
+                while (ep_attackers) {
+                    int from = pop_lsb(ep_attackers);
+                    list.push(Move(from, ep, EP_CAPTURE));
+                }
+            }
+        }
+    } else {
+        Bitboard single_push = (pawns >> 8) & empty;
+        Bitboard push_evade = single_push & block_mask;
+        Bitboard promo_push = push_evade & RANK_1_BB;
+        Bitboard quiet_push = push_evade & ~RANK_1_BB;
+        Bitboard double_push = (((single_push & RANK_6_BB) >> 8) & empty) & block_mask;
+
+        while (quiet_push) {
+            int to = pop_lsb(quiet_push);
+            list.push(Move(to + 8, to, QUIET));
+        }
+        while (double_push) {
+            int to = pop_lsb(double_push);
+            list.push(Move(to + 16, to, DOUBLE_PAWN_PUSH));
+        }
+        while (promo_push) {
+            int to = pop_lsb(promo_push);
+            push_promotions(list, to + 8, to, false);
+        }
+
+        Bitboard cap_left = ((pawns & ~FILE_A_BB) >> 9) & checkers;
+        Bitboard cap_right = ((pawns & ~FILE_H_BB) >> 7) & checkers;
+        while (cap_left) {
+            int to = pop_lsb(cap_left);
+            if (rank_of(to) == 0) push_promotions(list, to + 9, to, true);
+            else list.push(Move(to + 9, to, CAPTURE));
+        }
+        while (cap_right) {
+            int to = pop_lsb(cap_right);
+            if (rank_of(to) == 0) push_promotions(list, to + 7, to, true);
+            else list.push(Move(to + 7, to, CAPTURE));
+        }
+
+        if (board.ep_square() != NO_SQ) {
+            int ep = board.ep_square();
+            if (checker_sq == ep + 8 || (sq_bb(ep) & block_mask)) {
+                Bitboard ep_attackers = attacks::PAWN_ATTACKS[WHITE][ep] & pawns;
+                while (ep_attackers) {
+                    int from = pop_lsb(ep_attackers);
+                    list.push(Move(from, ep, EP_CAPTURE));
+                }
+            }
+        }
+    }
+
+    // 3b. Knights
+    Bitboard knights = board.piece_bb(us, KNIGHT);
+    while (knights) {
+        int from = pop_lsb(knights);
+        Bitboard att = attacks::KNIGHT_ATTACKS[from] & target_mask;
+        while (att) {
+            int to = pop_lsb(att);
+            bool cap = (sq_bb(to) & them_occ) != 0;
+            list.push(Move(from, to, cap ? CAPTURE : QUIET));
+        }
+    }
+
+    // 3c. Bishops
+    Bitboard bishops = board.piece_bb(us, BISHOP);
+    while (bishops) {
+        int from = pop_lsb(bishops);
+        Bitboard att = attacks::bishop_attacks(from, all_occ) & target_mask;
+        while (att) {
+            int to = pop_lsb(att);
+            bool cap = (sq_bb(to) & them_occ) != 0;
+            list.push(Move(from, to, cap ? CAPTURE : QUIET));
+        }
+    }
+
+    // 3d. Rooks
+    Bitboard rooks = board.piece_bb(us, ROOK);
+    while (rooks) {
+        int from = pop_lsb(rooks);
+        Bitboard att = attacks::rook_attacks(from, all_occ) & target_mask;
+        while (att) {
+            int to = pop_lsb(att);
+            bool cap = (sq_bb(to) & them_occ) != 0;
+            list.push(Move(from, to, cap ? CAPTURE : QUIET));
+        }
+    }
+
+    // 3e. Queens
+    Bitboard queens = board.piece_bb(us, QUEEN);
+    while (queens) {
+        int from = pop_lsb(queens);
+        Bitboard att = attacks::queen_attacks(from, all_occ) & target_mask;
+        while (att) {
+            int to = pop_lsb(att);
+            bool cap = (sq_bb(to) & them_occ) != 0;
+            list.push(Move(from, to, cap ? CAPTURE : QUIET));
+        }
+    }
+}
+
 void generate_legal(Board& board, MoveList& list, bool captures_only) {
     MoveList pseudo;
     generate_pseudo_legal(board, pseudo, captures_only);

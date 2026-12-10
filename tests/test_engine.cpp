@@ -463,6 +463,48 @@ void test_pseudo_legal() {
         }
     }
     check(partition_ok, "Movegen: captures + generate_quiets is an exact partition of all pseudo-legal moves");
+
+    // Check-evasion move generator equivalence against generate_legal across tricky check types
+    const std::vector<std::string> check_fens = {
+        "4k3/8/8/8/8/8/4r3/4K3 w - - 0 1",                                       // single rook check
+        "4k3/8/8/2b5/8/5N2/4P3/4K2R w - - 0 1",                                  // single bishop check (block + capture + king)
+        "4k3/8/8/8/8/3n4/4P3/4K3 w - - 0 1",                                     // knight check
+        "4k3/8/8/8/1b6/8/4r3/4K3 w - - 0 1",                                     // double check (bishop + rook)
+        "8/8/8/2k5/3pP3/8/8/4K3 b - e3 0 1",                                     // EP capture of checking pawn
+        "8/8/8/1k6/3pP3/8/8/5Q2 b - e3 0 1",                                     // EP block of discovered queen check
+        "3rk3/2P5/8/8/8/8/8/3K4 w - - 0 1",                                      // promotion capture of checking rook
+        "4k3/3P4/8/8/8/8/8/r3K3 w - - 0 1",                                      // rank check with pawn
+        "r1bqk1nr/pppp1Qpp/2n5/2b1p3/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4",    // checkmate (0 legal evasions)
+        "4r1k1/5ppp/8/8/8/1B6/4RPPP/4K3 b - - 0 1"                               // bishop check with pinned pieces
+    };
+    bool ev_ok = true;
+    for (const auto& fen : check_fens) {
+        Board b;
+        b.set_fen(fen);
+        if (!b.in_check()) continue;
+        MoveList legal, ev_raw, ev_legal;
+        generate_legal(b, legal, false);
+        generate_evasions(b, ev_raw);
+        Color us = b.side();
+        for (int i = 0; i < ev_raw.size(); ++i) {
+            UndoState u;
+            b.make_move(ev_raw[i], u);
+            if (!b.in_check(us)) ev_legal.push(ev_raw[i]);
+            b.unmake_move(ev_raw[i], u);
+        }
+        if (ev_legal.size() != legal.size()) {
+            ev_ok = false;
+            continue;
+        }
+        for (int i = 0; i < legal.size(); ++i) {
+            int found = 0;
+            for (int j = 0; j < ev_legal.size(); ++j) {
+                if (ev_legal[j] == legal[i]) ++found;
+            }
+            if (found != 1) ev_ok = false;
+        }
+    }
+    check(ev_ok, "Movegen: generate_evasions matches generate_legal on all in-check positions");
 }
 
 } // namespace

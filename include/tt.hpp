@@ -1,8 +1,8 @@
 #pragma once
 
 #include "types.hpp"
-#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 
 namespace chess {
@@ -25,17 +25,24 @@ struct TTEntry {
     bool pv = false;
 };
 
-// Lockless XOR-verified atomic transposition table entry (16 bytes, safe for Lazy SMP).
-struct AtomicTTEntry {
-    std::atomic<uint64_t> key_xor{0};
-    std::atomic<uint64_t> data{0};
+// Compact 10-byte transposition table entry (6 ways per 64-byte cache line).
+struct PackedTTEntry {
+    uint16_t key16 = 0;
+    uint16_t move = 0;
+    int16_t score = 0;
+    int16_t eval = SCORE_NONE;
+    int8_t depth = 0;
+    uint8_t meta = 0; // bits 0..1: flag, bit 2: pv, bits 3..7: gen
 };
+static_assert(sizeof(PackedTTEntry) == 10, "PackedTTEntry must be 10 bytes");
 
-// 4-way set-associative bucket aligned to a single 64-byte CPU cache line.
+// 6-way set-associative bucket aligned to a single 64-byte CPU cache line.
 struct alignas(64) TTBucket {
-    static constexpr int WAYS = 4;
-    AtomicTTEntry entries[WAYS];
+    static constexpr int WAYS = 6;
+    PackedTTEntry entries[WAYS];
+    uint8_t pad[4]{};
 };
+static_assert(sizeof(TTBucket) == 64, "TTBucket must be 64 bytes");
 
 class TranspositionTable {
 public:
@@ -68,8 +75,12 @@ private:
     size_t mask_ = 0;
     uint8_t gen_ = 0;
 
-    static uint64_t pack(Move best_move, int16_t score, int16_t eval, int8_t depth, uint8_t flag, uint8_t gen, bool pv);
-    static TTEntry unpack(Key key, uint64_t data);
+    static inline uint16_t key_tag(Key key) {
+        return static_cast<uint16_t>(key >> 48);
+    }
+    static inline uint8_t pack_meta(uint8_t flag, uint8_t gen, bool pv) {
+        return static_cast<uint8_t>((flag & 0x03U) | (pv ? 0x04U : 0U) | ((gen & 0x1FU) << 3));
+    }
 };
 
 } // namespace chess
