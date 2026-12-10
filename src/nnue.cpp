@@ -444,6 +444,16 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
                 int16x8_t p2  = vmulq_s16(v2, vld1q_s16(w + i + 16));
                 int16x8_t p3  = vmulq_s16(v3, vld1q_s16(w + i + 24));
 
+#if defined(__aarch64__)
+                acc32_a = vmlal_s16(acc32_a, vget_low_s16(p0), vget_low_s16(v0));
+                acc32_b = vmlal_high_s16(acc32_b, p0, v0);
+                acc32_c = vmlal_s16(acc32_c, vget_low_s16(p1), vget_low_s16(v1));
+                acc32_d = vmlal_high_s16(acc32_d, p1, v1);
+                acc32_a = vmlal_s16(acc32_a, vget_low_s16(p2), vget_low_s16(v2));
+                acc32_b = vmlal_high_s16(acc32_b, p2, v2);
+                acc32_c = vmlal_s16(acc32_c, vget_low_s16(p3), vget_low_s16(v3));
+                acc32_d = vmlal_high_s16(acc32_d, p3, v3);
+#else
                 acc32_a = vmlal_s16(acc32_a, vget_low_s16(p0),  vget_low_s16(v0));
                 acc32_b = vmlal_s16(acc32_b, vget_high_s16(p0), vget_high_s16(v0));
                 acc32_c = vmlal_s16(acc32_c, vget_low_s16(p1),  vget_low_s16(v1));
@@ -452,6 +462,7 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
                 acc32_b = vmlal_s16(acc32_b, vget_high_s16(p2), vget_high_s16(v2));
                 acc32_c = vmlal_s16(acc32_c, vget_low_s16(p3),  vget_low_s16(v3));
                 acc32_d = vmlal_s16(acc32_d, vget_high_s16(p3), vget_high_s16(v3));
+#endif
             }
         };
         screlu_exact(us, w_us);

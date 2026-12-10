@@ -518,7 +518,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                              + (tt_pv ? params::RFPTtPvBonus : 0)
                              + std::min(abs_corr / 3, 60);
             if (eval - rfp_margin >= beta) {
-                return eval;
+                return (eval + beta) / 2;
             }
         }
 
@@ -562,9 +562,13 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                 generate_pseudo_legal(board, caps, true);
                 int cap_scores[256];
                 for (int i = 0; i < caps.size(); ++i) {
-                    PieceType att = type_of(board.piece_on(caps[i].from()));
+                    Piece mp = board.piece_on(caps[i].from());
+                    PieceType att = type_of(mp);
                     PieceType vic = caps[i].is_ep() ? PAWN : type_of(board.piece_on(caps[i].to()));
-                    cap_scores[i] = MVV_LVA[att][vic] * 100 + (caps[i].is_promotion() ? 9000 : 0);
+                    int ch = (caps[i].is_capture() && mp != NO_PIECE && vic < PIECE_TYPE_NB)
+                                 ? w.cap_history[mp][caps[i].to()][vic] / 4
+                                 : 0;
+                    cap_scores[i] = MVV_LVA[att][vic] * 100 + (caps[i].is_promotion() ? 9000 : 0) + ch;
                 }
                 Color pc_us = board.side();
                 for (int i = 0; i < caps.size(); ++i) {
@@ -575,6 +579,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                     UndoState undo;
                     if (w.use_nnue) w.nnue_stack.push_move(board, cm, ply);
                     board.make_move(cm, undo);
+                    tt_.prefetch(board.hash());
                     if (board.in_check(pc_us)) {
                         board.unmake_move(cm, undo);
                         continue;
@@ -962,6 +967,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                         bool from_att = (lt & sq_bb(m.from())) != 0;
                         bool to_att   = (lt & sq_bb(m.to())) != 0;
                         if (from_att && !to_att) r -= 512;
+                        else if (!from_att && to_att) r += 512;
                     }
                     r -= std::clamp((move_hist * LMR_SCALE) / params::LMRHistDiv, -2 * LMR_SCALE, 2 * LMR_SCALE);
                     reduction = std::clamp(r / LMR_SCALE, 0, new_depth - 1);
@@ -1133,7 +1139,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
         int score = 0;
         int alpha = -SCORE_INF;
         int beta  =  SCORE_INF;
-        int delta = 16 + (w.id % 3) * 8;
+        int delta = params::AspDelta + (w.id % 3) * 8;
 
         if (search_depth >= 4 && std::abs(prev_score) < SCORE_MATE_IN_MAX) {
             alpha = std::max(-SCORE_INF, prev_score - delta);

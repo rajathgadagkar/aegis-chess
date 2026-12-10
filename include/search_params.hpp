@@ -30,7 +30,7 @@ namespace chess {
     X(LMRHistDiv,         8280, 3000,16384, 600) \
     X(LMRDeeperMargin,      60,   15,  160,  10) \
     X(HistBonusMult,        17,    6,   40,   3) \
-    X(AspDelta,             25,    8,   60,   4)
+    X(AspDelta,             16,    8,   60,   4)
 
 namespace params {
 

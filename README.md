@@ -2,10 +2,10 @@
 
 **AegisChess** is a high-performance, zero-dependency UCI chess engine written from scratch in modern C++17, paired with a browser-based **Play & Analysis Studio** hosted on GitHub Pages. Built around clean systems engineering and strict empirical validation, every search heuristic, evaluation term, and neural network generation is verified head-to-head against its predecessor before merging.
 
-## Highlights (`v4.0.0`)
+## Highlights (`v4.0.1`)
 
 - **Zero External Dependencies**: Pure C++17 engine, C++17 NNUE/Texel trainers, vanilla JS Web Studio, and Python testing scripts — compiles with `0` warnings under `-Wall -Wextra -Wpedantic`.
-- **Throughput**: `4.18M nps` single-threaded PGO on Apple Silicon (`4,775,367` nodes on 40-pos depth-12 `bench` in `1,142 ms`) and `16.6M nps` across 4 Lazy SMP threads (`depth 16` startpos in `116 ms`).
+- **Throughput**: `4.30M nps` single-threaded PGO on Apple Silicon (`4,550,220` nodes on 40-pos depth-12 `bench` in `1,058 ms`) and `16.6M nps` across 4 Lazy SMP threads (`depth 16` startpos in `116 ms`).
 - **Dual Evaluation Backends**: SIMD-accelerated (**ARM NEON / x86 AVX2**) horizontally-mirrored king-bucketed **`(8x768 -> 512)x2 -> 8` SCReLU NNUE** (`AEGISNN3`, Finny tables, lossless dead-neuron compaction) with automatic fallback to a Texel-tuned tapered Handcrafted Evaluation (HCE).
 - **Modern Search**: Lazy SMP with score+depth thread voting, 6-way 10-byte cache-line-packed TT, TT-first deferred move generation, dedicated check-evasion generator, Singular Extensions / Multi-Cut, ProbCut, LMR-depth pruning, 6-ply continuation history, pawn-structure & threat-indexed quiet history, and 5-table correction history (Pawn, Minor, Major, Non-Pawn, Continuation).
 - **Complete Endgame & Opening Support**: Built-in 889-position engine opening book (+ external `AEGISBK1` binary / text books), 3/4/5-piece Syzygy WDL/DTZ disk probing, and an exact retrograde-analyzed KPK bitbase + KBPK/4-piece draws.
@@ -161,8 +161,9 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v3.8.0` | **LMR-Depth Pruning** (extended futility, history leaf, quiet SEE), LMR `d>=2`, `skip_quiets` LMP, Quiescence CorrHist & Fail-Soft, Cached Quiet History MovePicker | `5,411,448` (40p d12, `4.51M nps` PGO) | **+92.4 ± 27.6 Elo** combined `300g` (`+113 =152 -35`, `100.0%` LOS) |
 | `v3.9.0` | **Quiescence TT-Score Refinement**, Smooth Aspiration (`±16`), Extended RFP (`d<=7`) & LMP (`d<=6`), Bad-Capture LMR, Capture-Cutoff Malus, Zero-Hash `unmake_move`, Cached NNUE `king_state` | `4,673,621` (40p d12, `4.31M nps` PGO) | **+37.2 ± 27.3 Elo** combined `300g` (`+88 =156 -56`, `99.6%` LOS) |
 | `v4.0.0` | **NNUE Gen 7 (`networks/aegis-v7.nnue`, `6.0 MB`)**: Full **8-Bucket `(8x768 -> 512)x2 -> 8` SCReLU** distilled from **`5,157,105` Stockfish-19-relabeled quiet positions** (`scripts/train_gen7.sh`, 8 shards, 30 epochs, val MSE `0.006485`) & **GNU GPLv3** license | `4,775,367` (40p d12, `4.18M nps` PGO; 4T d16 `16.6M nps`) | **+68.6 ± 37.9 Elo** (`200g` `50ms`: `+80 =79 -41`, `59.8%`, `100.0%` LOS) |
+| `v4.0.1` | ARM64 NEON `vmlal_high_s16` (`SMLAL2`) in exact SCReLU, LMR threat-destination penalty (`+512`), RFP fail-medium, ProbCut `cap_history` ordering + `tt_.prefetch`, `AspDelta` (`16`) wiring | `4,550,220` (40p d12, `4.30M nps` PGO, `-4.7%` nodes / `-4.9%` time) | **+8.1 ± 28.4 Elo** (`300g` combined: `+81 =145 -74`, `71.3%` LOS) |
 
-## Web Playground & Analysis Studio (`v4.0.0`)
+## Web Playground & Analysis Studio (`v4.0.1`)
 
 The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featuring:
 - **Categorized & Custom Time Controls**: UltraBullet (`0.5+0`), Bullet (`1+0`, `1+1`, `2+1`), Blitz (`3+0`, `3+2`, `5+0`, `5+3`), Rapid (`10+0`, `10+5`, `15+10`), Classical (`30+0`, `30+20`), persistent Custom Time Controls (`Minutes` + `Increment`), tenths-of-a-second precision under 10s, and Pause / Resume (`Space`).
@@ -174,8 +175,8 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] `v1.0.0`–`v2.9.0`: Magic Bitboards, Lazy SMP, Syzygy 5-Piece WDL/DTZ, KPK Bitbase, 889-Position Book, Texel Tuner, SIMD NNUE Foundation, Singular Extensions, ProbCut, 6-Ply ContHist, 5-Stage MovePicker, Lazy Accumulators
 - [x] `v3.0.0`–`v3.4.1`: King-Bucketed `(4x768 -> 512)x2 -> 8` SCReLU NNUE, Finny Tables, `fastchess` SPRT, 22-Param SPSA Tuner, Stockfish 19 Teacher Distillation (`aegis-v5.nnue`, `aegis-v6.nnue`), 4x-Unrolled NEON SIMD
 - [x] `v3.5.0`–`v3.9.0`: Minor/Major CorrHist, Full-Piece Threat Bitboards, 8-Bucket NNUE Architecture, 6-Way 10-Byte TT, Dedicated Check-Evasion Gen, Lossless Dead-Neuron Compaction, PGO (`4.31M nps`), LMR-Depth Pruning, Quiescence TT Refinement
-- [x] `v4.0.0`: Full 8-bucket `(8x768 -> 512)x2 -> 8` Gen 7 NNUE (`networks/aegis-v7.nnue`) trained on `5.16M` Stockfish-19-relabeled quiet positions (`+68.6 ± 37.9 Elo`, `100.0%` LOS over 200 games)
-- [ ] Run 200+ iter SPSA search tune calibrated to Gen 7 NNUE & scale to Gen 8 (15M+ positions)
+- [x] `v4.0.0`–`v4.0.1`: Full 8-bucket `(8x768 -> 512)x2 -> 8` Gen 7 NNUE (`networks/aegis-v7.nnue`, `5.16M` SF19 positions, `+68.6 Elo`) + NEON `SMLAL2` & search refinements (`-4.7%` nodes, `-4.9%` time)
+- [ ] Scale NNUE to Gen 8 (15M+ Stockfish-19-relabeled positions via `scripts/train_gen8.sh`) & run focused fixed-node SPSA tune
 - [ ] 6-piece Syzygy WDL/DTZ disk probing & full Polyglot Zobrist book compatibility
 
 ## Acknowledgments & Credits
