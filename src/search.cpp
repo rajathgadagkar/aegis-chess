@@ -288,8 +288,18 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
                 (4 * Worker::CORR_GRAIN);
         stand_pat = std::clamp(scale_eval(board, raw_unscaled) + corr, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1);
         best_score = stand_pat;
-        if (stand_pat >= beta) return stand_pat;
-        if (stand_pat > alpha) alpha = stand_pat;
+        if (tt_hit) {
+            int tt_sc = TranspositionTable::score_from_tt(tt_entry.score, ply);
+            if (std::abs(tt_sc) < SCORE_MATE_IN_MAX) {
+                if (tt_entry.flag == TT_EXACT ||
+                    (tt_entry.flag == TT_LOWER && tt_sc > best_score) ||
+                    (tt_entry.flag == TT_UPPER && tt_sc < best_score)) {
+                    best_score = tt_sc;
+                }
+            }
+        }
+        if (best_score >= beta) return best_score;
+        if (best_score > alpha) alpha = best_score;
 
         if (stand_pat + 1050 < alpha && board.has_non_pawn_material(side)) {
             return alpha;
@@ -503,7 +513,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
     if (excluded.is_null()) {
         // Reverse Futility Pruning (scaled by correction-history uncertainty)
-        if (!is_pv && !in_chk && depth <= 6 && std::abs(beta) < SCORE_MATE_IN_MAX) {
+        if (!is_pv && !in_chk && depth <= 7 && std::abs(beta) < SCORE_MATE_IN_MAX) {
             int rfp_margin = (improving ? params::RFPImprovingMult : params::RFPNonImprovingMult) * depth
                              + (tt_pv ? params::RFPTtPvBonus : 0)
                              + std::min(abs_corr / 3, 60);
@@ -851,7 +861,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         // Main-search LMP, History, Capture-History & SEE pruning (LMR-depth scaled)
         if (!is_root && !is_pv && !in_chk && excluded.is_null() &&
             best_score > -SCORE_MATE_IN_MAX && depth <= 8 && legal_moves > 0) {
-            if (is_quiet && depth <= 5 && legal_moves >= lmp_limit) {
+            if (is_quiet && depth <= 6 && legal_moves >= lmp_limit) {
                 skip_quiets = true;
                 continue;
             }
@@ -960,6 +970,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                     int r = LMR.table[d_idx][m_idx] / 2;
                     if (tt_pv) r -= LMR_SCALE;
                     if (cut_node) r += LMR_SCALE;
+                    if (stage == STAGE_BAD_CAPS) r += LMR_SCALE;
                     r -= std::clamp((cap_h * LMR_SCALE) / params::LMRHistDiv, -LMR_SCALE, LMR_SCALE);
                     reduction = std::clamp(r / LMR_SCALE, 0, new_depth - 1);
                 }
@@ -1020,6 +1031,12 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                         }
                     } else if (m.is_capture()) {
                         update_cap_history(w, board, m, bonus);
+                        if (quiet_count > 0) {
+                            ensure_threats();
+                            for (int q = 0; q < quiet_count; ++q) {
+                                update_quiet_histories(w, board, quiet_tried[q], ply, -bonus / 2, opp_all_att);
+                            }
+                        }
                     }
                     for (int c = 0; c < cap_count; ++c) {
                         update_cap_history(w, board, cap_tried[c], -bonus);
@@ -1116,7 +1133,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
         int score = 0;
         int alpha = -SCORE_INF;
         int beta  =  SCORE_INF;
-        int delta = params::AspDelta + (w.id % 3) * 10;
+        int delta = 16 + (w.id % 3) * 8;
 
         if (search_depth >= 4 && std::abs(prev_score) < SCORE_MATE_IN_MAX) {
             alpha = std::max(-SCORE_INF, prev_score - delta);
@@ -1133,12 +1150,12 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
                 beta = (alpha + beta) / 2;
                 alpha = std::max(-SCORE_INF, score - delta);
                 asp_depth = search_depth;
-                delta *= 2;
+                delta += delta / 2 + 5;
                 if (delta > 1000) alpha = -SCORE_INF;
             } else if (score >= beta) {
                 beta = std::min(SCORE_INF, score + delta);
                 if (asp_depth > 1 && std::abs(score) < SCORE_MATE_IN_MAX) --asp_depth;
-                delta *= 2;
+                delta += delta / 2 + 5;
                 if (delta > 1000) beta = SCORE_INF;
             } else {
                 break;

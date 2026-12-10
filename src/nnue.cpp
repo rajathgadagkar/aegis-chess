@@ -670,8 +670,8 @@ void AccumulatorStack::push_move(const Board& before_board, Move m, int ply, con
     const Color us = before_board.side();
     const Piece moving = before_board.piece_on(from);
 
-    uint8_t w_ks = static_cast<uint8_t>(king_state(WHITE, before_board.king_sq(WHITE), net.mirrored, net.kb_shift));
-    uint8_t b_ks = static_cast<uint8_t>(king_state(BLACK, before_board.king_sq(BLACK), net.mirrored, net.kb_shift));
+    uint8_t w_ks = dirty_[ply].white_ks;
+    uint8_t b_ks = dirty_[ply].black_ks;
     if (type_of(moving) == KING) {
         const uint8_t new_ks = static_cast<uint8_t>(king_state(us, to, net.mirrored, net.kb_shift));
         if (us == WHITE) {

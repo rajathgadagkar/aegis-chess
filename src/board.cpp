@@ -329,25 +329,25 @@ void Board::unmake_move(Move m, const UndoState& undo) {
     uint16_t flag = m.flag();
 
     if (flag == KING_CASTLE) {
-        if (us == WHITE) move_piece(W_ROOK, F1, H1);
-        else             move_piece(B_ROOK, F8, H8);
+        if (us == WHITE) move_piece_nohash(W_ROOK, F1, H1);
+        else             move_piece_nohash(B_ROOK, F8, H8);
     } else if (flag == QUEEN_CASTLE) {
-        if (us == WHITE) move_piece(W_ROOK, D1, A1);
-        else             move_piece(B_ROOK, D8, A8);
+        if (us == WHITE) move_piece_nohash(W_ROOK, D1, A1);
+        else             move_piece_nohash(B_ROOK, D8, A8);
     }
 
     if (m.is_promotion()) {
-        remove_piece(mailbox_[to], to);
-        put_piece(make_piece(us, PAWN), from);
+        remove_piece_nohash(mailbox_[to], to);
+        put_piece_nohash(make_piece(us, PAWN), from);
     } else {
-        move_piece(mailbox_[to], to, from);
+        move_piece_nohash(mailbox_[to], to, from);
     }
 
     if (flag == EP_CAPTURE) {
         int cap_sq = (us == WHITE) ? (to - 8) : (to + 8);
-        put_piece(undo.captured, cap_sq);
+        put_piece_nohash(undo.captured, cap_sq);
     } else if (undo.captured != NO_PIECE) {
-        put_piece(undo.captured, to);
+        put_piece_nohash(undo.captured, to);
     }
 
     castling_ = undo.castling;
@@ -395,10 +395,10 @@ bool Board::is_square_attacked(int sq, Color by) const {
 
     Bitboard occ = all_occ();
     Bitboard diag = piece_bb(by, BISHOP) | piece_bb(by, QUEEN);
-    if (attacks::bishop_attacks(sq, occ) & diag) return true;
+    if (diag && (attacks::bishop_attacks(sq, occ) & diag)) return true;
 
     Bitboard orth = piece_bb(by, ROOK) | piece_bb(by, QUEEN);
-    if (attacks::rook_attacks(sq, occ) & orth) return true;
+    if (orth && (attacks::rook_attacks(sq, occ) & orth)) return true;
 
     return false;
 }

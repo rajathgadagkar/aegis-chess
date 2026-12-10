@@ -93,6 +93,25 @@ private:
     void put_piece(Piece p, int sq);
     void remove_piece(Piece p, int sq);
     void move_piece(Piece p, int from, int to);
+    inline void put_piece_nohash(Piece p, int sq) {
+        Bitboard b = sq_bb(sq);
+        pieces_[p] |= b;
+        occ_[color_of(p)] |= b;
+        mailbox_[sq] = p;
+    }
+    inline void remove_piece_nohash(Piece p, int sq) {
+        Bitboard b = sq_bb(sq);
+        pieces_[p] ^= b;
+        occ_[color_of(p)] ^= b;
+        mailbox_[sq] = NO_PIECE;
+    }
+    inline void move_piece_nohash(Piece p, int from, int to) {
+        Bitboard from_to = sq_bb(from) | sq_bb(to);
+        pieces_[p] ^= from_to;
+        occ_[color_of(p)] ^= from_to;
+        mailbox_[from] = NO_PIECE;
+        mailbox_[to] = p;
+    }
     Key compute_hash() const;
 };
 
