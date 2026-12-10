@@ -36,6 +36,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v3.3.0` | **NNUE Gen 5 (`networks/aegis-v5.nnue`, Stockfish 19 Teacher Distillation)**: **1.56M Stockfish-19-Relabeled Quiet Positions** (`tools/relabel_sf.py`, `300–500` SF19 nodes/pos), **Warm-Start Teacher Fine-Tuning** from `aegis-v4.nnue` (25 epochs, `wdl=0.05`, leak-free game-level val MSE `0.009270 -> 0.006501`), **Fixed-Node SPRT Mode** (`--nodes`), and **Web Studio `v3.3.0`** (13 Categorized + Custom Time Controls, Live Accuracy %, Auto-Replay, `.pgn` Export, Shortcuts Modal) | `5,682,107` (40 pos, d12, `2.97M nps`, `-3.9%` nodes) | **+85.0 ± 39.6 Elo** (`fastchess` 200g `20k` nodes: `+97 =54 -49`, `62.0%`, `100.0%` LOS; **~2965 CCRL Blitz Elo** vs SF19) |
 | `v3.4.0` | **Scaled 512-Neuron NNUE Gen 6 (`networks/aegis-v6.nnue`)**: **`(4x768 -> 512)x2 -> 8` SCReLU** (`3.0 MB`), **4x-Unrolled ARM NEON SIMD** (`2.40M nps`), **Zero-Padded Backward-Compatible `AEGISNN3`/`AEGISNN2` Loader** & **Symmetry-Breaking Neuron Expansion**, trained across **3.12M Stockfish-19-Relabeled Positions** (`30` epochs, leak-free val MSE `0.006759 -> 0.006109`) & **Web Studio `v3.4.0`** | `5,830,650` (40 pos, d12, `2.40M nps`) | **+38.4 ± 38.7 Elo** fixed-node (`200g` `20k`: `+82 =58 -60`, `97.5%` LOS) / **+8.7 ± 42.3 Elo** wall-clock (`120g` `6+0.06`: `+28 =67 -25`) |
 | `v3.4.1` | **4x-Unrolled `int32` ARM NEON SCReLU** (`vrshrq_n_u16(..., 3)` + `vmlal_s16`, `+7.8%` steady-state NPS, `0 cp` eval diff), **SPSA Sign-Flip Fix** (`scripts/spsa.py`), **Cross-Shard `game_id` Fix** (`tools/nnue_trainer.cpp`), & **Web Studio `v3.4.1`** (instant Custom Time Control apply, Enter/live edit, `0`/decimal support, cache-busted assets) | `6,086,841` (40 pos, d12, `2.41M nps`) | **+26.1 Elo** wall-clock (`40g` `50ms/move`: `+13 =17 -10`, `53.8%`) |
+| `v3.5.0` | **Minor/Major Correction History** (`minor_hash`, `major_hash`, corr-scaled RFP), **Full-Piece Lazy Threat Bitboards** (`compute_threats`, threat-indexed quiet history & lesser-piece ordering/LMR), **Hindsight Extensions/Reductions & Cutoff-Count LMR**, **8-Bucket NNUE Architecture (`(8x768 -> 512)x2 -> 8`)** with bit-exact 4-bucket backward loading & **Exact `int16->int32` NEON SCReLU** (`[-127, 127]` clamped trainer export), plus **Zero-Dependency SPSA Internal Runner** (`scripts/spsa.py --internal`) | `5,522,378` (40 pos, d12, `2.50M nps`, `-9.3%` nodes) | **+52.5 Elo** wall-clock (`80g` `50ms/move`: `+28 =36 -16`, `57.5%`) |
 
 ## Engine Architecture
 
@@ -141,7 +142,7 @@ make nnue-trainer
 ./aegis-nnue-trainer --load-bin data/gen5.bin --resume networks/aegis-v4.nnue --epochs 20 --lr 0.0005 --wdl 0.25 --out networks/aegis-v5.nnue
 ```
 
-## Web Playground & Analysis Studio (`v3.4.1`)
+## Web Playground & Analysis Studio (`v3.5.0`)
 
 The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featuring:
 - **Expanded & Custom Time Controls with Low-Time Precision**: Categorized presets across **UltraBullet (`0.5+0`)**, **Bullet (`1+0`, `1+1`, `2+1`)**, **Blitz (`3+0`, `3+2`, `5+0`, `5+3`)**, **Rapid (`10+0`, `10+5`, `15+10`)**, and **Classical (`30+0`, `30+20`)**, plus a persistent **Custom Time Control** (`Minutes` + `Increment`), **tenths-of-a-second countdown under 10s**, low-time pulse highlight, and **Pause / Resume (`Space`)**.
@@ -180,7 +181,8 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] NNUE Gen 5 (`networks/aegis-v5.nnue`): Stockfish 19 Teacher Distillation across 1.56M quiet positions (`tools/relabel_sf.py`, `+85.0 ± 39.6 Elo`, 200g fixed-node `fastchess`, `100.0%` LOS) & Web Studio `v3.3.0`
 - [x] Scaled 512-Neuron NNUE Gen 6 (`networks/aegis-v6.nnue`): `(4x768 -> 512)x2 -> 8` SCReLU with 4x-unrolled NEON SIMD, backward-compatible zero-padded loader, and 3.12M Stockfish-19 teacher distillation (`+38.4 Elo` fixed-node / `+8.7 Elo` wall-clock `6+0.06`, `v3.4.0`)
 - [x] 4x-Unrolled `int32` ARM NEON SCReLU (`+7.8%` steady-state NPS, `+26.1 Elo` wall-clock), SPSA sign-flip & multi-shard `game_id` fixes, and Web Studio `v3.4.1` Custom Time Control fix
-- [ ] Deeper 200+ iter SPSA search tune calibrated to `aegis-v6.nnue` & `(8x768 -> 512)x2 -> 8` / `(4x768 -> 768)x2 -> 8` NNUE on 10M+ Stockfish-19 positions
+- [x] Minor/Major Correction History, Full-Piece Lazy Threat Bitboards & Threat-Indexed History, Hindsight Extensions/Reductions, Cutoff-Count LMR, 8-Bucket `(8x768 -> 512)x2 -> 8` NNUE + Exact `int16->int32` NEON Fast Path, and Zero-Dependency SPSA Internal Runner (`+52.5 Elo`, `v3.5.0`)
+- [ ] Train Gen 7 `(8x768 -> 512)x2 -> 8` NNUE on 10M+ Stockfish-19 positions & run 200+ iter SPSA tune calibrated to Gen 7
 - [ ] 6-piece Syzygy WDL/DTZ disk probing & full Polyglot Zobrist book compatibility
 
 ## License

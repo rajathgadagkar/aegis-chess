@@ -16,6 +16,8 @@ struct UndoState {
     Key hash = 0;
     Key pawn_hash = 0;
     Key non_pawn_hash[COLOR_NB]{};
+    Key minor_hash = 0;
+    Key major_hash = 0;
 };
 
 class Board {
@@ -39,6 +41,8 @@ public:
     Bitboard attackers_to(int sq, Bitboard occ) const;
     Bitboard pinned_pieces(Color us) const;
     Bitboard pawn_attacks_bb(Color c) const;
+    void compute_threats(Color by, Bitboard& pawn_att, Bitboard& minor_att,
+                         Bitboard& rook_att, Bitboard& all_att) const;
     bool see_ge(Move m, int threshold = 0) const;
     bool is_pseudo_legal(Move m) const;
     bool in_check(Color c) const;
@@ -63,6 +67,8 @@ public:
     Key hash() const { return hash_; }
     Key pawn_hash() const { return pawn_hash_; }
     Key non_pawn_hash(Color c) const { return non_pawn_hash_[c]; }
+    Key minor_hash() const { return minor_hash_; }
+    Key major_hash() const { return major_hash_; }
     int king_sq(Color c) const { return lsb(pieces_[make_piece(c, KING)]); }
 
 private:
@@ -78,6 +84,8 @@ private:
     Key hash_ = 0;
     Key pawn_hash_ = 0;
     Key non_pawn_hash_[COLOR_NB]{};
+    Key minor_hash_ = 0;
+    Key major_hash_ = 0;
 
     std::vector<Key> history_;
 

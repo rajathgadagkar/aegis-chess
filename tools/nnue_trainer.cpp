@@ -426,10 +426,11 @@ struct FloatNet {
         for (int b = 0; b < OUT_BUCKETS; ++b) {
             for (int i = 0; i < 2 * HID_SZ; ++i) {
                 q.out_weights[b][i] = static_cast<int16_t>(
-                    std::clamp<int>(static_cast<int>(std::lround(out_w[b * 2 * HID_SZ + i] * nnue::QB)), -32000, 32000));
+                    std::clamp<int>(static_cast<int>(std::lround(out_w[b * 2 * HID_SZ + i] * nnue::QB)), -127, 127));
             }
             q.out_bias[b] = static_cast<int32_t>(std::lround(out_b[b] * nnue::QA * nnue::QB));
         }
+        q.fast_screlu_safe = true;
         q.loaded = true;
         return q;
     }
@@ -832,7 +833,7 @@ int main(int argc, char** argv) {
             }
             for (int i = 0; i < OUT_BUCKETS * 2 * HID_SZ; ++i) {
                 adam_step(net.out_w[i], m_state.out_w[i], v_state.out_w[i], agg.out_w[i] * inv_n,
-                          cur_lr, bc1, bc2, 3.98f);
+                          cur_lr, bc1, bc2, 1.98f);
             }
             for (int b = 0; b < OUT_BUCKETS; ++b) {
                 adam_step(net.out_b[b], m_state.out_b[b], v_state.out_b[b], agg.out_b[b] * inv_n,

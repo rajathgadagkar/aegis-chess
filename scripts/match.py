@@ -56,12 +56,15 @@ class UCIEngineProc:
         self.send("isready")
         self.wait_for("readyok")
 
-    def best_move(self, moves, movetime_ms):
+    def best_move(self, moves, movetime_ms, fixed_nodes=0):
         pos_cmd = "position startpos"
         if moves:
             pos_cmd += " moves " + " ".join(moves)
         self.send(pos_cmd)
-        self.send(f"go movetime {movetime_ms}")
+        if fixed_nodes > 0:
+            self.send(f"go nodes {fixed_nodes}")
+        else:
+            self.send(f"go movetime {movetime_ms}")
         last_score = None
         while True:
             line = self.proc.stdout.readline()
@@ -85,7 +88,7 @@ class UCIEngineProc:
             self.proc.kill()
 
 
-def play_game(eng_w, eng_b, opening, movetime_ms, max_plies=220):
+def play_game(eng_w, eng_b, opening, movetime_ms, max_plies=220, fixed_nodes=0):
     eng_w.new_game()
     eng_b.new_game()
     moves = list(opening)
@@ -95,7 +98,7 @@ def play_game(eng_w, eng_b, opening, movetime_ms, max_plies=220):
     for _ in range(max_plies):
         white_to_move = (len(moves) % 2) == 0
         eng = eng_w if white_to_move else eng_b
-        mv, score = eng.best_move(moves, movetime_ms)
+        mv, score = eng.best_move(moves, movetime_ms, fixed_nodes=fixed_nodes)
         if mv == "0000" or mv == "(none)":
             # Side to move has no legal moves; use mate score if known else draw
             if score and score[0] == "mate":
@@ -134,6 +137,7 @@ def main():
     parser.add_argument("engine_b", help="Path to baseline engine binary")
     parser.add_argument("--games", type=int, default=20, help="Total games (even number)")
     parser.add_argument("--movetime", type=int, default=80, help="Time per move in ms")
+    parser.add_argument("--nodes", type=int, default=0, help="Fixed nodes per move (overrides --movetime)")
     parser.add_argument("--opt-a", action="append", default=[], help="UCI option for engine A (Name=Value)")
     parser.add_argument("--opt-b", action="append", default=[], help="UCI option for engine B (Name=Value)")
     args = parser.parse_args()
@@ -147,7 +151,7 @@ def main():
     try:
         for p in range(pairs):
             opening = OPENINGS[p % len(OPENINGS)]
-            r1 = play_game(ea, eb, opening, args.movetime)
+            r1 = play_game(ea, eb, opening, args.movetime, fixed_nodes=args.nodes)
             if r1 == 1:
                 wins += 1
             elif r1 == -1:
@@ -155,7 +159,7 @@ def main():
             else:
                 draws += 1
 
-            r2 = play_game(eb, ea, opening, args.movetime)
+            r2 = play_game(eb, ea, opening, args.movetime, fixed_nodes=args.nodes)
             if r2 == -1:
                 wins += 1
             elif r2 == 1:

@@ -61,7 +61,7 @@ private:
         uint64_t local_nodes = 0;
         std::atomic<uint64_t> nodes{0};
         Move killers[MAX_PLY][2]{};
-        int16_t history[COLOR_NB][SQUARE_NB][SQUARE_NB]{};
+        int16_t history[COLOR_NB][SQUARE_NB][SQUARE_NB][2][2]{};
         int16_t piece_history[PIECE_NB][SQUARE_NB]{};
         int16_t conthist[PIECE_NB][SQUARE_NB][PIECE_NB][SQUARE_NB]{};
         int16_t cap_history[PIECE_NB][SQUARE_NB][PIECE_TYPE_NB]{};
@@ -70,6 +70,8 @@ private:
         static constexpr int CORR_GRAIN = 64;
         int16_t pawn_corr[COLOR_NB][CORR_SIZE]{};
         int16_t non_pawn_corr[COLOR_NB][COLOR_NB][NP_CORR_SIZE]{};
+        int16_t minor_corr[COLOR_NB][NP_CORR_SIZE]{};
+        int16_t major_corr[COLOR_NB][NP_CORR_SIZE]{};
         int16_t cont_corr[COLOR_NB][PIECE_NB][SQUARE_NB]{};
         int16_t cont_corr2[COLOR_NB][PIECE_NB][SQUARE_NB]{};
         Move countermoves[COLOR_NB][SQUARE_NB][SQUARE_NB]{};
@@ -78,6 +80,8 @@ private:
         Move excluded_move[MAX_PLY]{};
         int static_eval[MAX_PLY]{};
         int double_ext[MAX_PLY]{};
+        int prior_reduction[MAX_PLY]{};
+        int cutoff_cnt[MAX_PLY + 2]{};
         Move pv_table[MAX_PLY][MAX_PLY]{};
         int pv_length[MAX_PLY]{};
         uint64_t root_nodes[SQUARE_NB][SQUARE_NB]{};
@@ -107,9 +111,9 @@ private:
     int scale_eval(const Board& board, int ev) const;
     int eval_node(const Worker& w, const Board& board, int ply) const;
     static void update_stat(int16_t& entry, int bonus);
-    void update_quiet_histories(Worker& w, const Board& board, Move m, int ply, int bonus);
+    void update_quiet_histories(Worker& w, const Board& board, Move m, int ply, int bonus, Bitboard opp_threats);
     void update_cap_history(Worker& w, const Board& board, Move m, int bonus);
-    int get_quiet_history(const Worker& w, const Board& board, Move m, int ply) const;
+    int get_quiet_history(const Worker& w, const Board& board, Move m, int ply, Bitboard opp_threats) const;
 
     int negamax(Worker& w, Board& board, int depth, int alpha, int beta, int ply, bool allow_null, bool cut_node);
     int quiescence(Worker& w, Board& board, int alpha, int beta, int ply);

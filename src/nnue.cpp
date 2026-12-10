@@ -195,19 +195,20 @@ bool load_network(const std::string& path) {
         in.read(reinterpret_cast<char*>(&base_in), sizeof(base_in));
         in.read(reinterpret_cast<char*>(&hid_sz), sizeof(hid_sz));
         in.read(reinterpret_cast<char*>(&buckets), sizeof(buckets));
-        if (!in || kb != KING_BUCKETS || base_in != BASE_INPUT_SIZE ||
+        if (!in || (kb != KING_BUCKETS && kb != 4) || base_in != BASE_INPUT_SIZE ||
             hid_sz == 0 || hid_sz > HIDDEN_SIZE || buckets != OUTPUT_BUCKETS) {
             return false;
         }
-        if (hid_sz == HIDDEN_SIZE) {
+        if (kb == KING_BUCKETS && hid_sz == HIDDEN_SIZE) {
             in.read(reinterpret_cast<char*>(tmp.ft_weights), sizeof(tmp.ft_weights));
             in.read(reinterpret_cast<char*>(tmp.ft_biases), sizeof(tmp.ft_biases));
             in.read(reinterpret_cast<char*>(tmp.out_weights), sizeof(tmp.out_weights));
             in.read(reinterpret_cast<char*>(tmp.out_bias), sizeof(tmp.out_bias));
             if (!in) return false;
         } else {
-            // Backward-compatible zero-padded expansion (e.g. 256 -> 512 hidden neurons).
-            std::vector<int16_t> old_ft_w(static_cast<size_t>(INPUT_SIZE) * hid_sz);
+            // Backward-compatible expansion for 4 -> 8 king buckets and/or 256 -> 512 hidden neurons.
+            const size_t old_in = static_cast<size_t>(kb) * BASE_INPUT_SIZE;
+            std::vector<int16_t> old_ft_w(old_in * hid_sz);
             std::vector<int16_t> old_ft_b(hid_sz);
             std::vector<int16_t> old_out_w(static_cast<size_t>(OUTPUT_BUCKETS) * 2 * hid_sz);
             in.read(reinterpret_cast<char*>(old_ft_w.data()),
@@ -219,10 +220,13 @@ bool load_network(const std::string& path) {
             in.read(reinterpret_cast<char*>(tmp.out_bias), sizeof(tmp.out_bias));
             if (!in) return false;
 
-            for (int f = 0; f < INPUT_SIZE; ++f) {
-                std::memcpy(tmp.ft_weights + static_cast<size_t>(f) * HIDDEN_SIZE,
-                            old_ft_w.data() + static_cast<size_t>(f) * hid_sz,
-                            hid_sz * sizeof(int16_t));
+            for (int new_kb = 0; new_kb < KING_BUCKETS; ++new_kb) {
+                const int src_kb = (kb == 4) ? (new_kb >> 1) : new_kb;
+                for (int f = 0; f < BASE_INPUT_SIZE; ++f) {
+                    std::memcpy(tmp.ft_weights + (static_cast<size_t>(new_kb) * BASE_INPUT_SIZE + f) * HIDDEN_SIZE,
+                                old_ft_w.data() + (static_cast<size_t>(src_kb) * BASE_INPUT_SIZE + f) * hid_sz,
+                                hid_sz * sizeof(int16_t));
+                }
             }
             std::memcpy(tmp.ft_biases, old_ft_b.data(), hid_sz * sizeof(int16_t));
             for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
@@ -307,6 +311,14 @@ bool load_network(const std::string& path) {
         return false;
     }
 
+    int max_abs_out = 0;
+    for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
+        for (int i = 0; i < 2 * HIDDEN_SIZE; ++i) {
+            int a = std::abs(static_cast<int>(tmp.out_weights[b][i]));
+            if (a > max_abs_out) max_abs_out = a;
+        }
+    }
+    tmp.fast_screlu_safe = (max_abs_out <= 127);
     tmp.loaded = true;
     g_net = tmp;
     g_path = path;
@@ -355,47 +367,79 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
     int32x4_t acc32_c = vdupq_n_s32(0);
     int32x4_t acc32_d = vdupq_n_s32(0);
 
-    auto screlu_accum = [&](const int16_t* a, const int16_t* w) {
-        for (int i = 0; i < HIDDEN_SIZE; i += 32) {
-            int16x8_t v0  = vminq_s16(vmaxq_s16(vld1q_s16(a + i),      vzero), vqa);
-            int16x8_t v1  = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 8),  vzero), vqa);
-            int16x8_t v2  = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 16), vzero), vqa);
-            int16x8_t v3  = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 24), vzero), vqa);
+    if (net.fast_screlu_safe) {
+        // Exact int16 -> int32 NEON path: |v * w| <= 255 * 127 = 32385 < 32767 (zero overflow, zero shift)
+        auto screlu_exact = [&](const int16_t* a, const int16_t* w) {
+            for (int i = 0; i < HIDDEN_SIZE; i += 32) {
+                int16x8_t v0  = vminq_s16(vmaxq_s16(vld1q_s16(a + i),      vzero), vqa);
+                int16x8_t v1  = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 8),  vzero), vqa);
+                int16x8_t v2  = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 16), vzero), vqa);
+                int16x8_t v3  = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 24), vzero), vqa);
 
-            uint16x8_t u0 = vreinterpretq_u16_s16(v0);
-            uint16x8_t u1 = vreinterpretq_u16_s16(v1);
-            uint16x8_t u2 = vreinterpretq_u16_s16(v2);
-            uint16x8_t u3 = vreinterpretq_u16_s16(v3);
+                int16x8_t p0  = vmulq_s16(v0, vld1q_s16(w + i));
+                int16x8_t p1  = vmulq_s16(v1, vld1q_s16(w + i + 8));
+                int16x8_t p2  = vmulq_s16(v2, vld1q_s16(w + i + 16));
+                int16x8_t p3  = vmulq_s16(v3, vld1q_s16(w + i + 24));
 
-            int16x8_t s0  = vreinterpretq_s16_u16(vrshrq_n_u16(vmulq_u16(u0, u0), 3));
-            int16x8_t s1  = vreinterpretq_s16_u16(vrshrq_n_u16(vmulq_u16(u1, u1), 3));
-            int16x8_t s2  = vreinterpretq_s16_u16(vrshrq_n_u16(vmulq_u16(u2, u2), 3));
-            int16x8_t s3  = vreinterpretq_s16_u16(vrshrq_n_u16(vmulq_u16(u3, u3), 3));
+                acc32_a = vmlal_s16(acc32_a, vget_low_s16(p0),  vget_low_s16(v0));
+                acc32_b = vmlal_s16(acc32_b, vget_high_s16(p0), vget_high_s16(v0));
+                acc32_c = vmlal_s16(acc32_c, vget_low_s16(p1),  vget_low_s16(v1));
+                acc32_d = vmlal_s16(acc32_d, vget_high_s16(p1), vget_high_s16(v1));
+                acc32_a = vmlal_s16(acc32_a, vget_low_s16(p2),  vget_low_s16(v2));
+                acc32_b = vmlal_s16(acc32_b, vget_high_s16(p2), vget_high_s16(v2));
+                acc32_c = vmlal_s16(acc32_c, vget_low_s16(p3),  vget_low_s16(v3));
+                acc32_d = vmlal_s16(acc32_d, vget_high_s16(p3), vget_high_s16(v3));
+            }
+        };
+        screlu_exact(us, w_us);
+        screlu_exact(them, w_them);
+        int32x4_t total = vaddq_s32(vaddq_s32(acc32_a, acc32_b), vaddq_s32(acc32_c, acc32_d));
+        sum = static_cast<int64_t>(vgetq_lane_s32(total, 0))
+            + static_cast<int64_t>(vgetq_lane_s32(total, 1))
+            + static_cast<int64_t>(vgetq_lane_s32(total, 2))
+            + static_cast<int64_t>(vgetq_lane_s32(total, 3));
+    } else {
+        auto screlu_accum = [&](const int16_t* a, const int16_t* w) {
+            for (int i = 0; i < HIDDEN_SIZE; i += 32) {
+                int16x8_t v0  = vminq_s16(vmaxq_s16(vld1q_s16(a + i),      vzero), vqa);
+                int16x8_t v1  = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 8),  vzero), vqa);
+                int16x8_t v2  = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 16), vzero), vqa);
+                int16x8_t v3  = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 24), vzero), vqa);
 
-            int16x8_t vw0 = vld1q_s16(w + i);
-            int16x8_t vw1 = vld1q_s16(w + i + 8);
-            int16x8_t vw2 = vld1q_s16(w + i + 16);
-            int16x8_t vw3 = vld1q_s16(w + i + 24);
+                uint16x8_t u0 = vreinterpretq_u16_s16(v0);
+                uint16x8_t u1 = vreinterpretq_u16_s16(v1);
+                uint16x8_t u2 = vreinterpretq_u16_s16(v2);
+                uint16x8_t u3 = vreinterpretq_u16_s16(v3);
 
-            acc32_a = vmlal_s16(acc32_a, vget_low_s16(s0),  vget_low_s16(vw0));
-            acc32_b = vmlal_s16(acc32_b, vget_high_s16(s0), vget_high_s16(vw0));
-            acc32_c = vmlal_s16(acc32_c, vget_low_s16(s1),  vget_low_s16(vw1));
-            acc32_d = vmlal_s16(acc32_d, vget_high_s16(s1), vget_high_s16(vw1));
-            acc32_a = vmlal_s16(acc32_a, vget_low_s16(s2),  vget_low_s16(vw2));
-            acc32_b = vmlal_s16(acc32_b, vget_high_s16(s2), vget_high_s16(vw2));
-            acc32_c = vmlal_s16(acc32_c, vget_low_s16(s3),  vget_low_s16(vw3));
-            acc32_d = vmlal_s16(acc32_d, vget_high_s16(s3), vget_high_s16(vw3));
-        }
-    };
+                int16x8_t s0  = vreinterpretq_s16_u16(vrshrq_n_u16(vmulq_u16(u0, u0), 3));
+                int16x8_t s1  = vreinterpretq_s16_u16(vrshrq_n_u16(vmulq_u16(u1, u1), 3));
+                int16x8_t s2  = vreinterpretq_s16_u16(vrshrq_n_u16(vmulq_u16(u2, u2), 3));
+                int16x8_t s3  = vreinterpretq_s16_u16(vrshrq_n_u16(vmulq_u16(u3, u3), 3));
 
-    screlu_accum(us, w_us);
-    screlu_accum(them, w_them);
-    int32x4_t total = vaddq_s32(vaddq_s32(acc32_a, acc32_b), vaddq_s32(acc32_c, acc32_d));
-    int64_t sum32 = static_cast<int64_t>(vgetq_lane_s32(total, 0))
-                  + static_cast<int64_t>(vgetq_lane_s32(total, 1))
-                  + static_cast<int64_t>(vgetq_lane_s32(total, 2))
-                  + static_cast<int64_t>(vgetq_lane_s32(total, 3));
-    sum = sum32 * 8;
+                int16x8_t vw0 = vld1q_s16(w + i);
+                int16x8_t vw1 = vld1q_s16(w + i + 8);
+                int16x8_t vw2 = vld1q_s16(w + i + 16);
+                int16x8_t vw3 = vld1q_s16(w + i + 24);
+
+                acc32_a = vmlal_s16(acc32_a, vget_low_s16(s0),  vget_low_s16(vw0));
+                acc32_b = vmlal_s16(acc32_b, vget_high_s16(s0), vget_high_s16(vw0));
+                acc32_c = vmlal_s16(acc32_c, vget_low_s16(s1),  vget_low_s16(vw1));
+                acc32_d = vmlal_s16(acc32_d, vget_high_s16(s1), vget_high_s16(vw1));
+                acc32_a = vmlal_s16(acc32_a, vget_low_s16(s2),  vget_low_s16(vw2));
+                acc32_b = vmlal_s16(acc32_b, vget_high_s16(s2), vget_high_s16(vw2));
+                acc32_c = vmlal_s16(acc32_c, vget_low_s16(s3),  vget_low_s16(vw3));
+                acc32_d = vmlal_s16(acc32_d, vget_high_s16(s3), vget_high_s16(vw3));
+            }
+        };
+        screlu_accum(us, w_us);
+        screlu_accum(them, w_them);
+        int32x4_t total = vaddq_s32(vaddq_s32(acc32_a, acc32_b), vaddq_s32(acc32_c, acc32_d));
+        int64_t sum32 = static_cast<int64_t>(vgetq_lane_s32(total, 0))
+                      + static_cast<int64_t>(vgetq_lane_s32(total, 1))
+                      + static_cast<int64_t>(vgetq_lane_s32(total, 2))
+                      + static_cast<int64_t>(vgetq_lane_s32(total, 3));
+        sum = sum32 * 8;
+    }
 #elif defined(AEGIS_USE_AVX2)
     const __m256i vzero = _mm256_setzero_si256();
     const __m256i vqa   = _mm256_set1_epi16(QA);

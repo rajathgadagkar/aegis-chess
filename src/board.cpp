@@ -63,6 +63,8 @@ void Board::clear() {
     pawn_hash_ = 0;
     non_pawn_hash_[WHITE] = 0;
     non_pawn_hash_[BLACK] = 0;
+    minor_hash_ = 0;
+    major_hash_ = 0;
     history_.clear();
 }
 
@@ -73,8 +75,14 @@ void Board::put_piece(Piece p, int sq) {
     mailbox_[sq] = p;
     Key k = zobrist::PIECE_KEYS[p][sq];
     hash_ ^= k;
-    if (type_of(p) == PAWN) pawn_hash_ ^= k;
-    else                    non_pawn_hash_[color_of(p)] ^= k;
+    PieceType pt = type_of(p);
+    if (pt == PAWN) {
+        pawn_hash_ ^= k;
+    } else {
+        non_pawn_hash_[color_of(p)] ^= k;
+        if (pt == KNIGHT || pt == BISHOP || pt == KING) minor_hash_ ^= k;
+        if (pt == ROOK   || pt == QUEEN  || pt == KING) major_hash_ ^= k;
+    }
 }
 
 void Board::remove_piece(Piece p, int sq) {
@@ -84,8 +92,14 @@ void Board::remove_piece(Piece p, int sq) {
     mailbox_[sq] = NO_PIECE;
     Key k = zobrist::PIECE_KEYS[p][sq];
     hash_ ^= k;
-    if (type_of(p) == PAWN) pawn_hash_ ^= k;
-    else                    non_pawn_hash_[color_of(p)] ^= k;
+    PieceType pt = type_of(p);
+    if (pt == PAWN) {
+        pawn_hash_ ^= k;
+    } else {
+        non_pawn_hash_[color_of(p)] ^= k;
+        if (pt == KNIGHT || pt == BISHOP || pt == KING) minor_hash_ ^= k;
+        if (pt == ROOK   || pt == QUEEN  || pt == KING) major_hash_ ^= k;
+    }
 }
 
 void Board::move_piece(Piece p, int from, int to) {
@@ -96,8 +110,14 @@ void Board::move_piece(Piece p, int from, int to) {
     mailbox_[to] = p;
     Key delta = zobrist::PIECE_KEYS[p][from] ^ zobrist::PIECE_KEYS[p][to];
     hash_ ^= delta;
-    if (type_of(p) == PAWN) pawn_hash_ ^= delta;
-    else                    non_pawn_hash_[color_of(p)] ^= delta;
+    PieceType pt = type_of(p);
+    if (pt == PAWN) {
+        pawn_hash_ ^= delta;
+    } else {
+        non_pawn_hash_[color_of(p)] ^= delta;
+        if (pt == KNIGHT || pt == BISHOP || pt == KING) minor_hash_ ^= delta;
+        if (pt == ROOK   || pt == QUEEN  || pt == KING) major_hash_ ^= delta;
+    }
 }
 
 Key Board::compute_hash() const {
@@ -235,6 +255,8 @@ void Board::make_move(Move m, UndoState& undo) {
     undo.pawn_hash = pawn_hash_;
     undo.non_pawn_hash[WHITE] = non_pawn_hash_[WHITE];
     undo.non_pawn_hash[BLACK] = non_pawn_hash_[BLACK];
+    undo.minor_hash = minor_hash_;
+    undo.major_hash = major_hash_;
 
     if (ep_square_ != NO_SQ) {
         hash_ ^= zobrist::EP_KEYS[file_of(ep_square_)];
@@ -335,6 +357,8 @@ void Board::unmake_move(Move m, const UndoState& undo) {
     pawn_hash_ = undo.pawn_hash;
     non_pawn_hash_[WHITE] = undo.non_pawn_hash[WHITE];
     non_pawn_hash_[BLACK] = undo.non_pawn_hash[BLACK];
+    minor_hash_ = undo.minor_hash;
+    major_hash_ = undo.major_hash;
 }
 
 void Board::make_null_move(UndoState& undo) {
@@ -439,6 +463,24 @@ Bitboard Board::pawn_attacks_bb(Color c) const {
         return ((pawns & ~FILE_A_BB) << 7) | ((pawns & ~FILE_H_BB) << 9);
     }
     return ((pawns & ~FILE_A_BB) >> 9) | ((pawns & ~FILE_H_BB) >> 7);
+}
+
+void Board::compute_threats(Color by, Bitboard& pawn_att, Bitboard& minor_att,
+                            Bitboard& rook_att, Bitboard& all_att) const {
+    const Bitboard occ = all_occ();
+    pawn_att = pawn_attacks_bb(by);
+    minor_att = 0;
+    Bitboard knights = piece_bb(by, KNIGHT);
+    while (knights) minor_att |= attacks::KNIGHT_ATTACKS[pop_lsb(knights)];
+    Bitboard bishops = piece_bb(by, BISHOP);
+    while (bishops) minor_att |= attacks::bishop_attacks(pop_lsb(bishops), occ);
+    rook_att = 0;
+    Bitboard rooks = piece_bb(by, ROOK);
+    while (rooks) rook_att |= attacks::rook_attacks(pop_lsb(rooks), occ);
+    Bitboard queen_att = 0;
+    Bitboard queens = piece_bb(by, QUEEN);
+    while (queens) queen_att |= attacks::queen_attacks(pop_lsb(queens), occ);
+    all_att = pawn_att | minor_att | rook_att | queen_att | attacks::KING_ATTACKS[king_sq(by)];
 }
 
 bool Board::see_ge(Move m, int threshold) const {

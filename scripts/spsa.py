@@ -8,16 +8,20 @@ Usage:
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+import match as uci_match
 
 
 def load_params_from_engine(engine_bin: str):
@@ -126,6 +130,56 @@ def run_fastchess_batch(
     return total, wins, losses, draws
 
 
+def run_internal_batch(
+    engine_bin: str,
+    movetime_ms: int,
+    fixed_nodes: int,
+    games: int,
+    concurrency: int,
+    hash_mb: int,
+    plus_opts: dict,
+    minus_opts: dict,
+):
+    pairs = max(1, games // 2)
+    base_opts = [f"Hash={hash_mb}", "Threads=1", "OwnBook=false"]
+    opts_a = base_opts + [f"{k}={v}" for k, v in plus_opts.items()]
+    opts_b = base_opts + [f"{k}={v}" for k, v in minus_opts.items()]
+    openings = [random.choice(uci_match.OPENINGS) for _ in range(pairs)]
+
+    def play_pair(opening):
+        ea = uci_match.UCIEngineProc(engine_bin, opts_a)
+        eb = uci_match.UCIEngineProc(engine_bin, opts_b)
+        w = l = d = 0
+        try:
+            r1 = uci_match.play_game(ea, eb, opening, movetime_ms, fixed_nodes=fixed_nodes)
+            if r1 == 1:
+                w += 1
+            elif r1 == -1:
+                l += 1
+            else:
+                d += 1
+            r2 = uci_match.play_game(eb, ea, opening, movetime_ms, fixed_nodes=fixed_nodes)
+            if r2 == -1:
+                w += 1
+            elif r2 == 1:
+                l += 1
+            else:
+                d += 1
+        finally:
+            ea.close()
+            eb.close()
+        return w, l, d
+
+    wins = losses = draws = 0
+    workers = max(1, min(concurrency, pairs))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for w, l, d in ex.map(play_pair, openings):
+            wins += w
+            losses += l
+            draws += d
+    return wins + losses + draws, wins, losses, draws
+
+
 def print_macro_block(params):
     print("\n// Copy into include/search_params.hpp:")
     print("#define AEGIS_SEARCH_PARAMS(X) \\")
@@ -141,11 +195,13 @@ def main():
     parser = argparse.ArgumentParser(description="SPSA Search Parameter Tuner for AegisChess")
     parser.add_argument("--engine", default=str(REPO_ROOT / "aegis-tune"))
     parser.add_argument("--fastchess", default=str(REPO_ROOT / "tools/bin/fastchess"))
+    parser.add_argument("--internal", action="store_true", help="Use built-in zero-dependency Python UCI runner")
     parser.add_argument("--book", default=str(REPO_ROOT / "books/8moves_v3.pgn"))
     parser.add_argument("--iters", type=int, default=200)
     parser.add_argument("--games", type=int, default=16, help="Paired games per iteration (even)")
     parser.add_argument("--tc", default="4+0.04")
-    parser.add_argument("--nodes", type=int, default=0, help="Fixed nodes/move (overrides --tc with tc=inf)")
+    parser.add_argument("--movetime", type=int, default=40, help="Movetime (ms) for internal runner when --nodes=0")
+    parser.add_argument("--nodes", type=int, default=0, help="Fixed nodes/move (overrides --tc/--movetime)")
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--hash", type=int, default=16)
     parser.add_argument("--alpha", type=float, default=0.602)
@@ -191,18 +247,31 @@ def main():
             plus_opts[p["name"]] = v_plus
             minus_opts[p["name"]] = v_minus
 
-        total, wins, losses, draws = run_fastchess_batch(
-            args.fastchess,
-            args.engine,
-            args.book,
-            args.tc,
-            args.nodes,
-            args.games,
-            args.concurrency,
-            args.hash,
-            plus_opts,
-            minus_opts,
-        )
+        use_internal = args.internal or not (os.path.isfile(args.fastchess) or shutil.which(args.fastchess))
+        if use_internal:
+            total, wins, losses, draws = run_internal_batch(
+                args.engine,
+                args.movetime,
+                args.nodes,
+                args.games,
+                args.concurrency,
+                args.hash,
+                plus_opts,
+                minus_opts,
+            )
+        else:
+            total, wins, losses, draws = run_fastchess_batch(
+                args.fastchess,
+                args.engine,
+                args.book,
+                args.tc,
+                args.nodes,
+                args.games,
+                args.concurrency,
+                args.hash,
+                plus_opts,
+                minus_opts,
+            )
 
         # Normalized score differential in [-1, +1]
         score_diff = (wins - losses) / max(1, total)

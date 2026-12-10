@@ -10,10 +10,10 @@
 namespace chess {
 namespace nnue {
 
-constexpr int KING_BUCKETS    = 4;   // 0: back-rank KS, 1: back-rank QS, 2: ranks 3-4, 3: ranks 5-8
+constexpr int KING_BUCKETS    = 8;   // 8 horizontally-mirrored king buckets (refining 4-bucket layout)
 constexpr int BASE_INPUT_SIZE = 768; // 2 perspectives * 6 piece types * 64 squares
-constexpr int INPUT_SIZE      = KING_BUCKETS * BASE_INPUT_SIZE; // 3072 king-bucketed features
-constexpr int HIDDEN_SIZE     = 512; // L1 size per perspective: (4x768 -> 512)x2 -> 8
+constexpr int INPUT_SIZE      = KING_BUCKETS * BASE_INPUT_SIZE; // 6144 king-bucketed features
+constexpr int HIDDEN_SIZE     = 512; // L1 size per perspective: (8x768 -> 512)x2 -> 8
 constexpr int OUTPUT_BUCKETS  = 8;   // Material-phase output heads by piece count
 constexpr int QA              = 255; // Feature transformer quantization
 constexpr int QB              = 64;  // Output layer quantization
@@ -24,16 +24,22 @@ inline int output_bucket(int piece_count) {
     return std::clamp((piece_count - 2) / 4, 0, OUTPUT_BUCKETS - 1);
 }
 
-// Map perspective's king square to one of 4 horizontally-mirrored king buckets:
-// 0: uncastled/center (d1-e2), 1: castled/flank (a1-c2 & f1-h2), 2: ranks 3-4, 3: ranks 5-8.
+// Map perspective's king square to one of 8 horizontally-mirrored king buckets:
+// 0: d1/e1, 1: d2/e2, 2: c1/f1/c2/f2, 3: a1-b2/g1-h2, 4: rank 3, 5: rank 4, 6: ranks 5-6, 7: ranks 7-8.
+// Note: (bucket >> 1) matches the legacy 4-bucket layout identically for zero-loss backward loading.
 inline int king_bucket(Color persp, int king_sq) {
     const int rel_ksq = (persp == WHITE) ? king_sq : (king_sq ^ 56);
     const int r  = rel_ksq >> 3;
     const int f  = rel_ksq & 7;
     const int mf = (f < 4) ? (f ^ 7) : f; // mirrored file in 4..7
-    if (r <= 1) return (mf >= 5) ? 1 : 0;
-    if (r <= 3) return 2;
-    return 3;
+    if (r <= 1) {
+        if (mf == 4) return r;            // 0 (rank 1 center), 1 (rank 2 center)
+        return (mf == 5) ? 2 : 3;         // 2 (f/c flank), 3 (g/h/a/b corner)
+    }
+    if (r == 2) return 4;
+    if (r == 3) return 5;
+    if (r <= 5) return 6;
+    return 7;
 }
 
 // Horizontal mirror XOR mask (7 if king is on files a-d and network uses mirroring, else 0).
@@ -41,7 +47,7 @@ inline int king_mirror_mask(int king_sq, bool mirrored) {
     return (mirrored && ((king_sq & 7) < 4)) ? 7 : 0;
 }
 
-// Combined bucket + mirror state index (0..7) for Finny table indexing and refresh detection.
+// Combined bucket + mirror state index (0..15) for Finny table indexing and refresh detection.
 inline int king_state(Color persp, int king_sq, bool mirrored) {
     return (king_bucket(persp, king_sq) << 1) | (king_mirror_mask(king_sq, mirrored) ? 1 : 0);
 }
@@ -70,7 +76,8 @@ struct alignas(64) Network {
     int16_t ft_biases[HIDDEN_SIZE]{};
     int16_t out_weights[OUTPUT_BUCKETS][2 * HIDDEN_SIZE]{};
     int32_t out_bias[OUTPUT_BUCKETS]{};
-    bool mirrored = true; // true for AEGISNN3 (horizontally mirrored), false for legacy AEGISNN1/2
+    bool mirrored = true;         // true for AEGISNN3 (horizontally mirrored), false for legacy AEGISNN1/2
+    bool fast_screlu_safe = false; // true when max |out_weights| <= 127 (exact int16->int32 NEON fast path)
     bool loaded = false;
 };
 
