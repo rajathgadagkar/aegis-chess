@@ -17,6 +17,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <random>
 #include <sstream>
@@ -383,7 +384,6 @@ struct FloatNet {
         // Break symmetry on zero-padded neurons when expanding from a smaller hidden layer (e.g. 256 -> 512).
         std::mt19937_64 rng(3401ULL);
         std::normal_distribution<float> d_ft(0.0f, 0.04f);
-        std::normal_distribution<float> d_out(0.0f, 0.01f);
         int expanded = 0;
         for (int i = 0; i < HID_SZ; ++i) {
             bool is_zero = (q.ft_biases[i] == 0);
@@ -399,8 +399,8 @@ struct FloatNet {
                     ft_shared[f * HID_SZ + i] = d_ft(rng);
                 }
                 for (int b = 0; b < OUT_BUCKETS; ++b) {
-                    out_w[b * 2 * HID_SZ + i]          = d_out(rng);
-                    out_w[b * 2 * HID_SZ + HID_SZ + i] = d_out(rng);
+                    out_w[b * 2 * HID_SZ + i]          = 0.0f;
+                    out_w[b * 2 * HID_SZ + HID_SZ + i] = 0.0f;
                 }
             }
         }
@@ -409,29 +409,29 @@ struct FloatNet {
         }
     }
 
-    nnue::Network quantize() const {
-        nnue::Network q;
+    std::unique_ptr<nnue::Network> quantize() const {
+        auto q = std::make_unique<nnue::Network>();
         for (int kb = 0; kb < KING_BKTS; ++kb) {
             const int kb_off = kb * BASE_IN_SZ * HID_SZ;
             for (int f = 0; f < BASE_IN_SZ * HID_SZ; ++f) {
                 float baked = ft_shared[f] + ft_w[kb_off + f];
-                q.ft_weights[kb_off + f] = static_cast<int16_t>(
+                q->ft_weights[kb_off + f] = static_cast<int16_t>(
                     std::clamp<int>(static_cast<int>(std::lround(baked * nnue::QA)), -32000, 32000));
             }
         }
         for (int i = 0; i < HID_SZ; ++i) {
-            q.ft_biases[i] = static_cast<int16_t>(
+            q->ft_biases[i] = static_cast<int16_t>(
                 std::clamp<int>(static_cast<int>(std::lround(ft_b[i] * nnue::QA)), -32000, 32000));
         }
         for (int b = 0; b < OUT_BUCKETS; ++b) {
             for (int i = 0; i < 2 * HID_SZ; ++i) {
-                q.out_weights[b][i] = static_cast<int16_t>(
+                q->out_weights[b][i] = static_cast<int16_t>(
                     std::clamp<int>(static_cast<int>(std::lround(out_w[b * 2 * HID_SZ + i] * nnue::QB)), -127, 127));
             }
-            q.out_bias[b] = static_cast<int32_t>(std::lround(out_b[b] * nnue::QA * nnue::QB));
+            q->out_bias[b] = static_cast<int32_t>(std::lround(out_b[b] * nnue::QA * nnue::QB));
         }
-        q.fast_screlu_safe = true;
-        q.loaded = true;
+        q->fast_screlu_safe = true;
+        q->loaded = true;
         return q;
     }
 };
@@ -669,7 +669,7 @@ int main(int argc, char** argv) {
 
     FloatNet net;
     if (!resume_net_path.empty()) {
-        if (!nnue::load_network(resume_net_path)) {
+        if (!nnue::load_network(resume_net_path, false)) {
             std::cerr << "Failed to load resume network: " << resume_net_path << std::endl;
             return 1;
         }
@@ -841,7 +841,7 @@ int main(int argc, char** argv) {
             }
         }
 
-        if (ep % 5 == 0 || ep == 1 || ep == epochs) {
+        {
             double val_mse = eval_loss(net, dataset, train_size, dataset.size(), wdl_weight);
             if (val_mse < best_val_mse) {
                 best_val_mse = val_mse;
@@ -854,8 +854,8 @@ int main(int argc, char** argv) {
         }
     }
 
-    nnue::Network qnet = best_net.quantize();
-    if (!nnue::save_network(out_nnue, qnet)) {
+    auto qnet = best_net.quantize();
+    if (!nnue::save_network(out_nnue, *qnet)) {
         std::cerr << "Failed to save quantized NNUE to " << out_nnue << std::endl;
         return 1;
     }
@@ -863,6 +863,6 @@ int main(int argc, char** argv) {
     Board sp;
     sp.set_fen(Board::STARTPOS_FEN);
     std::cout << "Saved quantized NNUE (" << out_nnue << ", best val MSE=" << best_val_mse
-              << "). Startpos eval: " << nnue::evaluate_direct(sp, qnet) << " cp" << std::endl;
+              << "). Startpos eval: " << nnue::evaluate_direct(sp, *qnet) << " cp" << std::endl;
     return 0;
 }

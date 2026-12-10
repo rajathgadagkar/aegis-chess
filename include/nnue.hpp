@@ -48,8 +48,8 @@ inline int king_mirror_mask(int king_sq, bool mirrored) {
 }
 
 // Combined bucket + mirror state index (0..15) for Finny table indexing and refresh detection.
-inline int king_state(Color persp, int king_sq, bool mirrored) {
-    return (king_bucket(persp, king_sq) << 1) | (king_mirror_mask(king_sq, mirrored) ? 1 : 0);
+inline int king_state(Color persp, int king_sq, bool mirrored, uint8_t kb_shift = 0) {
+    return ((king_bucket(persp, king_sq) >> kb_shift) << 1) | (king_mirror_mask(king_sq, mirrored) ? 1 : 0);
 }
 
 // Base 768-feature index (with optional horizontal mirroring).
@@ -76,13 +76,15 @@ struct alignas(64) Network {
     int16_t ft_biases[HIDDEN_SIZE]{};
     int16_t out_weights[OUTPUT_BUCKETS][2 * HIDDEN_SIZE]{};
     int32_t out_bias[OUTPUT_BUCKETS]{};
+    int active_hidden = HIDDEN_SIZE; // Compacted active L1 width (multiple of 32, <= HIDDEN_SIZE)
+    uint8_t kb_shift = 0;            // 1 for 4-bucket nets (compact L2-resident layout), 0 for 8-bucket nets
     bool mirrored = true;         // true for AEGISNN3 (horizontally mirrored), false for legacy AEGISNN1/2
     bool fast_screlu_safe = false; // true when max |out_weights| <= 127 (exact int16->int32 NEON fast path)
     bool loaded = false;
 };
 
 // Global active network and UCI toggle state.
-bool load_network(const std::string& path);
+bool load_network(const std::string& path, bool compact = true);
 bool save_network(const std::string& path, const Network& net);
 bool is_loaded();
 bool is_enabled();

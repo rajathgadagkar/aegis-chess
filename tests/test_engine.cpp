@@ -12,6 +12,7 @@
 #include <cassert>
 #include <cstdint>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -184,7 +185,8 @@ void test_see() {
 
 void test_nnue() {
     // Deterministic synthetic network to verify incremental math, symmetry, and binary I/O
-    nnue::Network net;
+    auto net_ptr = std::make_unique<nnue::Network>();
+    nnue::Network& net = *net_ptr;
     uint64_t seed = 0x123456789ABCDEF0ULL;
     auto next_i16 = [&](int range) -> int16_t {
         seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
@@ -265,6 +267,38 @@ void test_nnue() {
         bool match = loaded && (nnue::evaluate_direct(sp, net) == nnue::evaluate_direct(sp));
         std::remove(tmp_path.c_str());
         check(match, "NNUE: Binary AEGISNN3 save/load round-trip matches exact eval");
+    }
+
+    // 4. Lossless dead-neuron compaction matches uncompacted eval bit-for-bit
+    {
+        auto sparse_ptr = std::make_unique<nnue::Network>(net);
+        nnue::Network& sparse = *sparse_ptr;
+        // Zero out all output weights except 45 scattered neurons
+        for (int b = 0; b < nnue::OUTPUT_BUCKETS; ++b) {
+            for (int h = 0; h < nnue::HIDDEN_SIZE; ++h) {
+                if (h % 11 != 0 || h >= 495) {
+                    sparse.out_weights[b][h] = 0;
+                    sparse.out_weights[b][nnue::HIDDEN_SIZE + h] = 0;
+                }
+            }
+        }
+        const std::string tmp_path = "/tmp/aegis_test_sparse.nnue";
+        bool saved = nnue::save_network(tmp_path, sparse);
+        bool loaded_compact = saved && nnue::load_network(tmp_path, true);
+        int ah_compact = nnue::global_network().active_hidden;
+        bool exact_ok = loaded_compact && (ah_compact == 64);
+        nnue::AccumulatorStack cstack;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            int ref_ev = nnue::evaluate_direct(b, sparse);
+            int dir_ev = nnue::evaluate_direct(b);
+            cstack.refresh(b, 0);
+            int inc_ev = cstack.evaluate(b, 0);
+            if (dir_ev != ref_ev || inc_ev != ref_ev) exact_ok = false;
+        }
+        std::remove(tmp_path.c_str());
+        check(exact_ok, "NNUE: Lossless dead-neuron compaction (active_hidden=64) matches uncompacted eval bit-for-bit");
     }
 }
 

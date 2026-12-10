@@ -38,6 +38,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v3.4.1` | **4x-Unrolled `int32` ARM NEON SCReLU** (`vrshrq_n_u16(..., 3)` + `vmlal_s16`, `+7.8%` steady-state NPS, `0 cp` eval diff), **SPSA Sign-Flip Fix** (`scripts/spsa.py`), **Cross-Shard `game_id` Fix** (`tools/nnue_trainer.cpp`), & **Web Studio `v3.4.1`** (instant Custom Time Control apply, Enter/live edit, `0`/decimal support, cache-busted assets) | `6,086,841` (40 pos, d12, `2.41M nps`) | **+26.1 Elo** wall-clock (`40g` `50ms/move`: `+13 =17 -10`, `53.8%`) |
 | `v3.5.0` | **Minor/Major Correction History** (`minor_hash`, `major_hash`, corr-scaled RFP), **Full-Piece Lazy Threat Bitboards** (`compute_threats`, threat-indexed quiet history & lesser-piece ordering/LMR), **Hindsight Extensions/Reductions & Cutoff-Count LMR**, **8-Bucket NNUE Architecture (`(8x768 -> 512)x2 -> 8`)** with bit-exact 4-bucket backward loading & **Exact `int16->int32` NEON SCReLU** (`[-127, 127]` clamped trainer export), plus **Zero-Dependency SPSA Internal Runner** (`scripts/spsa.py --internal`) | `5,522,378` (40 pos, d12, `2.50M nps`, `-9.3%` nodes) | **+52.5 Elo** wall-clock (`80g` `50ms/move`: `+28 =36 -16`, `57.5%`) |
 | `v3.6.0` | **6-Way 10-Byte Cache-Line-Packed TT** (`+50%` hash capacity per MB), **Dedicated Check-Evasion Move Generator** (`generate_evasions` + precomputed `BETWEEN_BB`), **`in_chk` Tree Propagation**, **Pawn-Structure Quiet History** (`pawn_history[256]`), **Lazy SMP Score+Depth Thread Voting**, and **Profile-Guided Optimization** (`make pgo`) | `5,872,409` (40 pos, d12, `2.91M nps` PGO / `2.84M nps` std, `+12.1%` NPS) | **+46.6 Elo** wall-clock (`60g` `50ms/move`: `+20 =28 -12`, `56.7%`) |
+| `v3.7.0` | **Lossless NNUE Dead-Neuron Compaction** (`512 -> 96` active L1 lanes, **5.33x** SIMD & `memcpy` reduction), **L2-Resident 4-Bucket Layout** (`kb_shift=1`, shrinks active FT weights `6.3 MB -> 576 KB`, zero Finny churn within 4-bucket groups, 100% bit-exact eval), and **Heap-Allocated NNUE Loading/Trainer Fixes** | `5,872,409` (40 pos, d12, `4.01M nps` PGO, `+38.0%` NPS, exact node parity) | **+34.9 Elo** wall-clock (`60g` `50ms/move`: `+15 =36 -9`, `55.0%`) |
 
 ## Engine Architecture
 
@@ -144,7 +145,7 @@ make nnue-trainer
 ./aegis-nnue-trainer --load-bin data/gen5.bin --resume networks/aegis-v4.nnue --epochs 20 --lr 0.0005 --wdl 0.25 --out networks/aegis-v5.nnue
 ```
 
-## Web Playground & Analysis Studio (`v3.6.0`)
+## Web Playground & Analysis Studio (`v3.7.0`)
 
 The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featuring:
 - **Expanded & Custom Time Controls with Low-Time Precision**: Categorized presets across **UltraBullet (`0.5+0`)**, **Bullet (`1+0`, `1+1`, `2+1`)**, **Blitz (`3+0`, `3+2`, `5+0`, `5+3`)**, **Rapid (`10+0`, `10+5`, `15+10`)**, and **Classical (`30+0`, `30+20`)**, plus a persistent **Custom Time Control** (`Minutes` + `Increment`), **tenths-of-a-second countdown under 10s**, low-time pulse highlight, and **Pause / Resume (`Space`)**.
@@ -185,6 +186,7 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] 4x-Unrolled `int32` ARM NEON SCReLU (`+7.8%` steady-state NPS, `+26.1 Elo` wall-clock), SPSA sign-flip & multi-shard `game_id` fixes, and Web Studio `v3.4.1` Custom Time Control fix
 - [x] Minor/Major Correction History, Full-Piece Lazy Threat Bitboards & Threat-Indexed History, Hindsight Extensions/Reductions, Cutoff-Count LMR, 8-Bucket `(8x768 -> 512)x2 -> 8` NNUE + Exact `int16->int32` NEON Fast Path, and Zero-Dependency SPSA Internal Runner (`+52.5 Elo`, `v3.5.0`)
 - [x] 6-Way 10-Byte Cache-Line-Packed TT (`+50%` capacity), Dedicated Check-Evasion Move Generator (`generate_evasions`), `in_chk` Tree Propagation, Pawn-Structure Quiet History, Lazy SMP Thread Voting, and `make pgo` (`+12.1%` NPS, `+46.6 Elo`, `v3.6.0`)
+- [x] Lossless NNUE Dead-Neuron Compaction (`512 -> 96` active lanes, `6.3 MB -> 576 KB` L2-resident FT weights, `kb_shift=1`), Heap-Allocated NNUE Loading/Trainer (`+38.0%` PGO NPS, `+34.9 Elo`, `v3.7.0`)
 - [ ] Train Gen 7 `(8x768 -> 512)x2 -> 8` NNUE on 10M+ Stockfish-19 positions & run 200+ iter SPSA tune calibrated to Gen 7
 - [ ] 6-piece Syzygy WDL/DTZ disk probing & full Polyglot Zobrist book compatibility
 
