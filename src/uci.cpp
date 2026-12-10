@@ -19,7 +19,8 @@ UCIEngine::UCIEngine() {
     tb::init();
     board_.set_fen(Board::STARTPOS_FEN);
     book_.init();
-    if (nnue::load_network("networks/aegis-v6.nnue") ||
+    if (nnue::load_network("networks/aegis-v7.nnue") ||
+        nnue::load_network("networks/aegis-v6.nnue") ||
         nnue::load_network("networks/aegis-v5.nnue") ||
         nnue::load_network("networks/aegis-v4.nnue") ||
         nnue::load_network("networks/aegis-v3.nnue") ||
@@ -279,7 +280,7 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name Hash type spin default 32 min 1 max 1024\n"
                   << "option name Threads type spin default 1 min 1 max 64\n"
                   << "option name UseNNUE type check default true\n"
-                  << "option name EvalFile type string default networks/aegis-v6.nnue\n"
+                  << "option name EvalFile type string default networks/aegis-v7.nnue\n"
                   << "option name OwnBook type check default true\n"
                   << "option name BookBestMove type check default false\n"
                   << "option name BookFile type string default <empty>\n"
