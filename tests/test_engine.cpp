@@ -300,6 +300,82 @@ void test_nnue() {
         std::remove(tmp_path.c_str());
         check(exact_ok, "NNUE: Lossless dead-neuron compaction (active_hidden=64) matches uncompacted eval bit-for-bit");
     }
+
+    // 5. 16-king-bucket Pairwise (AEGISNN4) incremental accumulator, symmetry, fast NEON path, and save/load round-trip
+    {
+        auto pw_ptr = std::make_unique<nnue::Network>();
+        nnue::Network& pw = *pw_ptr;
+        pw.num_king_buckets = 16;
+        pw.mirrored = true;
+        pw.pairwise = true;
+        pw.fast_screlu_safe = true;
+        pw.loaded = true;
+        for (int i = 0; i < nnue::INPUT_SIZE * nnue::HIDDEN_SIZE; ++i) pw.ft_weights[i] = next_i16(60);
+        for (int i = 0; i < nnue::HIDDEN_SIZE; ++i) pw.ft_biases[i] = next_i16(40);
+        constexpr int HALF_L1 = nnue::HIDDEN_SIZE / 2;
+        for (int b = 0; b < nnue::OUTPUT_BUCKETS; ++b) {
+            for (int i = 0; i < HALF_L1; ++i) {
+                pw.out_weights[b][i] = next_i16(60);
+                pw.out_weights[b][nnue::HIDDEN_SIZE + i] = next_i16(60);
+            }
+            pw.out_bias[b] = static_cast<int32_t>(next_i16(40));
+        }
+
+        // 5a. Incremental + Finny table equivalence on all legal moves (incl. 16-bucket king crossings)
+        bool pw_inc_ok = true;
+        nnue::AccumulatorStack pw_stack;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            pw_stack.refresh(b, 0, pw);
+            MoveList legal;
+            generate_legal(b, legal, false);
+            for (int i = 0; i < legal.size(); ++i) {
+                pw_stack.push_move(b, legal[i], 0, pw);
+                UndoState u;
+                b.make_move(legal[i], u);
+                int inc_ev = pw_stack.evaluate(b, 1, pw);
+                int dir_ev = nnue::evaluate_direct(b, pw);
+                if (inc_ev != dir_ev) pw_inc_ok = false;
+                b.unmake_move(legal[i], u);
+            }
+        }
+        check(pw_inc_ok, "NNUE: 16-bucket Pairwise (AEGISNN4) incremental + Finny matches direct eval");
+
+        // 5b. Fast NEON path (fast_screlu_safe=true) matches scalar fallback (fast_screlu_safe=false) bit-for-bit
+        bool pw_simd_ok = true;
+        auto pw_slow_ptr = std::make_unique<nnue::Network>(pw);
+        pw_slow_ptr->fast_screlu_safe = false;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            if (nnue::evaluate_direct(b, pw) != nnue::evaluate_direct(b, *pw_slow_ptr)) {
+                pw_simd_ok = false;
+            }
+        }
+        check(pw_simd_ok, "NNUE: 16-bucket Pairwise NEON exact path matches scalar fallback bit-for-bit");
+
+        // 5c. Perspective symmetry on vertically mirrored position
+        Board w_pos, b_pos;
+        w_pos.set_fen("r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4");
+        b_pos.set_fen("rnbqk2r/pppp1ppp/5n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQK2R b KQkq - 4 4");
+        check(nnue::evaluate_direct(w_pos, pw) == nnue::evaluate_direct(b_pos, pw),
+              "NNUE: 16-bucket Pairwise perspective symmetry on vertically mirrored position");
+
+        // 5d. Binary AEGISNN4 save/load round-trip
+        const std::string tmp_path = "/tmp/aegis_test_pw16.nnue";
+        bool saved = nnue::save_network(tmp_path, pw);
+        bool loaded = saved && nnue::load_network(tmp_path);
+        const auto& g = nnue::global_network();
+        bool rt_ok = loaded && g.pairwise && g.num_king_buckets == 16 && g.fast_screlu_safe;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            if (nnue::evaluate_direct(b, pw) != nnue::evaluate_direct(b)) rt_ok = false;
+        }
+        std::remove(tmp_path.c_str());
+        check(rt_ok, "NNUE: Binary AEGISNN4 16-bucket Pairwise save/load round-trip matches exact eval");
+    }
 }
 
 void test_book() {

@@ -210,6 +210,7 @@ def main():
     parser.add_argument("--state", default=str(REPO_ROOT / "spsa_state.json"))
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--only", default="", help="Comma-separated subset of parameter names to tune")
     args = parser.parse_args()
 
     random.seed(args.seed)
@@ -225,6 +226,11 @@ def main():
         start_iter = 1
         print(f"Loaded {len(params)} tunable parameters from {args.engine}")
 
+    only_set = {s.strip() for s in args.only.split(",") if s.strip()} if args.only else None
+    active_params = [p for p in params if only_set is None or p["name"] in only_set]
+    if only_set is not None:
+        print(f"Tuning focused subset ({len(active_params)} params): {[p['name'] for p in active_params]}")
+
     A = 0.1 * args.iters
 
     for k in range(start_iter, args.iters + 1):
@@ -235,7 +241,7 @@ def main():
         plus_opts = {}
         minus_opts = {}
 
-        for p in params:
+        for p in active_params:
             d = 1 if random.random() < 0.5 else -1
             deltas[p["name"]] = d
             c_i = max(1.0, p["step"] * c_scale)
@@ -276,7 +282,7 @@ def main():
         # Normalized score differential in [-1, +1]
         score_diff = (wins - losses) / max(1, total)
 
-        for p in params:
+        for p in active_params:
             d = deltas[p["name"]]
             step_update = a_scale * p["step"] * score_diff * d
             p["val"] = max(p["min"], min(p["max"], p["val"] + step_update))

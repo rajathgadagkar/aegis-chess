@@ -22,6 +22,7 @@ namespace {
 constexpr char MAGIC_V1[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '1'};
 constexpr char MAGIC_V2[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '2'};
 constexpr char MAGIC_V3[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '3'};
+constexpr char MAGIC_V4[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '4'};
 
 Network g_net;
 bool g_enabled = false;
@@ -279,27 +280,54 @@ bool load_network(const std::string& path, bool compact) {
 
     auto tmp_ptr = std::make_unique<Network>();
     Network& tmp = *tmp_ptr;
-    int src_kb_count = KING_BUCKETS;
 
-    if (std::memcmp(magic, MAGIC_V3, 8) == 0) {
+    if (std::memcmp(magic, MAGIC_V4, 8) == 0) {
+        // AEGISNN4: (kb x 768 -> 512)x2 -> 8 Pairwise (u0 * u1) single-layer network.
         uint32_t kb = 0, base_in = 0, hid_sz = 0, buckets = 0;
         in.read(reinterpret_cast<char*>(&kb), sizeof(kb));
         in.read(reinterpret_cast<char*>(&base_in), sizeof(base_in));
         in.read(reinterpret_cast<char*>(&hid_sz), sizeof(hid_sz));
         in.read(reinterpret_cast<char*>(&buckets), sizeof(buckets));
-        if (!in || (kb != KING_BUCKETS && kb != 4) || base_in != BASE_INPUT_SIZE ||
+        if (!in || (kb != 4 && kb != 8 && kb != 16) || base_in != BASE_INPUT_SIZE ||
+            hid_sz != HIDDEN_SIZE || buckets != OUTPUT_BUCKETS) {
+            return false;
+        }
+        const size_t ft_elems = static_cast<size_t>(kb) * BASE_INPUT_SIZE * HIDDEN_SIZE;
+        in.read(reinterpret_cast<char*>(tmp.ft_weights),
+                static_cast<std::streamsize>(ft_elems * sizeof(int16_t)));
+        in.read(reinterpret_cast<char*>(tmp.ft_biases), sizeof(tmp.ft_biases));
+        constexpr int HALF_L1 = HIDDEN_SIZE / 2;
+        for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
+            in.read(reinterpret_cast<char*>(tmp.out_weights[b]),
+                    static_cast<std::streamsize>(HALF_L1 * sizeof(int16_t)));
+            in.read(reinterpret_cast<char*>(tmp.out_weights[b] + HIDDEN_SIZE),
+                    static_cast<std::streamsize>(HALF_L1 * sizeof(int16_t)));
+        }
+        in.read(reinterpret_cast<char*>(tmp.out_bias), sizeof(tmp.out_bias));
+        if (!in) return false;
+        tmp.num_king_buckets = static_cast<uint8_t>(kb);
+        tmp.mirrored = true;
+        tmp.pairwise = true;
+    } else if (std::memcmp(magic, MAGIC_V3, 8) == 0) {
+        uint32_t kb = 0, base_in = 0, hid_sz = 0, buckets = 0;
+        in.read(reinterpret_cast<char*>(&kb), sizeof(kb));
+        in.read(reinterpret_cast<char*>(&base_in), sizeof(base_in));
+        in.read(reinterpret_cast<char*>(&hid_sz), sizeof(hid_sz));
+        in.read(reinterpret_cast<char*>(&buckets), sizeof(buckets));
+        if (!in || (kb != 4 && kb != 8 && kb != 16) || base_in != BASE_INPUT_SIZE ||
             hid_sz == 0 || hid_sz > HIDDEN_SIZE || buckets != OUTPUT_BUCKETS) {
             return false;
         }
-        src_kb_count = static_cast<int>(kb);
-        if (kb == KING_BUCKETS && hid_sz == HIDDEN_SIZE) {
-            in.read(reinterpret_cast<char*>(tmp.ft_weights), sizeof(tmp.ft_weights));
+        tmp.num_king_buckets = static_cast<uint8_t>(kb);
+        if (hid_sz == HIDDEN_SIZE) {
+            const size_t ft_elems = static_cast<size_t>(kb) * BASE_INPUT_SIZE * HIDDEN_SIZE;
+            in.read(reinterpret_cast<char*>(tmp.ft_weights),
+                    static_cast<std::streamsize>(ft_elems * sizeof(int16_t)));
             in.read(reinterpret_cast<char*>(tmp.ft_biases), sizeof(tmp.ft_biases));
             in.read(reinterpret_cast<char*>(tmp.out_weights), sizeof(tmp.out_weights));
             in.read(reinterpret_cast<char*>(tmp.out_bias), sizeof(tmp.out_bias));
             if (!in) return false;
         } else {
-            // Backward-compatible expansion for 4 -> 8 king buckets and/or 256 -> 512 hidden neurons.
             const size_t old_in = static_cast<size_t>(kb) * BASE_INPUT_SIZE;
             std::vector<int16_t> old_ft_w(old_in * hid_sz);
             std::vector<int16_t> old_ft_b(hid_sz);
@@ -313,11 +341,10 @@ bool load_network(const std::string& path, bool compact) {
             in.read(reinterpret_cast<char*>(tmp.out_bias), sizeof(tmp.out_bias));
             if (!in) return false;
 
-            for (int new_kb = 0; new_kb < KING_BUCKETS; ++new_kb) {
-                const int src_kb = (kb == 4) ? (new_kb >> 1) : new_kb;
+            for (uint32_t k = 0; k < kb; ++k) {
                 for (int f = 0; f < BASE_INPUT_SIZE; ++f) {
-                    std::memcpy(tmp.ft_weights + (static_cast<size_t>(new_kb) * BASE_INPUT_SIZE + f) * HIDDEN_SIZE,
-                                old_ft_w.data() + (static_cast<size_t>(src_kb) * BASE_INPUT_SIZE + f) * hid_sz,
+                    std::memcpy(tmp.ft_weights + (static_cast<size_t>(k) * BASE_INPUT_SIZE + f) * HIDDEN_SIZE,
+                                old_ft_w.data() + (static_cast<size_t>(k) * BASE_INPUT_SIZE + f) * hid_sz,
                                 hid_sz * sizeof(int16_t));
                 }
             }
@@ -330,8 +357,6 @@ bool load_network(const std::string& path, bool compact) {
         }
         tmp.mirrored = true;
     } else if (std::memcmp(magic, MAGIC_V2, 8) == 0) {
-        // Backward-compatible loader for AEGISNN2 (768 -> old_hid)x2 -> 8 nets:
-        // replicate the single feature transformer across all KING_BUCKETS (and zero-pad if expanded).
         uint32_t in_sz = 0, hid_sz = 0, buckets = 0;
         in.read(reinterpret_cast<char*>(&in_sz), sizeof(in_sz));
         in.read(reinterpret_cast<char*>(&hid_sz), sizeof(hid_sz));
@@ -351,7 +376,8 @@ bool load_network(const std::string& path, bool compact) {
         in.read(reinterpret_cast<char*>(tmp.out_bias), sizeof(tmp.out_bias));
         if (!in) return false;
 
-        for (int kb = 0; kb < KING_BUCKETS; ++kb) {
+        tmp.num_king_buckets = 4;
+        for (int kb = 0; kb < 4; ++kb) {
             for (uint32_t f = 0; f < in_sz; ++f) {
                 std::memcpy(tmp.ft_weights + (static_cast<size_t>(kb) * BASE_INPUT_SIZE + f) * HIDDEN_SIZE,
                             old_ft_w.data() + static_cast<size_t>(f) * hid_sz,
@@ -366,7 +392,6 @@ bool load_network(const std::string& path, bool compact) {
         }
         tmp.mirrored = false;
     } else if (std::memcmp(magic, MAGIC_V1, 8) == 0) {
-        // Backward-compatible loader for legacy AEGISNN1 (768 -> 128)x2 -> 1 nets.
         uint32_t in_sz = 0, old_hid = 0;
         in.read(reinterpret_cast<char*>(&in_sz), sizeof(in_sz));
         in.read(reinterpret_cast<char*>(&old_hid), sizeof(old_hid));
@@ -386,7 +411,8 @@ bool load_network(const std::string& path, bool compact) {
         in.read(reinterpret_cast<char*>(&old_out_b), sizeof(old_out_b));
         if (!in) return false;
 
-        for (int kb = 0; kb < KING_BUCKETS; ++kb) {
+        tmp.num_king_buckets = 4;
+        for (int kb = 0; kb < 4; ++kb) {
             for (uint32_t f = 0; f < in_sz; ++f) {
                 std::memcpy(tmp.ft_weights + (static_cast<size_t>(kb) * BASE_INPUT_SIZE + f) * HIDDEN_SIZE,
                             old_ft_w.data() + f * old_hid,
@@ -404,12 +430,10 @@ bool load_network(const std::string& path, bool compact) {
         return false;
     }
 
-    // Lossless inference compaction: pack active (non-zero output-weight) hidden neurons into
-    // [0, active_hidden) rounded to a multiple of 32 for 4x-unrolled SIMD, and keep 4-bucket
-    // networks in a compact L2-resident 4-bucket layout (kb_shift = 1) with bit-for-bit identical eval.
+    // Lossless inference compaction for SCReLU nets: pack active hidden neurons into
+    // [0, active_hidden) rounded to a multiple of 32 for 4x-unrolled SIMD.
     tmp.active_hidden = HIDDEN_SIZE;
-    tmp.kb_shift = 0;
-    if (compact) {
+    if (compact && !tmp.pairwise) {
         std::vector<int> active;
         active.reserve(HIDDEN_SIZE);
         for (int h = 0; h < HIDDEN_SIZE; ++h) {
@@ -423,10 +447,9 @@ bool load_network(const std::string& path, bool compact) {
             if (live) active.push_back(h);
         }
         const int ah = std::max(32, static_cast<int>((active.size() + 31) / 32) * 32);
-        const uint8_t new_kb_shift = (src_kb_count == 4) ? 1 : 0;
-        if (ah < HIDDEN_SIZE || new_kb_shift != 0) {
-            const int new_kb_count = (new_kb_shift == 1) ? 4 : KING_BUCKETS;
-            std::vector<int16_t> new_ft_w(static_cast<size_t>(new_kb_count) * BASE_INPUT_SIZE * ah, 0);
+        if (ah < HIDDEN_SIZE) {
+            const int kb_count = tmp.num_king_buckets;
+            std::vector<int16_t> new_ft_w(static_cast<size_t>(kb_count) * BASE_INPUT_SIZE * ah, 0);
             std::array<int16_t, HIDDEN_SIZE> new_ft_b{};
             int16_t new_out_w[OUTPUT_BUCKETS][2 * HIDDEN_SIZE]{};
 
@@ -438,10 +461,9 @@ bool load_network(const std::string& path, bool compact) {
                     new_out_w[b][HIDDEN_SIZE + idx] = tmp.out_weights[b][HIDDEN_SIZE + old_h];
                 }
             }
-            for (int kb = 0; kb < new_kb_count; ++kb) {
-                const int src_kb = (new_kb_shift == 1) ? (kb << 1) : kb;
+            for (int kb = 0; kb < kb_count; ++kb) {
                 for (int f = 0; f < BASE_INPUT_SIZE; ++f) {
-                    const int16_t* src_row = tmp.ft_weights + (static_cast<size_t>(src_kb) * BASE_INPUT_SIZE + f) * HIDDEN_SIZE;
+                    const int16_t* src_row = tmp.ft_weights + (static_cast<size_t>(kb) * BASE_INPUT_SIZE + f) * HIDDEN_SIZE;
                     int16_t* dst_row = new_ft_w.data() + (static_cast<size_t>(kb) * BASE_INPUT_SIZE + f) * ah;
                     for (size_t idx = 0; idx < active.size(); ++idx) {
                         dst_row[idx] = src_row[active[idx]];
@@ -454,7 +476,6 @@ bool load_network(const std::string& path, bool compact) {
             std::memcpy(tmp.ft_biases, new_ft_b.data(), sizeof(tmp.ft_biases));
             std::memcpy(tmp.out_weights, new_out_w, sizeof(tmp.out_weights));
             tmp.active_hidden = ah;
-            tmp.kb_shift = new_kb_shift;
         }
     }
 
@@ -476,18 +497,30 @@ bool save_network(const std::string& path, const Network& net) {
     std::ofstream out(path, std::ios::binary);
     if (!out) return false;
 
-    uint32_t kb      = KING_BUCKETS;
+    uint32_t kb      = net.num_king_buckets;
     uint32_t base_in = BASE_INPUT_SIZE;
     uint32_t hid_sz  = HIDDEN_SIZE;
     uint32_t buckets = OUTPUT_BUCKETS;
-    out.write(MAGIC_V3, 8);
+    const size_t ft_elems = static_cast<size_t>(kb) * BASE_INPUT_SIZE * HIDDEN_SIZE;
+    out.write(net.pairwise ? MAGIC_V4 : MAGIC_V3, 8);
     out.write(reinterpret_cast<const char*>(&kb), sizeof(kb));
     out.write(reinterpret_cast<const char*>(&base_in), sizeof(base_in));
     out.write(reinterpret_cast<const char*>(&hid_sz), sizeof(hid_sz));
     out.write(reinterpret_cast<const char*>(&buckets), sizeof(buckets));
-    out.write(reinterpret_cast<const char*>(net.ft_weights), sizeof(net.ft_weights));
+    out.write(reinterpret_cast<const char*>(net.ft_weights),
+              static_cast<std::streamsize>(ft_elems * sizeof(int16_t)));
     out.write(reinterpret_cast<const char*>(net.ft_biases), sizeof(net.ft_biases));
-    out.write(reinterpret_cast<const char*>(net.out_weights), sizeof(net.out_weights));
+    if (net.pairwise) {
+        constexpr int HALF_L1 = HIDDEN_SIZE / 2;
+        for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
+            out.write(reinterpret_cast<const char*>(net.out_weights[b]),
+                      static_cast<std::streamsize>(HALF_L1 * sizeof(int16_t)));
+            out.write(reinterpret_cast<const char*>(net.out_weights[b] + HIDDEN_SIZE),
+                      static_cast<std::streamsize>(HALF_L1 * sizeof(int16_t)));
+        }
+    } else {
+        out.write(reinterpret_cast<const char*>(net.out_weights), sizeof(net.out_weights));
+    }
     out.write(reinterpret_cast<const char*>(net.out_bias), sizeof(net.out_bias));
     return static_cast<bool>(out);
 }
@@ -505,6 +538,84 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
     const int16_t* them   = (stm == WHITE) ? acc.black : acc.white;
     const int16_t* w_us   = net.out_weights[bucket];
     const int16_t* w_them = net.out_weights[bucket] + HIDDEN_SIZE;
+
+    if (net.pairwise) {
+        constexpr int HALF_L1 = HIDDEN_SIZE / 2;
+        int64_t sum = 0;
+#if defined(AEGIS_USE_NEON)
+        const int16x8_t vzero = vdupq_n_s16(0);
+        const int16x8_t vqa   = vdupq_n_s16(QA);
+        int32x4_t acc32_a = vdupq_n_s32(0);
+        int32x4_t acc32_b = vdupq_n_s32(0);
+        int32x4_t acc32_c = vdupq_n_s32(0);
+        int32x4_t acc32_d = vdupq_n_s32(0);
+        if (net.fast_screlu_safe) {
+            auto pair_exact = [&](const int16_t* a, const int16_t* w) {
+                for (int i = 0; i < HALF_L1; i += 32) {
+                    int16x8_t u0_0 = vminq_s16(vmaxq_s16(vld1q_s16(a + i),           vzero), vqa);
+                    int16x8_t u1_0 = vminq_s16(vmaxq_s16(vld1q_s16(a + HALF_L1 + i), vzero), vqa);
+                    int16x8_t u0_1 = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 8),           vzero), vqa);
+                    int16x8_t u1_1 = vminq_s16(vmaxq_s16(vld1q_s16(a + HALF_L1 + i + 8), vzero), vqa);
+                    int16x8_t u0_2 = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 16),           vzero), vqa);
+                    int16x8_t u1_2 = vminq_s16(vmaxq_s16(vld1q_s16(a + HALF_L1 + i + 16), vzero), vqa);
+                    int16x8_t u0_3 = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 24),           vzero), vqa);
+                    int16x8_t u1_3 = vminq_s16(vmaxq_s16(vld1q_s16(a + HALF_L1 + i + 24), vzero), vqa);
+
+                    int16x8_t p0 = vmulq_s16(u0_0, vld1q_s16(w + i));
+                    int16x8_t p1 = vmulq_s16(u0_1, vld1q_s16(w + i + 8));
+                    int16x8_t p2 = vmulq_s16(u0_2, vld1q_s16(w + i + 16));
+                    int16x8_t p3 = vmulq_s16(u0_3, vld1q_s16(w + i + 24));
+#if defined(__aarch64__)
+                    acc32_a = vmlal_s16(acc32_a, vget_low_s16(p0), vget_low_s16(u1_0));
+                    acc32_b = vmlal_high_s16(acc32_b, p0, u1_0);
+                    acc32_c = vmlal_s16(acc32_c, vget_low_s16(p1), vget_low_s16(u1_1));
+                    acc32_d = vmlal_high_s16(acc32_d, p1, u1_1);
+                    acc32_a = vmlal_s16(acc32_a, vget_low_s16(p2), vget_low_s16(u1_2));
+                    acc32_b = vmlal_high_s16(acc32_b, p2, u1_2);
+                    acc32_c = vmlal_s16(acc32_c, vget_low_s16(p3), vget_low_s16(u1_3));
+                    acc32_d = vmlal_high_s16(acc32_d, p3, u1_3);
+#else
+                    acc32_a = vmlal_s16(acc32_a, vget_low_s16(p0),  vget_low_s16(u1_0));
+                    acc32_b = vmlal_s16(acc32_b, vget_high_s16(p0), vget_high_s16(u1_0));
+                    acc32_c = vmlal_s16(acc32_c, vget_low_s16(p1),  vget_low_s16(u1_1));
+                    acc32_d = vmlal_s16(acc32_d, vget_high_s16(p1), vget_high_s16(u1_1));
+                    acc32_a = vmlal_s16(acc32_a, vget_low_s16(p2),  vget_low_s16(u1_2));
+                    acc32_b = vmlal_s16(acc32_b, vget_high_s16(p2), vget_high_s16(u1_2));
+                    acc32_c = vmlal_s16(acc32_c, vget_low_s16(p3),  vget_low_s16(u1_3));
+                    acc32_d = vmlal_s16(acc32_d, vget_high_s16(p3), vget_high_s16(u1_3));
+#endif
+                }
+            };
+            pair_exact(us, w_us);
+            pair_exact(them, w_them);
+            int32x4_t total = vaddq_s32(vaddq_s32(acc32_a, acc32_b), vaddq_s32(acc32_c, acc32_d));
+            sum = static_cast<int64_t>(vgetq_lane_s32(total, 0))
+                + static_cast<int64_t>(vgetq_lane_s32(total, 1))
+                + static_cast<int64_t>(vgetq_lane_s32(total, 2))
+                + static_cast<int64_t>(vgetq_lane_s32(total, 3));
+        } else {
+            for (int i = 0; i < HALF_L1; ++i) {
+                int32_t u0 = std::clamp<int32_t>(us[i], 0, QA);
+                int32_t u1 = std::clamp<int32_t>(us[HALF_L1 + i], 0, QA);
+                int32_t t0 = std::clamp<int32_t>(them[i], 0, QA);
+                int32_t t1 = std::clamp<int32_t>(them[HALF_L1 + i], 0, QA);
+                sum += static_cast<int64_t>(u0 * u1) * w_us[i];
+                sum += static_cast<int64_t>(t0 * t1) * w_them[i];
+            }
+        }
+#else
+        for (int i = 0; i < HALF_L1; ++i) {
+            int32_t u0 = std::clamp<int32_t>(us[i], 0, QA);
+            int32_t u1 = std::clamp<int32_t>(us[HALF_L1 + i], 0, QA);
+            int32_t t0 = std::clamp<int32_t>(them[i], 0, QA);
+            int32_t t1 = std::clamp<int32_t>(them[HALF_L1 + i], 0, QA);
+            sum += static_cast<int64_t>(u0 * u1) * w_us[i];
+            sum += static_cast<int64_t>(t0 * t1) * w_them[i];
+        }
+#endif
+        int64_t out = (sum / QA + net.out_bias[bucket]) * SCALE / (QA * QB);
+        return static_cast<int>(std::clamp<int64_t>(out, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1));
+    }
 
     int64_t sum = 0;
 #if defined(AEGIS_USE_NEON)
@@ -652,8 +763,8 @@ int evaluate_direct(const Board& board, const Network& net) {
     std::memcpy(acc.white, net.ft_biases, acc_bytes);
     std::memcpy(acc.black, net.ft_biases, acc_bytes);
 
-    const int w_ks = king_state(WHITE, board.king_sq(WHITE), net.mirrored, net.kb_shift);
-    const int b_ks = king_state(BLACK, board.king_sq(BLACK), net.mirrored, net.kb_shift);
+    const int w_ks = king_state(WHITE, board.king_sq(WHITE), net.mirrored, net.num_king_buckets);
+    const int b_ks = king_state(BLACK, board.king_sq(BLACK), net.mirrored, net.num_king_buckets);
     const int w_kb = w_ks >> 1, w_m = (w_ks & 1) ? 7 : 0;
     const int b_kb = b_ks >> 1, b_m = (b_ks & 1) ? 7 : 0;
     acc.white_ks = static_cast<uint8_t>(w_ks);
@@ -737,8 +848,8 @@ void AccumulatorStack::refresh_perspective(Color persp, int ks, const Board& boa
 
 void AccumulatorStack::refresh(const Board& board, int ply, const Network& net) {
     Accumulator& acc = stack_[ply];
-    const int w_ks = king_state(WHITE, board.king_sq(WHITE), net.mirrored, net.kb_shift);
-    const int b_ks = king_state(BLACK, board.king_sq(BLACK), net.mirrored, net.kb_shift);
+    const int w_ks = king_state(WHITE, board.king_sq(WHITE), net.mirrored, net.num_king_buckets);
+    const int b_ks = king_state(BLACK, board.king_sq(BLACK), net.mirrored, net.num_king_buckets);
     acc.white_ks = static_cast<uint8_t>(w_ks);
     acc.black_ks = static_cast<uint8_t>(b_ks);
     refresh_perspective(WHITE, w_ks, board, acc.white, net);
@@ -778,7 +889,7 @@ void AccumulatorStack::push_move(const Board& before_board, Move m, int ply, con
     uint8_t w_ks = dirty_[ply].white_ks;
     uint8_t b_ks = dirty_[ply].black_ks;
     if (type_of(moving) == KING) {
-        const uint8_t new_ks = static_cast<uint8_t>(king_state(us, to, net.mirrored, net.kb_shift));
+        const uint8_t new_ks = static_cast<uint8_t>(king_state(us, to, net.mirrored, net.num_king_buckets));
         if (us == WHITE) {
             if (new_ks != w_ks) dm.refresh_w = true;
             w_ks = new_ks;
@@ -890,8 +1001,8 @@ void AccumulatorStack::materialize(int ply, const Board& board, const Network& n
 
     // At least one perspective crossed a king bucket/mirror boundary: use Finny-table delta refresh
     // on the crossing perspective(s) and incremental updates on the non-crossing perspective.
-    const int cur_w_ks = king_state(WHITE, board.king_sq(WHITE), net.mirrored, net.kb_shift);
-    const int cur_b_ks = king_state(BLACK, board.king_sq(BLACK), net.mirrored, net.kb_shift);
+    const int cur_w_ks = king_state(WHITE, board.king_sq(WHITE), net.mirrored, net.num_king_buckets);
+    const int cur_b_ks = king_state(BLACK, board.king_sq(BLACK), net.mirrored, net.num_king_buckets);
     const int cur_w_kb = cur_w_ks >> 1, cur_w_m = (cur_w_ks & 1) ? 7 : 0;
     const int cur_b_kb = cur_b_ks >> 1, cur_b_m = (cur_b_ks & 1) ? 7 : 0;
     Accumulator& target = stack_[ply];
