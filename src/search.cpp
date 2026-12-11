@@ -494,11 +494,15 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     }
 
     bool improving = false;
+    bool opp_worsening = false;
     if (!in_chk) {
         if (ply >= 2 && w.static_eval[ply - 2] != -SCORE_INF) {
             improving = (static_ev > w.static_eval[ply - 2]);
         } else if (ply >= 4 && w.static_eval[ply - 4] != -SCORE_INF) {
             improving = (static_ev > w.static_eval[ply - 4]);
+        }
+        if (ply >= 1 && w.static_eval[ply - 1] != -SCORE_INF) {
+            opp_worsening = (static_ev + w.static_eval[ply - 1] > 1);
         }
     }
 
@@ -511,10 +515,12 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         }
     }
 
+    bool mate_threat = false;
     if (excluded.is_null()) {
         // Reverse Futility Pruning (scaled by correction-history uncertainty)
         if (!is_pv && !in_chk && depth <= 7 && std::abs(beta) < SCORE_MATE_IN_MAX) {
             int rfp_margin = (improving ? params::RFPImprovingMult : params::RFPNonImprovingMult) * depth
+                             - (opp_worsening ? 15 : 0)
                              + (tt_pv ? params::RFPTtPvBonus : 0)
                              + std::min(abs_corr / 3, 60);
             if (eval - rfp_margin >= beta) {
@@ -544,6 +550,9 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             board.unmake_null_move(undo);
 
             if (stop_.load(std::memory_order_relaxed)) return 0;
+            if (score <= -SCORE_MATE_IN_MAX) {
+                mate_threat = true;
+            }
             if (score >= beta && score < SCORE_MATE_IN_MAX) {
                 if (depth < 12) return beta;
                 int ver = negamax(w, board, depth - 1 - R, beta - 1, beta, ply, false, cut_node, false);
@@ -852,7 +861,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     while (next_move(m, move_score, is_killer_move)) {
         bool is_quiet = !m.is_capture() && !m.is_promotion();
         int move_hist = 0;
-        if (is_quiet) {
+        if (is_quiet && legal_moves > 0) {
             if (stage == STAGE_QUIETS) {
                 move_hist = quiet_hists[quiet_idx - 1];
             } else {
@@ -864,7 +873,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         int lmr_d = std::max(0, depth - 1 - LMR.table[std::min(depth, 63)][std::min(legal_moves + 1, 63)] / LMR_SCALE);
 
         // Main-search LMP, History, Capture-History & SEE pruning (LMR-depth scaled)
-        if (!is_root && !is_pv && !in_chk && excluded.is_null() &&
+        if (!is_root && !is_pv && !in_chk && !mate_threat && excluded.is_null() &&
             best_score > -SCORE_MATE_IN_MAX && depth <= 8 && legal_moves > 0) {
             if (is_quiet && depth <= 6 && legal_moves >= lmp_limit) {
                 skip_quiets = true;
@@ -931,7 +940,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
         bool gives_check = board.in_check();
 
-        if (!is_root && !is_pv && !in_chk && excluded.is_null() &&
+        if (!is_root && !is_pv && !in_chk && !mate_threat && excluded.is_null() &&
             best_score > -SCORE_MATE_IN_MAX && legal_moves > 1 && is_quiet && !gives_check &&
             lmr_d <= 6 && std::abs(alpha) < SCORE_MATE_IN_MAX &&
             eval + 110 + params::FPMargin * lmr_d <= alpha) {
@@ -959,6 +968,8 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                     if (tt_pv) r -= LMR_SCALE;
                     if (cut_node) r += LMR_SCALE;
                     if (!improving) r += params::LMRNonImproving;
+                    if (opp_worsening) r -= 256;
+                    if (mate_threat) r -= LMR_SCALE;
                     if (tt_capture) r += params::LMRTtCapture;
                     if (is_killer_move) r -= LMR_SCALE;
                     if (w.cutoff_cnt[ply + 1] > 4) r += 512;
@@ -1020,7 +1031,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
                 if (alpha >= beta) {
                     ++w.cutoff_cnt[ply];
-                    int h_depth = depth + (static_ev <= orig_alpha ? 1 : 0);
+                    int h_depth = depth + (static_ev <= orig_alpha ? 1 : 0) + (best_score > beta + 100 ? 1 : 0);
                     int bonus = std::min(h_depth * h_depth * params::HistBonusMult, 2048);
                     if (is_quiet) {
                         if (w.killers[ply][0] != m) {
@@ -1031,6 +1042,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                             Move pm = w.prev_move[ply - 1];
                             w.countermoves[us][pm.from()][pm.to()] = m;
                         }
+                        ensure_threats();
                         update_quiet_histories(w, board, m, ply, bonus, opp_all_att);
                         for (int q = 0; q < quiet_count; ++q) {
                             update_quiet_histories(w, board, quiet_tried[q], ply, -bonus, opp_all_att);

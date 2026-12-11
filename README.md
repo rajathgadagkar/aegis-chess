@@ -2,10 +2,11 @@
 
 **AegisChess** is a high-performance, zero-dependency UCI chess engine written from scratch in modern C++17, paired with a browser-based **Play & Analysis Studio** hosted on GitHub Pages. Built around clean systems engineering and strict empirical validation, every search heuristic, evaluation term, and neural network generation is verified head-to-head against its predecessor before merging.
 
-## Highlights (`v4.1.0`)
+## Highlights (`v4.2.0`)
 
 - **Zero External Dependencies**: Pure C++17 engine, C++17 NNUE/Texel trainers, vanilla JS Web Studio, and Python testing scripts — compiles with `0` warnings under `-Wall -Wextra -Wpedantic`.
-- **Throughput**: `4.08M–4.30M nps` single-threaded PGO on Apple Silicon (`4,110,660` nodes on 40-pos depth-12 `bench` in `1,007 ms`) and `16.6M nps` across 4 Lazy SMP threads (`depth 16` startpos in `116 ms`).
+- **Calibrated Strength**: **~2864 Elo** on the Stockfish 19 `UCI_LimitStrength` scale (`+36 =32 -32`, `52.0%` over 100 games vs. Stockfish 19 `UCI_Elo=2850` at `100ms/move`, `OwnBook=false`).
+- **Throughput**: `4.33M nps` single-threaded PGO on Apple Silicon (`4,353,766` nodes on 40-pos depth-12 `bench` in `1,005 ms`) and `16.6M nps` across 4 Lazy SMP threads (`depth 16` startpos in `116 ms`).
 - **Dual Evaluation Backends**: SIMD-accelerated (**ARM NEON / x86 AVX2**) horizontally-mirrored king-bucketed **`(8x768 -> 512)x2 -> 8` SCReLU NNUE** (`AEGISNN3`, Finny tables, lossless dead-neuron compaction) with automatic fallback to a Texel-tuned tapered Handcrafted Evaluation (HCE).
 - **Modern Search**: Lazy SMP with score+depth thread voting, 6-way 10-byte cache-line-packed TT, TT-first deferred move generation, dedicated check-evasion generator, Singular Extensions / Multi-Cut, ProbCut, LMR-depth pruning, 6-ply continuation history, pawn-structure & threat-indexed quiet history, and 5-table correction history (Pawn, Minor, Major, Non-Pawn, Continuation).
 - **Complete Endgame & Opening Support**: Built-in 889-position engine opening book (+ external `AEGISBK1` binary / text books), 3/4/5-piece Syzygy WDL/DTZ disk probing, and an exact retrograde-analyzed KPK bitbase + KBPK/4-piece draws.
@@ -163,8 +164,9 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v4.0.0` | **NNUE Gen 7 (`networks/aegis-v7.nnue`, `6.0 MB`)**: Full **8-Bucket `(8x768 -> 512)x2 -> 8` SCReLU** distilled from **`5,157,105` Stockfish-19-relabeled quiet positions** (`scripts/train_gen7.sh`, 8 shards, 30 epochs, val MSE `0.006485`) & **GNU GPLv3** license | `4,775,367` (40p d12, `4.18M nps` PGO; 4T d16 `16.6M nps`) | **+68.6 ± 37.9 Elo** (`200g` `50ms`: `+80 =79 -41`, `59.8%`, `100.0%` LOS) |
 | `v4.0.1` | ARM64 NEON `vmlal_high_s16` (`SMLAL2`) in exact SCReLU, LMR threat-destination penalty (`+512`), RFP fail-medium, ProbCut `cap_history` ordering + `tt_.prefetch`, `AspDelta` (`16`) wiring | `4,550,220` (40p d12, `4.30M nps` PGO, `-4.7%` nodes / `-4.9%` time) | **+8.1 ± 28.4 Elo** (`300g` combined: `+81 =145 -74`, `71.3%` LOS) |
 | `v4.1.0` | **NNUE Gen 8 (`networks/aegis-v8.nnue`, `6.0 MB`)**: Full **8-Bucket `(8x768 -> 512)x2 -> 8` SCReLU** distilled from **`15,799,599` Stockfish-19-relabeled quiet positions** (`scripts/train_gen8.sh`, `12` fresh `v7` self-play shards @ `1,000` SF19 nodes + Gen 7 data, 25 epochs, val MSE `0.006372`) | `4,110,660` (40p d12, `4.08M nps` PGO, `-9.7%` nodes) | **+43.1 ± 30.9 Elo** (`300g` combined: `+110 =117 -73`, `56.2%`, `99.7%` LOS; `+63.2 Elo` @ `100ms`) |
+| `v4.2.0` | **Fused Single-Pass NEON Finny Refresh & Castling**, Deferred Threat Bitboards past TT Cutoffs, **NMP Mate-Threat Detection**, `opp_worsening` RFP/LMR, Decisive-Cutoff History Bonus | `4,353,766` (40p d12, `4.33M nps` PGO, `1,005 ms`) | **+22.0 ± 28.7 Elo** (`300g`: `+89 =141 -70`, `93.5%` LOS) · **~2864 Elo** vs SF19 `2850` (`+36 =32 -32`) |
 
-## Web Playground & Analysis Studio (`v4.1.0`)
+## Web Playground & Analysis Studio (`v4.2.0`)
 
 The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featuring:
 - **Categorized & Custom Time Controls**: UltraBullet (`0.5+0`), Bullet (`1+0`, `1+1`, `2+1`), Blitz (`3+0`, `3+2`, `5+0`, `5+3`), Rapid (`10+0`, `10+5`, `15+10`), Classical (`30+0`, `30+20`), persistent Custom Time Controls (`Minutes` + `Increment`), tenths-of-a-second precision under 10s, and Pause / Resume (`Space`).
@@ -176,8 +178,8 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] `v1.0.0`–`v2.9.0`: Magic Bitboards, Lazy SMP, Syzygy 5-Piece WDL/DTZ, KPK Bitbase, 889-Position Book, Texel Tuner, SIMD NNUE Foundation, Singular Extensions, ProbCut, 6-Ply ContHist, 5-Stage MovePicker, Lazy Accumulators
 - [x] `v3.0.0`–`v3.4.1`: King-Bucketed `(4x768 -> 512)x2 -> 8` SCReLU NNUE, Finny Tables, `fastchess` SPRT, 22-Param SPSA Tuner, Stockfish 19 Teacher Distillation (`aegis-v5.nnue`, `aegis-v6.nnue`), 4x-Unrolled NEON SIMD
 - [x] `v3.5.0`–`v3.9.0`: Minor/Major CorrHist, Full-Piece Threat Bitboards, 8-Bucket NNUE Architecture, 6-Way 10-Byte TT, Dedicated Check-Evasion Gen, Lossless Dead-Neuron Compaction, PGO (`4.31M nps`), LMR-Depth Pruning, Quiescence TT Refinement
-- [x] `v4.0.0`–`v4.1.0`: Full 8-bucket `(8x768 -> 512)x2 -> 8` Gen 7 (`5.16M`, `+68.6 Elo`) & Gen 8 (`15.80M` SF19 positions, `networks/aegis-v8.nnue`, `+43.1 Elo`, `99.7%` LOS) NNUE + NEON `SMLAL2` & search refinements
-- [ ] Focused fixed-node SPSA search tune calibrated to Gen 8 NNUE & larger/deeper NNUE architecture (e.g. `768`/`1024` hidden or L2 layer)
+- [x] `v4.0.0`–`v4.2.0`: Full 8-bucket Gen 7 (`5.16M`) & Gen 8 (`15.80M` SF19 positions, `networks/aegis-v8.nnue`) NNUE, fused NEON Finny refresh/castling, NMP mate-threat & `opp_worsening` search (`~2864` calibrated Elo vs Stockfish 19)
+- [ ] Wider NNUE (`768`/`1024` hidden or L2 layer trained on existing `15.80M` SF19 dataset) & focused fixed-node SPSA search tune
 - [ ] 6-piece Syzygy WDL/DTZ disk probing & full Polyglot Zobrist book compatibility
 
 ## Acknowledgments & Credits
