@@ -4,16 +4,16 @@ PyTorch GPU NNUE Trainer for AegisChess (Google Colab Pro L4 / A100 / T4).
 
 Supports:
   - Converting .epd ("FEN | score_white | wdl_white") to compact binary shards (.bin).
-  - Streaming Lichess CC0 Stockfish evaluations (.jsonl.zst) directly into .bin.
-  - Training (kb x 768 -> 256|512)x2 -> 8 networks on CUDA GPUs across one or more
+  - Streaming quiet-filtered, strided Lichess CC0 Stockfish evaluations (.jsonl.zst) into .bin.
+  - Training (kb x 768 -> 128|256|512)x2 -> 8 networks on CUDA GPUs across one or more
     memmapped .bin shards with factorized shared + per-king-bucket FT weights.
   - Exporting bit-exact quantized AEGISNN3 (SCReLU) or AEGISNN4 (Pairwise u0*u1)
     binary .nnue files directly compatible with AegisChess src/nnue.cpp.
 
 Usage:
   python3 tools/train_nnue_gpu.py convert --epd data/gen8/gen8_all_sf19.epd --out gen8.bin
-  python3 tools/train_nnue_gpu.py stream-lichess --max 50000000 --out lichess_50m.bin
-  python3 tools/train_nnue_gpu.py train --data gen8.bin lichess_50m.bin --kb 8 --hidden 256 --arch pairwise --epochs 12 --out aegis-v9.nnue
+  python3 tools/train_nnue_gpu.py stream-lichess --max 30000000 --stride 4 --out lichess_quiet_30m.bin
+  python3 tools/train_nnue_gpu.py train --data gen8.bin lichess_quiet_30m.bin --kb 8 --hidden 128 --arch pairwise --epochs 15 --out aegis-v10-128pw.nnue
 """
 
 import argparse
@@ -123,6 +123,115 @@ def encode_board_str(board_str: str):
     return feats
 
 
+_KNIGHT_DIRS = ((-2, -1), (-2, 1), (-1, -2), (-1, 2), (1, -2), (1, 2), (2, -1), (2, 1))
+_ORTHO_DIRS = ((-1, 0), (1, 0), (0, -1), (0, 1))
+_DIAG_DIRS = ((-1, -1), (-1, 1), (1, -1), (1, 1))
+
+
+def parse_board_with_kings(board_str: str):
+    feats = []
+    board = [0] * 64
+    wk_sq = -1
+    bk_sq = -1
+    rank = 7
+    file_idx = 0
+    for ch in board_str:
+        if ch == "/":
+            rank -= 1
+            file_idx = 0
+        elif "1" <= ch <= "8":
+            file_idx += ord(ch) - ord("0")
+        elif ch in PIECE_MAP:
+            if rank < 0 or file_idx > 7:
+                return None
+            col, pt = PIECE_MAP[ch]
+            sq = rank * 8 + file_idx
+            feats.append(col * 384 + pt * 64 + sq)
+            board[sq] = col * 8 + pt + 1
+            if pt == 5:
+                if col == 0:
+                    wk_sq = sq
+                else:
+                    bk_sq = sq
+            file_idx += 1
+        else:
+            return None
+    if len(feats) < 4 or len(feats) > 32 or wk_sq < 0 or bk_sq < 0:
+        return None
+    return feats, board, wk_sq, bk_sq
+
+
+def is_in_check(board, ksq: int, stm: int) -> bool:
+    kr = ksq >> 3
+    kf = ksq & 7
+    opp = 8 if stm == 0 else 0
+    opp_p = opp + 1
+    opp_n = opp + 2
+    opp_b = opp + 3
+    opp_r = opp + 4
+    opp_q = opp + 5
+    opp_k = opp + 6
+
+    pr = kr + 1 if stm == 0 else kr - 1
+    if 0 <= pr < 8:
+        if kf > 0 and board[pr * 8 + kf - 1] == opp_p:
+            return True
+        if kf < 7 and board[pr * 8 + kf + 1] == opp_p:
+            return True
+
+    for dr, df in _KNIGHT_DIRS:
+        r, f = kr + dr, kf + df
+        if 0 <= r < 8 and 0 <= f < 8 and board[r * 8 + f] == opp_n:
+            return True
+
+    for dr, df in _ORTHO_DIRS:
+        r, f = kr + dr, kf + df
+        step = 1
+        while 0 <= r < 8 and 0 <= f < 8:
+            p = board[r * 8 + f]
+            if p:
+                if p == opp_r or p == opp_q or (step == 1 and p == opp_k):
+                    return True
+                break
+            r += dr
+            f += df
+            step += 1
+
+    for dr, df in _DIAG_DIRS:
+        r, f = kr + dr, kf + df
+        step = 1
+        while 0 <= r < 8 and 0 <= f < 8:
+            p = board[r * 8 + f]
+            if p:
+                if p == opp_b or p == opp_q or (step == 1 and p == opp_k):
+                    return True
+                break
+            r += dr
+            f += df
+            step += 1
+
+    return False
+
+
+def is_tactical_uci(board, uci: str) -> bool:
+    if len(uci) != 4:
+        return True
+    ff = ord(uci[0]) - 97
+    fr = ord(uci[1]) - 49
+    tf = ord(uci[2]) - 97
+    tr = ord(uci[3]) - 49
+    if not (0 <= ff < 8 and 0 <= fr < 8 and 0 <= tf < 8 and 0 <= tr < 8):
+        return True
+    from_sq = fr * 8 + ff
+    to_sq = tr * 8 + tf
+    if board[to_sq] != 0:
+        return True
+    piece = board[from_sq]
+    if (piece == 1 or piece == 9) and ff != tf:
+        return True
+    return False
+
+
 def convert_epd_to_bin(epd_path: str, out_path: str, max_positions: int = 0):
     t0 = time.time()
     chunk = np.empty(200_000, dtype=RECORD_DTYPE)
@@ -162,7 +271,15 @@ def convert_epd_to_bin(epd_path: str, out_path: str, max_positions: int = 0):
     print(f"Done: {total:,} positions -> {out_path} ({os.path.getsize(out_path) / 1e6:.1f} MB in {time.time() - t0:.1f}s)")
 
 
-def stream_lichess_to_bin(out_path: str, max_positions: int, url: str = LICHESS_EVAL_URL):
+def stream_lichess_to_bin(
+    out_path: str,
+    max_positions: int,
+    url: str = LICHESS_EVAL_URL,
+    stride: int = 4,
+    min_depth: int = 12,
+    max_cp: int = 1200,
+    quiet_only: bool = True,
+):
     import zstandard as zstd
 
     t0 = time.time()
@@ -170,9 +287,19 @@ def stream_lichess_to_bin(out_path: str, max_positions: int, url: str = LICHESS_
     chunk_n = 0
     total = 0
     seen = 0
+    parsed_n = 0
+    skipped_depth = 0
+    skipped_cp = 0
+    skipped_check = 0
+    skipped_tactical = 0
 
-    print(f"Streaming Lichess CC0 evals from {url} (target {max_positions:,} positions)...", flush=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "AegisChess-NNUE-Trainer/1.0"})
+    print(
+        f"Streaming Lichess CC0 evals from {url} "
+        f"(target={max_positions:,}, stride={stride}, min_depth={min_depth}, "
+        f"max_cp={max_cp}, quiet_only={quiet_only})...",
+        flush=True,
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "AegisChess-NNUE-Trainer/2.0"})
     dctx = zstd.ZstdDecompressor()
     with urllib.request.urlopen(req, timeout=60) as resp, \
          dctx.stream_reader(resp) as zstream, \
@@ -182,6 +309,9 @@ def stream_lichess_to_bin(out_path: str, max_positions: int, url: str = LICHESS_
             if not line:
                 continue
             seen += 1
+            if stride > 1 and (seen % stride) != 0:
+                continue
+            parsed_n += 1
             try:
                 obj = json.loads(line)
             except json.JSONDecodeError:
@@ -190,27 +320,44 @@ def stream_lichess_to_bin(out_path: str, max_positions: int, url: str = LICHESS_
             evals = obj.get("evals")
             if not fen or not evals:
                 continue
-            parts = fen.split()
-            if len(parts) < 2:
-                continue
-            feats = encode_board_str(parts[0])
-            if feats is None or len(feats) < 4:
-                continue
             best = max(evals, key=lambda e: e.get("depth", 0))
+            if best.get("depth", 0) < min_depth:
+                skipped_depth += 1
+                continue
             pvs = best.get("pvs")
             if not pvs:
                 continue
             pv = pvs[0]
-            if "mate" in pv:
-                score_w = 2000 if pv["mate"] > 0 else -2000
-            elif "cp" in pv:
-                score_w = max(-2000, min(2000, int(pv["cp"])))
-            else:
+            if "mate" in pv or "cp" not in pv:
+                skipped_cp += 1
+                continue
+            score_w = int(pv["cp"])
+            if abs(score_w) > max_cp:
+                skipped_cp += 1
                 continue
 
+            parts = fen.split()
+            if len(parts) < 2:
+                continue
             stm = 0 if parts[1] == "w" else 1
-            wdl_f = 1.0 / (1.0 + math.exp(-score_w / K_SCALE))
-            wdl_code = 2 if wdl_f > 0.75 else (0 if wdl_f < 0.25 else 1)
+            parsed_board = parse_board_with_kings(parts[0])
+            if parsed_board is None:
+                continue
+            feats, board, wk_sq, bk_sq = parsed_board
+
+            if quiet_only:
+                if is_in_check(board, wk_sq if stm == 0 else bk_sq, stm):
+                    skipped_check += 1
+                    continue
+                pv_line = pv.get("line", "")
+                if not pv_line:
+                    skipped_tactical += 1
+                    continue
+                first_uci = pv_line.split(" ", 1)[0]
+                if is_tactical_uci(board, first_uci):
+                    skipped_tactical += 1
+                    continue
+
             n = len(feats)
             row = chunk[chunk_n]
             row["feats"][:n] = feats
@@ -219,7 +366,7 @@ def stream_lichess_to_bin(out_path: str, max_positions: int, url: str = LICHESS_
             row["count"] = n
             row["stm"] = stm
             row["score_white"] = score_w
-            row["wdl_code"] = wdl_code
+            row["wdl_code"] = 255
             row["pad"] = 0
             chunk_n += 1
             total += 1
@@ -228,14 +375,23 @@ def stream_lichess_to_bin(out_path: str, max_positions: int, url: str = LICHESS_
                 chunk_n = 0
                 if total % 1_000_000 == 0:
                     dt = time.time() - t0
-                    print(f"  Streamed {total:,} / {max_positions:,} positions ({total / dt:,.0f} pos/s, {dt:.1f}s)...", flush=True)
+                    print(
+                        f"  Streamed {total:,} / {max_positions:,} quiet pos "
+                        f"(seen={seen:,}, {total / dt:,.0f} pos/s, {dt:.1f}s)...",
+                        flush=True,
+                    )
             if total >= max_positions:
                 break
         if chunk_n > 0:
             fout.write(chunk[:chunk_n].tobytes())
 
-    print(f"Done: {total:,} Lichess positions (from {seen:,} lines) -> {out_path} "
-          f"({os.path.getsize(out_path) / 1e6:.1f} MB in {time.time() - t0:.1f}s)", flush=True)
+    print(
+        f"Done: {total:,} quiet Lichess positions (seen={seen:,}, parsed={parsed_n:,}, "
+        f"skip_depth={skipped_depth:,}, skip_cp={skipped_cp:,}, skip_chk={skipped_check:,}, "
+        f"skip_tac={skipped_tactical:,}) -> {out_path} "
+        f"({os.path.getsize(out_path) / 1e6:.1f} MB in {time.time() - t0:.1f}s)",
+        flush=True,
+    )
 
 
 class MultiMemmapDataset:
@@ -389,9 +545,11 @@ def train_gpu(args):
         buckets = np.clip((batch["count"].astype(np.int64) - 2) // 4, 0, OUT_BUCKETS - 1)
         score_w = batch["score_white"].astype(np.float32)
         score_stm = np.where(batch["stm"] == 0, score_w, -score_w)
-        wdl_w = batch["wdl_code"].astype(np.float32) * 0.5
+        has_wdl = batch["wdl_code"] <= 2
+        wdl_w = np.where(has_wdl, batch["wdl_code"].astype(np.float32) * 0.5, 0.5)
         wdl_stm = np.where(batch["stm"] == 0, wdl_w, 1.0 - wdl_w)
-        target = (1.0 - args.wdl) / (1.0 + np.exp(-score_stm / K_SCALE)) + args.wdl * wdl_stm
+        eff_wdl = np.where(has_wdl, args.wdl, 0.0)
+        target = (1.0 - eff_wdl) / (1.0 + np.exp(-score_stm / K_SCALE)) + eff_wdl * wdl_stm
 
         return (
             torch.from_numpy(us_base).to(device, non_blocking=True),
@@ -485,27 +643,39 @@ def main():
     c.add_argument("--max", type=int, default=0)
 
     s = sub.add_parser("stream-lichess", help="Stream Lichess CC0 evals (.jsonl.zst) into .bin")
-    s.add_argument("--out", default="lichess_50m.bin")
-    s.add_argument("--max", type=int, default=50_000_000)
+    s.add_argument("--out", default="lichess_quiet_30m.bin")
+    s.add_argument("--max", type=int, default=30_000_000)
+    s.add_argument("--stride", type=int, default=4, help="Sample every Nth line before JSON parsing")
+    s.add_argument("--min-depth", type=int, default=12, help="Minimum Stockfish eval depth")
+    s.add_argument("--max-cp", type=int, default=1200, help="Maximum |centipawns| to keep")
+    s.add_argument("--no-quiet-filter", action="store_true", help="Disable in-check/capture/promotion filtering")
     s.add_argument("--url", default=LICHESS_EVAL_URL)
 
     t = sub.add_parser("train", help="Train NNUE on GPU and export .nnue")
     t.add_argument("--data", nargs="+", required=True, help="One or more .bin files")
     t.add_argument("--kb", type=int, choices=[4, 8, 16], default=8)
-    t.add_argument("--hidden", type=int, choices=[256, 512], default=256)
+    t.add_argument("--hidden", type=int, choices=[128, 256, 512], default=128)
     t.add_argument("--arch", choices=["screlu", "pairwise"], default="pairwise")
-    t.add_argument("--epochs", type=int, default=12)
+    t.add_argument("--epochs", type=int, default=15)
     t.add_argument("--batch", type=int, default=16384)
-    t.add_argument("--lr", type=float, default=0.0015)
-    t.add_argument("--wdl", type=float, default=0.05)
+    t.add_argument("--lr", type=float, default=0.0012)
+    t.add_argument("--wdl", type=float, default=0.10)
     t.add_argument("--seed", type=int, default=2026)
-    t.add_argument("--out", default="aegis-v9.nnue")
+    t.add_argument("--out", default="aegis-v10-128pw.nnue")
 
     args = p.parse_args()
     if args.cmd == "convert":
         convert_epd_to_bin(args.epd, args.out, args.max)
     elif args.cmd == "stream-lichess":
-        stream_lichess_to_bin(args.out, args.max, args.url)
+        stream_lichess_to_bin(
+            args.out,
+            args.max,
+            args.url,
+            stride=args.stride,
+            min_depth=args.min_depth,
+            max_cp=args.max_cp,
+            quiet_only=(not args.no_quiet_filter),
+        )
     else:
         train_gpu(args)
 
