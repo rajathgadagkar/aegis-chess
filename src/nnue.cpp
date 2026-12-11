@@ -280,32 +280,35 @@ bool load_network(const std::string& path, bool compact) {
 
     auto tmp_ptr = std::make_unique<Network>();
     Network& tmp = *tmp_ptr;
+    tmp.active_hidden = HIDDEN_SIZE;
 
     if (std::memcmp(magic, MAGIC_V4, 8) == 0) {
-        // AEGISNN4: (kb x 768 -> 512)x2 -> 8 Pairwise (u0 * u1) single-layer network.
+        // AEGISNN4: (kb x 768 -> hid_sz)x2 -> 8 Pairwise (u0 * u1) single-layer network.
         uint32_t kb = 0, base_in = 0, hid_sz = 0, buckets = 0;
         in.read(reinterpret_cast<char*>(&kb), sizeof(kb));
         in.read(reinterpret_cast<char*>(&base_in), sizeof(base_in));
         in.read(reinterpret_cast<char*>(&hid_sz), sizeof(hid_sz));
         in.read(reinterpret_cast<char*>(&buckets), sizeof(buckets));
         if (!in || (kb != 4 && kb != 8 && kb != 16) || base_in != BASE_INPUT_SIZE ||
-            hid_sz != HIDDEN_SIZE || buckets != OUTPUT_BUCKETS) {
+            hid_sz == 0 || hid_sz > HIDDEN_SIZE || (hid_sz % 64) != 0 || buckets != OUTPUT_BUCKETS) {
             return false;
         }
-        const size_t ft_elems = static_cast<size_t>(kb) * BASE_INPUT_SIZE * HIDDEN_SIZE;
+        const size_t ft_elems = static_cast<size_t>(kb) * BASE_INPUT_SIZE * hid_sz;
         in.read(reinterpret_cast<char*>(tmp.ft_weights),
                 static_cast<std::streamsize>(ft_elems * sizeof(int16_t)));
-        in.read(reinterpret_cast<char*>(tmp.ft_biases), sizeof(tmp.ft_biases));
-        constexpr int HALF_L1 = HIDDEN_SIZE / 2;
+        in.read(reinterpret_cast<char*>(tmp.ft_biases),
+                static_cast<std::streamsize>(hid_sz * sizeof(int16_t)));
+        const int half_l1 = static_cast<int>(hid_sz) / 2;
         for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
             in.read(reinterpret_cast<char*>(tmp.out_weights[b]),
-                    static_cast<std::streamsize>(HALF_L1 * sizeof(int16_t)));
+                    static_cast<std::streamsize>(half_l1 * sizeof(int16_t)));
             in.read(reinterpret_cast<char*>(tmp.out_weights[b] + HIDDEN_SIZE),
-                    static_cast<std::streamsize>(HALF_L1 * sizeof(int16_t)));
+                    static_cast<std::streamsize>(half_l1 * sizeof(int16_t)));
         }
         in.read(reinterpret_cast<char*>(tmp.out_bias), sizeof(tmp.out_bias));
         if (!in) return false;
         tmp.num_king_buckets = static_cast<uint8_t>(kb);
+        tmp.active_hidden = static_cast<int>(hid_sz);
         tmp.mirrored = true;
         tmp.pairwise = true;
     } else if (std::memcmp(magic, MAGIC_V3, 8) == 0) {
@@ -432,7 +435,6 @@ bool load_network(const std::string& path, bool compact) {
 
     // Lossless inference compaction for SCReLU nets: pack active hidden neurons into
     // [0, active_hidden) rounded to a multiple of 32 for 4x-unrolled SIMD.
-    tmp.active_hidden = HIDDEN_SIZE;
     if (compact && !tmp.pairwise) {
         std::vector<int> active;
         active.reserve(HIDDEN_SIZE);
@@ -499,9 +501,9 @@ bool save_network(const std::string& path, const Network& net) {
 
     uint32_t kb      = net.num_king_buckets;
     uint32_t base_in = BASE_INPUT_SIZE;
-    uint32_t hid_sz  = HIDDEN_SIZE;
+    uint32_t hid_sz  = net.pairwise ? static_cast<uint32_t>(net.active_hidden) : HIDDEN_SIZE;
     uint32_t buckets = OUTPUT_BUCKETS;
-    const size_t ft_elems = static_cast<size_t>(kb) * BASE_INPUT_SIZE * HIDDEN_SIZE;
+    const size_t ft_elems = static_cast<size_t>(kb) * BASE_INPUT_SIZE * hid_sz;
     out.write(net.pairwise ? MAGIC_V4 : MAGIC_V3, 8);
     out.write(reinterpret_cast<const char*>(&kb), sizeof(kb));
     out.write(reinterpret_cast<const char*>(&base_in), sizeof(base_in));
@@ -509,14 +511,15 @@ bool save_network(const std::string& path, const Network& net) {
     out.write(reinterpret_cast<const char*>(&buckets), sizeof(buckets));
     out.write(reinterpret_cast<const char*>(net.ft_weights),
               static_cast<std::streamsize>(ft_elems * sizeof(int16_t)));
-    out.write(reinterpret_cast<const char*>(net.ft_biases), sizeof(net.ft_biases));
+    out.write(reinterpret_cast<const char*>(net.ft_biases),
+              static_cast<std::streamsize>(hid_sz * sizeof(int16_t)));
     if (net.pairwise) {
-        constexpr int HALF_L1 = HIDDEN_SIZE / 2;
+        const int half_l1 = static_cast<int>(hid_sz) / 2;
         for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
             out.write(reinterpret_cast<const char*>(net.out_weights[b]),
-                      static_cast<std::streamsize>(HALF_L1 * sizeof(int16_t)));
+                      static_cast<std::streamsize>(half_l1 * sizeof(int16_t)));
             out.write(reinterpret_cast<const char*>(net.out_weights[b] + HIDDEN_SIZE),
-                      static_cast<std::streamsize>(HALF_L1 * sizeof(int16_t)));
+                      static_cast<std::streamsize>(half_l1 * sizeof(int16_t)));
         }
     } else {
         out.write(reinterpret_cast<const char*>(net.out_weights), sizeof(net.out_weights));
@@ -540,7 +543,7 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
     const int16_t* w_them = net.out_weights[bucket] + HIDDEN_SIZE;
 
     if (net.pairwise) {
-        constexpr int HALF_L1 = HIDDEN_SIZE / 2;
+        const int HALF_L1 = ah / 2;
         int64_t sum = 0;
 #if defined(AEGIS_USE_NEON)
         const int16x8_t vzero = vdupq_n_s16(0);

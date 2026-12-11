@@ -376,6 +376,69 @@ void test_nnue() {
         std::remove(tmp_path.c_str());
         check(rt_ok, "NNUE: Binary AEGISNN4 16-bucket Pairwise save/load round-trip matches exact eval");
     }
+
+    // 6. 8-king-bucket 256-hidden Pairwise (AEGISNN4) incremental accumulator, NEON parity, symmetry, and save/load round-trip
+    {
+        auto pw256_ptr = std::make_unique<nnue::Network>();
+        nnue::Network& pw256 = *pw256_ptr;
+        pw256.num_king_buckets = 8;
+        pw256.active_hidden = 256;
+        pw256.mirrored = true;
+        pw256.pairwise = true;
+        pw256.fast_screlu_safe = true;
+        pw256.loaded = true;
+        for (int i = 0; i < 8 * nnue::BASE_INPUT_SIZE * 256; ++i) pw256.ft_weights[i] = next_i16(60);
+        for (int i = 0; i < 256; ++i) pw256.ft_biases[i] = next_i16(40);
+        constexpr int HALF_256 = 128;
+        for (int b = 0; b < nnue::OUTPUT_BUCKETS; ++b) {
+            for (int i = 0; i < HALF_256; ++i) {
+                pw256.out_weights[b][i] = next_i16(60);
+                pw256.out_weights[b][nnue::HIDDEN_SIZE + i] = next_i16(60);
+            }
+            pw256.out_bias[b] = static_cast<int32_t>(next_i16(40));
+        }
+
+        bool inc_ok_256 = true;
+        nnue::AccumulatorStack st256;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            st256.refresh(b, 0, pw256);
+            MoveList legal;
+            generate_legal(b, legal, false);
+            for (int i = 0; i < legal.size(); ++i) {
+                st256.push_move(b, legal[i], 0, pw256);
+                UndoState u;
+                b.make_move(legal[i], u);
+                if (st256.evaluate(b, 1, pw256) != nnue::evaluate_direct(b, pw256)) inc_ok_256 = false;
+                b.unmake_move(legal[i], u);
+            }
+        }
+        check(inc_ok_256, "NNUE: 8-bucket 256-hidden Pairwise (AEGISNN4) incremental + Finny matches direct eval");
+
+        auto pw256_slow = std::make_unique<nnue::Network>(pw256);
+        pw256_slow->fast_screlu_safe = false;
+        bool simd_ok_256 = true;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            if (nnue::evaluate_direct(b, pw256) != nnue::evaluate_direct(b, *pw256_slow)) simd_ok_256 = false;
+        }
+        check(simd_ok_256, "NNUE: 8-bucket 256-hidden Pairwise NEON exact path matches scalar fallback bit-for-bit");
+
+        const std::string tmp_path = "/tmp/aegis_test_pw8_256.nnue";
+        bool saved = nnue::save_network(tmp_path, pw256);
+        bool loaded = saved && nnue::load_network(tmp_path);
+        const auto& g = nnue::global_network();
+        bool rt_ok = loaded && g.pairwise && g.num_king_buckets == 8 && g.active_hidden == 256 && g.fast_screlu_safe;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            if (nnue::evaluate_direct(b, pw256) != nnue::evaluate_direct(b)) rt_ok = false;
+        }
+        std::remove(tmp_path.c_str());
+        check(rt_ok, "NNUE: Binary AEGISNN4 8-bucket 256-hidden Pairwise save/load round-trip matches exact eval");
+    }
 }
 
 void test_book() {

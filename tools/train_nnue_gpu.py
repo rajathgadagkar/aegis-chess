@@ -3,28 +3,31 @@
 PyTorch GPU NNUE Trainer for AegisChess (Google Colab Pro L4 / A100 / T4).
 
 Supports:
-  - Converting .epd ("FEN | score_white | wdl_white") to compact binary shards (.bin)
-    (~3x smaller, ~10x faster load, zero chess-library dependencies).
-  - Training (kb x 768 -> 512)x2 -> 8 networks on CUDA GPUs with factorized shared +
-    per-king-bucket feature transformer weights, cosine LR decay, and game-level
-    train/val splitting.
+  - Converting .epd ("FEN | score_white | wdl_white") to compact binary shards (.bin).
+  - Streaming Lichess CC0 Stockfish evaluations (.jsonl.zst) directly into .bin.
+  - Training (kb x 768 -> 256|512)x2 -> 8 networks on CUDA GPUs across one or more
+    memmapped .bin shards with factorized shared + per-king-bucket FT weights.
   - Exporting bit-exact quantized AEGISNN3 (SCReLU) or AEGISNN4 (Pairwise u0*u1)
     binary .nnue files directly compatible with AegisChess src/nnue.cpp.
 
 Usage:
   python3 tools/train_nnue_gpu.py convert --epd data/gen8/gen8_all_sf19.epd --out gen8.bin
-  python3 tools/train_nnue_gpu.py train --data gen8.bin --kb 16 --arch pairwise --epochs 30 --out aegis-v9.nnue
+  python3 tools/train_nnue_gpu.py stream-lichess --max 50000000 --out lichess_50m.bin
+  python3 tools/train_nnue_gpu.py train --data gen8.bin lichess_50m.bin --kb 8 --hidden 256 --arch pairwise --epochs 12 --out aegis-v9.nnue
 """
 
 import argparse
+import io
+import json
 import math
 import os
 import struct
 import time
+import urllib.request
 import numpy as np
 
 BASE_IN_SZ = 768
-HIDDEN_SZ = 512
+LICHESS_EVAL_URL = "https://database.lichess.org/lichess_db_eval.jsonl.zst"
 OUT_BUCKETS = 8
 QA = 255
 QB = 64
@@ -92,6 +95,13 @@ def parse_epd_line(line: str):
     wdl_f = float(line[p2 + 1:].strip())
     wdl_code = 2 if wdl_f > 0.75 else (0 if wdl_f < 0.25 else 1)
 
+    feats = encode_board_str(board_str)
+    if feats is None:
+        return None
+    return feats, stm, score_w, wdl_code
+
+
+def encode_board_str(board_str: str):
     feats = []
     rank = 7
     file_idx = 0
@@ -110,7 +120,7 @@ def parse_epd_line(line: str):
             return None
     if len(feats) < 2 or len(feats) > 32:
         return None
-    return feats, stm, score_w, wdl_code
+    return feats
 
 
 def convert_epd_to_bin(epd_path: str, out_path: str, max_positions: int = 0):
@@ -152,17 +162,116 @@ def convert_epd_to_bin(epd_path: str, out_path: str, max_positions: int = 0):
     print(f"Done: {total:,} positions -> {out_path} ({os.path.getsize(out_path) / 1e6:.1f} MB in {time.time() - t0:.1f}s)")
 
 
-def export_nnue(model, out_path: str, num_kb: int, arch: str):
+def stream_lichess_to_bin(out_path: str, max_positions: int, url: str = LICHESS_EVAL_URL):
+    import zstandard as zstd
+
+    t0 = time.time()
+    chunk = np.empty(200_000, dtype=RECORD_DTYPE)
+    chunk_n = 0
+    total = 0
+    seen = 0
+
+    print(f"Streaming Lichess CC0 evals from {url} (target {max_positions:,} positions)...", flush=True)
+    req = urllib.request.Request(url, headers={"User-Agent": "AegisChess-NNUE-Trainer/1.0"})
+    dctx = zstd.ZstdDecompressor()
+    with urllib.request.urlopen(req, timeout=60) as resp, \
+         dctx.stream_reader(resp) as zstream, \
+         io.TextIOWrapper(zstream, encoding="utf-8") as text_in, \
+         open(out_path, "wb") as fout:
+        for line in text_in:
+            if not line:
+                continue
+            seen += 1
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            fen = obj.get("fen")
+            evals = obj.get("evals")
+            if not fen or not evals:
+                continue
+            parts = fen.split()
+            if len(parts) < 2:
+                continue
+            feats = encode_board_str(parts[0])
+            if feats is None or len(feats) < 4:
+                continue
+            best = max(evals, key=lambda e: e.get("depth", 0))
+            pvs = best.get("pvs")
+            if not pvs:
+                continue
+            pv = pvs[0]
+            if "mate" in pv:
+                score_w = 2000 if pv["mate"] > 0 else -2000
+            elif "cp" in pv:
+                score_w = max(-2000, min(2000, int(pv["cp"])))
+            else:
+                continue
+
+            stm = 0 if parts[1] == "w" else 1
+            wdl_f = 1.0 / (1.0 + math.exp(-score_w / K_SCALE))
+            wdl_code = 2 if wdl_f > 0.75 else (0 if wdl_f < 0.25 else 1)
+            n = len(feats)
+            row = chunk[chunk_n]
+            row["feats"][:n] = feats
+            if n < 32:
+                row["feats"][n:] = 65535
+            row["count"] = n
+            row["stm"] = stm
+            row["score_white"] = score_w
+            row["wdl_code"] = wdl_code
+            row["pad"] = 0
+            chunk_n += 1
+            total += 1
+            if chunk_n == len(chunk):
+                fout.write(chunk[:chunk_n].tobytes())
+                chunk_n = 0
+                if total % 1_000_000 == 0:
+                    dt = time.time() - t0
+                    print(f"  Streamed {total:,} / {max_positions:,} positions ({total / dt:,.0f} pos/s, {dt:.1f}s)...", flush=True)
+            if total >= max_positions:
+                break
+        if chunk_n > 0:
+            fout.write(chunk[:chunk_n].tobytes())
+
+    print(f"Done: {total:,} Lichess positions (from {seen:,} lines) -> {out_path} "
+          f"({os.path.getsize(out_path) / 1e6:.1f} MB in {time.time() - t0:.1f}s)", flush=True)
+
+
+class MultiMemmapDataset:
+    def __init__(self, paths):
+        self.shards = [np.memmap(p, dtype=RECORD_DTYPE, mode="r") for p in paths]
+        self.lengths = np.array([len(s) for s in self.shards], dtype=np.int64)
+        self.cum_ends = np.cumsum(self.lengths)
+        self.starts = self.cum_ends - self.lengths
+        self.total = int(self.cum_ends[-1])
+
+    def __len__(self):
+        return self.total
+
+    def __getitem__(self, indices: np.ndarray):
+        if len(self.shards) == 1:
+            return self.shards[0][indices]
+        shard_ids = np.searchsorted(self.cum_ends, indices, side="right")
+        out = np.empty(len(indices), dtype=RECORD_DTYPE)
+        for sid in range(len(self.shards)):
+            mask = (shard_ids == sid)
+            if np.any(mask):
+                out[mask] = self.shards[sid][indices[mask] - self.starts[sid]]
+        return out
+
+
+def export_nnue(model, out_path: str, num_kb: int, hidden_sz: int, arch: str):
     import torch
 
     with torch.no_grad():
-        ft_shared = model.ft_shared.weight[:BASE_IN_SZ].detach().cpu().numpy()        # (768, 512)
-        ft_res = model.ft_res.weight[:num_kb * BASE_IN_SZ].detach().cpu().numpy()     # (num_kb * 768, 512)
-        ft_b = model.ft_b.detach().cpu().numpy()                                      # (512,)
+        ft_shared = model.ft_shared.weight[:BASE_IN_SZ].detach().cpu().numpy()        # (768, hidden_sz)
+        ft_res = model.ft_res.weight[:num_kb * BASE_IN_SZ].detach().cpu().numpy()     # (num_kb * 768, hidden_sz)
+        ft_b = model.ft_b.detach().cpu().numpy()                                      # (hidden_sz,)
         out_w = model.out_w.detach().cpu().numpy()                                    # (8, out_in)
         out_b = model.out_b.detach().cpu().numpy()                                    # (8,)
 
-    ft_baked = np.empty((num_kb * BASE_IN_SZ, HIDDEN_SZ), dtype=np.float32)
+    ft_baked = np.empty((num_kb * BASE_IN_SZ, hidden_sz), dtype=np.float32)
     for kb in range(num_kb):
         s = kb * BASE_IN_SZ
         ft_baked[s:s + BASE_IN_SZ] = ft_shared + ft_res[s:s + BASE_IN_SZ]
@@ -175,13 +284,13 @@ def export_nnue(model, out_path: str, num_kb: int, arch: str):
     magic = b"AEGISNN4" if arch == "pairwise" else b"AEGISNN3"
     with open(out_path, "wb") as f:
         f.write(magic)
-        f.write(struct.pack("<IIII", num_kb, BASE_IN_SZ, HIDDEN_SZ, OUT_BUCKETS))
+        f.write(struct.pack("<IIII", num_kb, BASE_IN_SZ, hidden_sz, OUT_BUCKETS))
         f.write(q_ft_w.tobytes())
         f.write(q_ft_b.tobytes())
         f.write(q_out_w.tobytes())
         f.write(q_out_b.tobytes())
 
-    print(f"Exported {magic.decode()} ({num_kb}x{BASE_IN_SZ}->{HIDDEN_SZ}, {arch}) -> {out_path} "
+    print(f"Exported {magic.decode()} ({num_kb}x{BASE_IN_SZ}->{hidden_sz}, {arch}) -> {out_path} "
           f"({os.path.getsize(out_path):,} bytes)", flush=True)
 
 
@@ -189,12 +298,15 @@ def train_gpu(args):
     import torch
     import torch.nn as nn
 
+    hidden_sz = args.hidden
     device = torch.device("cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu"))
-    print(f"=== AegisChess GPU NNUE Trainer | Device: {device} | kb={args.kb} | arch={args.arch} ===", flush=True)
+    print(f"=== AegisChess GPU NNUE Trainer | Device: {device} | kb={args.kb} | hidden={hidden_sz} | arch={args.arch} ===", flush=True)
 
-    data = np.memmap(args.data, dtype=RECORD_DTYPE, mode="r")
+    data = MultiMemmapDataset(args.data)
     n_total = len(data)
-    print(f"Mapped {n_total:,} positions from {args.data}", flush=True)
+    for p, ln in zip(args.data, data.lengths):
+        print(f"  Shard: {p} ({int(ln):,} positions)", flush=True)
+    print(f"Total mapped: {n_total:,} positions", flush=True)
 
     # Game-level 90/10 split matching C++ trainer (chunks of 64 positions hashed by golden ratio)
     gids = (np.arange(n_total, dtype=np.uint64) // 64)
@@ -206,14 +318,15 @@ def train_gpu(args):
     print(f"Game-level split: {len(train_idx):,} train / {len(val_idx):,} val", flush=True)
 
     class AegisNNUE(nn.Module):
-        def __init__(self, num_kb: int, arch: str):
+        def __init__(self, num_kb: int, hid: int, arch: str):
             super().__init__()
             self.num_kb = num_kb
+            self.hid = hid
             self.arch = arch
-            self.ft_shared = nn.EmbeddingBag(BASE_IN_SZ + 1, HIDDEN_SZ, mode="sum", padding_idx=BASE_IN_SZ)
-            self.ft_res = nn.EmbeddingBag(num_kb * BASE_IN_SZ + 1, HIDDEN_SZ, mode="sum", padding_idx=num_kb * BASE_IN_SZ)
-            self.ft_b = nn.Parameter(torch.full((HIDDEN_SZ,), 0.05))
-            out_in = HIDDEN_SZ if arch == "pairwise" else (2 * HIDDEN_SZ)
+            self.ft_shared = nn.EmbeddingBag(BASE_IN_SZ + 1, hid, mode="sum", padding_idx=BASE_IN_SZ)
+            self.ft_res = nn.EmbeddingBag(num_kb * BASE_IN_SZ + 1, hid, mode="sum", padding_idx=num_kb * BASE_IN_SZ)
+            self.ft_b = nn.Parameter(torch.full((hid,), 0.05))
+            out_in = hid if arch == "pairwise" else (2 * hid)
             self.out_w = nn.Parameter(torch.empty(OUT_BUCKETS, out_in))
             self.out_b = nn.Parameter(torch.zeros(OUT_BUCKETS))
 
@@ -228,7 +341,7 @@ def train_gpu(args):
             us = torch.clamp(us, 0.0, 1.0)
             th = torch.clamp(th, 0.0, 1.0)
             if self.arch == "pairwise":
-                half = HIDDEN_SZ // 2
+                half = self.hid // 2
                 act = torch.cat([us[:, :half] * us[:, half:], th[:, :half] * th[:, half:]], dim=1)
             else:
                 act = torch.cat([us * us, th * th], dim=1)
@@ -236,10 +349,10 @@ def train_gpu(args):
             b = self.out_b[buckets]
             return (act * w).sum(dim=1) + b
 
-    model = AegisNNUE(args.kb, args.arch).to(device)
+    model = AegisNNUE(args.kb, hidden_sz, args.arch).to(device)
     optimizer = torch.optim.AdamW([
-        {"params": [model.ft_shared.weight, model.ft_b, model.out_w, model.out_b], "lr": args.lr, "weight_decay": 1e-5},
-        {"params": [model.ft_res.weight], "lr": args.lr * 0.5, "weight_decay": 5e-4},
+        {"params": [model.ft_shared.weight, model.ft_b, model.out_w, model.out_b], "lr": args.lr, "weight_decay": 1e-4},
+        {"params": [model.ft_res.weight], "lr": args.lr * 0.5, "weight_decay": 1e-3},
     ])
 
     pad_base = BASE_IN_SZ
@@ -349,15 +462,17 @@ def train_gpu(args):
             tr_n += len(idx)
 
         val_mse = eval_val()
-        if val_mse < best_val:
+        improved = val_mse < best_val
+        if improved:
             best_val = val_mse
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            export_nnue(model, args.out, args.kb, hidden_sz, args.arch)
         print(f"Epoch {ep:3d}/{args.epochs} | lr={cur_lr:.6f} | train_mse={tr_loss / tr_n:.6f} "
-              f"| val_mse={val_mse:.6f} | {time.time() - t_ep:.1f}s", flush=True)
+              f"| val_mse={val_mse:.6f}{' *' if improved else ''} | {time.time() - t_ep:.1f}s", flush=True)
 
     if best_state is not None:
         model.load_state_dict(best_state)
-    export_nnue(model, args.out, args.kb, args.arch)
+        export_nnue(model, args.out, args.kb, hidden_sz, args.arch)
 
 
 def main():
@@ -369,20 +484,28 @@ def main():
     c.add_argument("--out", required=True)
     c.add_argument("--max", type=int, default=0)
 
+    s = sub.add_parser("stream-lichess", help="Stream Lichess CC0 evals (.jsonl.zst) into .bin")
+    s.add_argument("--out", default="lichess_50m.bin")
+    s.add_argument("--max", type=int, default=50_000_000)
+    s.add_argument("--url", default=LICHESS_EVAL_URL)
+
     t = sub.add_parser("train", help="Train NNUE on GPU and export .nnue")
-    t.add_argument("--data", required=True, help="Path to .bin file from convert")
-    t.add_argument("--kb", type=int, choices=[4, 8, 16], default=16)
+    t.add_argument("--data", nargs="+", required=True, help="One or more .bin files")
+    t.add_argument("--kb", type=int, choices=[4, 8, 16], default=8)
+    t.add_argument("--hidden", type=int, choices=[256, 512], default=256)
     t.add_argument("--arch", choices=["screlu", "pairwise"], default="pairwise")
-    t.add_argument("--epochs", type=int, default=30)
+    t.add_argument("--epochs", type=int, default=12)
     t.add_argument("--batch", type=int, default=16384)
     t.add_argument("--lr", type=float, default=0.0015)
-    t.add_argument("--wdl", type=float, default=0.10)
+    t.add_argument("--wdl", type=float, default=0.05)
     t.add_argument("--seed", type=int, default=2026)
     t.add_argument("--out", default="aegis-v9.nnue")
 
     args = p.parse_args()
     if args.cmd == "convert":
         convert_epd_to_bin(args.epd, args.out, args.max)
+    elif args.cmd == "stream-lichess":
+        stream_lichess_to_bin(args.out, args.max, args.url)
     else:
         train_gpu(args)
 
