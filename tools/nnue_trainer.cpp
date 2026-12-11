@@ -545,7 +545,7 @@ int main(int argc, char** argv) {
     std::string append_bin_path;
     std::string selfplay_net_path;
     std::string resume_net_path;
-    std::string out_nnue = "networks/aegis-v7.nnue";
+    std::string out_nnue = "networks/aegis-v8.nnue";
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
