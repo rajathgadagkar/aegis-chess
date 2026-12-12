@@ -763,7 +763,323 @@ function negamax(s, depth, alpha, beta, ply, pvOut, allowNull) {
 
 let activeSearchId = 0;
 
-self.onmessage = (e) => {
+// ---- AegisChess v4.3.0 WebAssembly + NNUE v9 Backend ----
+const WASM_NETWORK_FILE = "aegis-v9.nnue";
+const WASM_CACHE_VER = "4.3.0";
+
+let wasmMod = null;
+let wasmApi = null;
+let wasmReady = false;
+let wasmNnueActive = false;
+let wasmVersion = "4.3.0";
+let wasmRule50State = true;
+let wasmStreamCtx = null;
+
+function uciToJsMove(state, uci) {
+  if (!uci || uci.length < 4 || uci === "none" || uci === "0000") return null;
+  const from = parseSq(uci.slice(0, 2));
+  const to = parseSq(uci.slice(2, 4));
+  const promo = uci.length >= 5 ? uci[4].toLowerCase() : "";
+  const legal = generateMoves(state, false);
+  return legal.find(m => m.from === from && m.to === to && (m.promo || "") === promo) || null;
+}
+
+function uciPvToJsMoves(state, uciTokens, maxLen) {
+  const out = [];
+  let cur = state;
+  const limit = Math.min(uciTokens.length, maxLen || 12);
+  for (let i = 0; i < limit; i++) {
+    const m = uciToJsMove(cur, uciTokens[i]);
+    if (!m) break;
+    out.push(m);
+    cur = applyMove(cur, m);
+  }
+  return out;
+}
+
+function onWasmStdout(line) {
+  if (!wasmStreamCtx || typeof line !== "string") return;
+  if (!line.startsWith("info ")) return;
+  const ctx = wasmStreamCtx;
+  if (ctx.id !== activeSearchId) return;
+
+  const tokens = line.trim().split(/\s+/);
+  let depth = 0, score = 0, hasScore = false, nodesVal = 0, npsVal = 0, timeVal = 0;
+  let pvStart = -1;
+
+  for (let i = 1; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t === "depth" && i + 1 < tokens.length) {
+      depth = parseInt(tokens[++i], 10) || 0;
+    } else if (t === "score" && i + 2 < tokens.length) {
+      const kind = tokens[++i];
+      const val = parseInt(tokens[++i], 10) || 0;
+      if (kind === "cp") {
+        score = val;
+        hasScore = true;
+      } else if (kind === "mate") {
+        score = val > 0 ? (30000 - Math.max(1, 2 * val - 1)) : -(30000 - Math.max(1, 2 * (-val)));
+        hasScore = true;
+      }
+    } else if (t === "nodes" && i + 1 < tokens.length) {
+      nodesVal = parseInt(tokens[++i], 10) || 0;
+    } else if (t === "nps" && i + 1 < tokens.length) {
+      npsVal = parseInt(tokens[++i], 10) || 0;
+    } else if (t === "time" && i + 1 < tokens.length) {
+      timeVal = parseInt(tokens[++i], 10) || 0;
+    } else if (t === "pv") {
+      pvStart = i + 1;
+      break;
+    }
+  }
+
+  if (!hasScore || depth <= 0 || pvStart < 0) return;
+  const pvTokens = tokens.slice(pvStart);
+  const pvMoves = uciPvToJsMoves(ctx.state, pvTokens, ctx.maxPv);
+  if (!pvMoves.length) return;
+
+  const elapsedMs = ctx.isAnalyze ? Math.max(1, Math.round(performance.now() - ctx.t0)) : Math.max(1, timeVal);
+  const totalNodes = ctx.isAnalyze ? (ctx.baseNodes + nodesVal) : nodesVal;
+  const computedNps = npsVal > 0 ? npsVal : Math.round((totalNodes * 1000) / elapsedMs);
+
+  ctx.lastDepth = depth;
+  ctx.lastScore = score;
+  ctx.lastNodes = nodesVal;
+  ctx.lastPv = pvMoves;
+
+  self.postMessage({
+    type: "info",
+    id: ctx.id,
+    depth,
+    score,
+    nodes: totalNodes,
+    nps: computedNps,
+    pv: pvMoves,
+    ms: elapsedMs,
+    tb: ctx.rootTB ? ctx.rootTB.wdl : null,
+    backend: "wasm"
+  });
+}
+
+async function initWasmEngine() {
+  try {
+    if (typeof AegisWasm === "undefined") {
+      try {
+        importScripts("aegis-wasm.js?v=" + WASM_CACHE_VER);
+      } catch (_) {
+        importScripts("aegis-wasm.js");
+      }
+    }
+    if (typeof AegisWasm !== "function") {
+      throw new Error("AegisWasm factory unavailable");
+    }
+
+    const mod = await AegisWasm({
+      locateFile: (path) => path.endsWith(".wasm") ? (path + "?v=" + WASM_CACHE_VER) : path,
+      print: onWasmStdout,
+      printErr: () => {}
+    });
+
+    const api = {
+      init: mod.cwrap("aegis_init", "number", ["number"]),
+      loadNnue: mod.cwrap("aegis_load_nnue", "number", ["string"]),
+      nnueActive: mod.cwrap("aegis_nnue_active", "number", []),
+      version: mod.cwrap("aegis_version", "string", []),
+      setRule50: mod.cwrap("aegis_set_rule50", null, ["number"]),
+      clearTT: mod.cwrap("aegis_clear_tt", null, []),
+      search: mod.cwrap("aegis_search", "string", [
+        "string", "number", "number", "number", "number", "number", "number"
+      ])
+    };
+
+    api.init(32);
+    wasmVersion = api.version() || WASM_CACHE_VER;
+
+    try {
+      let resp = await fetch(WASM_NETWORK_FILE + "?v=" + WASM_CACHE_VER);
+      if (!resp.ok) resp = await fetch(WASM_NETWORK_FILE);
+      if (resp.ok) {
+        const buf = new Uint8Array(await resp.arrayBuffer());
+        mod.FS.writeFile("/" + WASM_NETWORK_FILE, buf);
+        api.loadNnue("/" + WASM_NETWORK_FILE);
+      }
+    } catch (_) {
+      // HCE fallback inside WASM if NNUE fetch fails
+    }
+
+    wasmNnueActive = api.nnueActive() === 1;
+    wasmMod = mod;
+    wasmApi = api;
+    wasmReady = true;
+
+    self.postMessage({
+      type: "ready",
+      backend: "wasm",
+      nnue: wasmNnueActive,
+      version: wasmVersion,
+      network: wasmNnueActive ? WASM_NETWORK_FILE : null
+    });
+  } catch (err) {
+    wasmReady = false;
+    self.postMessage({
+      type: "ready",
+      backend: "js",
+      nnue: false,
+      version: WASM_CACHE_VER,
+      network: null,
+      error: err && err.message ? err.message : String(err)
+    });
+  }
+}
+
+const wasmInitPromise = initWasmEngine();
+
+function runWasmSearch(id, fen, state, legal, rootTB, data) {
+  const { movetime, mode, clockMs, incMs } = data;
+  const isAuto = mode === "auto";
+  const isAnalyze = mode === "analyze";
+  const t0 = performance.now();
+
+  if (wasmRule50State !== respect50MoveRule) {
+    wasmRule50State = respect50MoveRule;
+    wasmApi.setRule50(respect50MoveRule ? 1 : 0);
+    wasmApi.clearTT();
+  }
+
+  // Analysis mode: incremental depth-by-depth with persistent TT so stop/position changes remain responsive
+  if (isAnalyze) {
+    let d = 1;
+    let totalNodes = 0;
+    let bestMove = legal[0], bestScore = 0, bestPv = [legal[0]], bestDepth = 1;
+
+    function stepWasmAnalyze() {
+      if (id !== activeSearchId) return;
+
+      const ctx = {
+        id, state, rootTB, t0,
+        isAnalyze: true,
+        baseNodes: totalNodes,
+        maxPv: 12,
+        lastDepth: 0, lastScore: 0, lastNodes: 0, lastPv: null
+      };
+      wasmStreamCtx = ctx;
+      const raw = wasmApi.search(fen, d, 0, 0, 0, 0, 0);
+      wasmStreamCtx = null;
+
+      if (id !== activeSearchId) return;
+
+      const parts = (raw || "").split("|");
+      const bestUci = parts[0] || "none";
+      const score = parseInt(parts[1] || "0", 10) || 0;
+      const reachedDepth = parseInt(parts[2] || String(d), 10) || d;
+      const iterNodes = parseInt(parts[3] || "0", 10) || 0;
+      const pvStr = parts[5] || "";
+      totalNodes += iterNodes;
+
+      const parsedBest = uciToJsMove(state, bestUci) || (ctx.lastPv && ctx.lastPv[0]) || bestMove;
+      const parsedPv = pvStr ? uciPvToJsMoves(state, pvStr.trim().split(/\s+/), 12) : (ctx.lastPv || [parsedBest]);
+
+      bestMove = parsedBest;
+      bestScore = score;
+      bestDepth = reachedDepth;
+      bestPv = parsedPv.length ? parsedPv : [bestMove];
+
+      if (ctx.lastDepth < reachedDepth) {
+        const ms = Math.max(1, Math.round(performance.now() - t0));
+        self.postMessage({
+          type: "info",
+          id,
+          depth: reachedDepth,
+          score: bestScore,
+          nodes: totalNodes,
+          nps: Math.round((totalNodes * 1000) / ms),
+          pv: bestPv,
+          ms,
+          tb: rootTB ? rootTB.wdl : null,
+          backend: "wasm"
+        });
+      }
+
+      if (Math.abs(bestScore) > 29000 || d >= 64) {
+        self.postMessage({
+          type: "done",
+          id,
+          move: bestMove,
+          score: bestScore,
+          depth: bestDepth,
+          nodes: totalNodes,
+          pv: bestPv,
+          ms: Math.round(performance.now() - t0),
+          tb: rootTB ? rootTB.wdl : null,
+          backend: "wasm"
+        });
+        return;
+      }
+
+      d++;
+      setTimeout(stepWasmAnalyze, 0);
+    }
+
+    stepWasmAnalyze();
+    return;
+  }
+
+  // Play / Hint mode: delegate directly to AegisChess C++17 search + time manager
+  let maxDepth = 64, mt = 0, wtime = 0, btime = 0, winc = 0, binc = 0;
+  if (isAuto) {
+    if (clockMs && clockMs > 0) {
+      const clk = Math.max(50, Math.round(clockMs));
+      const inc = Math.max(0, Math.round(incMs || 0));
+      wtime = clk;
+      btime = clk;
+      winc = inc;
+      binc = inc;
+    } else {
+      mt = 1500;
+    }
+  } else {
+    mt = Number.isFinite(movetime) && movetime > 0 ? Math.round(movetime) : 750;
+  }
+
+  const ctx = {
+    id, state, rootTB, t0,
+    isAnalyze: false,
+    baseNodes: 0,
+    maxPv: 10,
+    lastDepth: 0, lastScore: 0, lastNodes: 0, lastPv: null
+  };
+  wasmStreamCtx = ctx;
+  const raw = wasmApi.search(fen, maxDepth, mt, wtime, btime, winc, binc);
+  wasmStreamCtx = null;
+
+  if (id !== activeSearchId) return;
+
+  const parts = (raw || "").split("|");
+  const bestUci = parts[0] || "none";
+  const score = parseInt(parts[1] || "0", 10) || 0;
+  const depth = parseInt(parts[2] || "1", 10) || 1;
+  const nodesVal = parseInt(parts[3] || "0", 10) || 0;
+  const msVal = parseInt(parts[4] || "0", 10) || Math.round(performance.now() - t0);
+  const pvStr = parts[5] || "";
+
+  const bestMove = uciToJsMove(state, bestUci) || (ctx.lastPv && ctx.lastPv[0]) || legal[0];
+  const pvMoves = pvStr ? uciPvToJsMoves(state, pvStr.trim().split(/\s+/), 10) : (ctx.lastPv || [bestMove]);
+
+  self.postMessage({
+    type: "done",
+    id,
+    move: bestMove,
+    score,
+    depth,
+    nodes: nodesVal,
+    pv: pvMoves.length ? pvMoves : [bestMove],
+    ms: msVal,
+    tb: rootTB ? rootTB.wdl : null,
+    backend: "wasm"
+  });
+}
+
+self.onmessage = async (e) => {
   const data = e.data;
   if (data.type === "stop") {
     activeSearchId++;
@@ -778,6 +1094,10 @@ self.onmessage = (e) => {
     TT.clear();
   }
   activeSearchId = id;
+
+  await wasmInitPromise;
+  if (id !== activeSearchId) return;
+
   const state = parseFEN(fen);
   const legal = generateMoves(state, false);
   if (!legal.length) { self.postMessage({ type: "done", id, move: null }); return; }
@@ -794,11 +1114,18 @@ self.onmessage = (e) => {
         self.postMessage({
           type: "done", id, move: match, score: evaluate(state),
           depth: 0, nodes: 0, pv: [match], ms: 0, book: true,
-          tb: rootTB ? rootTB.wdl : null
+          tb: rootTB ? rootTB.wdl : null,
+          backend: wasmReady ? "wasm" : "js"
         });
         return;
       }
     }
+  }
+
+  // Prefer the real C++17 AegisChess v4.3.0 WASM + NNUE v9 engine
+  if (wasmReady && wasmApi) {
+    runWasmSearch(id, fen, state, legal, rootTB, data);
+    return;
   }
 
   nodes = 0;

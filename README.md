@@ -19,6 +19,7 @@ make
 make pgo
 make test
 make bench
+make wasm
 ```
 
 ### Build with CMake
@@ -169,10 +170,11 @@ Every major search and evaluation milestone is tracked against its immediate pre
 
 ## Web Playground & Analysis Studio (`v4.3.0`)
 
-The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featuring:
+The `docs/` directory hosts a zero-dependency GitHub Pages chess studio powered directly by the real C++17 **AegisChess `v4.3.0` + `aegis-v9.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128`, ~1.5–2.0M nps in-browser, with automatic JS fallback):
+- **Real C++17 WASM + NNUE Engine**: Runs `docs/aegis-wasm.wasm` (`240 KB`) + `docs/aegis-v9.nnue` (`3.0 MB`) inside a dedicated Web Worker with 32 MB TT, real-time PV streaming, warm-worker analysis cancellation, 46-line opening book, and exact KPK/KBPK tablebases.
 - **Categorized & Custom Time Controls**: UltraBullet (`0.5+0`), Bullet (`1+0`, `1+1`, `2+1`), Blitz (`3+0`, `3+2`, `5+0`, `5+3`), Rapid (`10+0`, `10+5`, `15+10`), Classical (`30+0`, `30+20`), persistent Custom Time Controls (`Minutes` + `Increment`), tenths-of-a-second precision under 10s, and Pause / Resume (`Space`).
-- **Live Accuracy & Analysis**: Real-time White / Black Accuracy % (centipawn-loss model), move-quality badges (`??`, `?`, `?!`), continuous depth-64 Infinite Analysis with `< 5 ms` position switching, Auto-Replay, live `Enforce 50-Move Rule` toggle, SVG eval graph, `.pgn` export, and Keyboard Shortcuts (`?`).
-- **Gameplay Ergonomics**: Chess.com-style click-or-drag Premoves, Resign, interactive 3-fold / 50-move Claim Draw banner, 4 persistent Board Themes, ECO Opening Detector, right-click tactical arrows, and an embedded Web Worker engine with 46-line book and exact KPK/KBPK tablebases.
+- **Live Accuracy & Analysis**: Real-time White / Black Accuracy % (centipawn-loss model), move-quality badges (`??`, `?`, `?!`), continuous depth-64 Infinite Analysis with persistent TT, Auto-Replay, live `Enforce 50-Move Rule` toggle, SVG eval graph, `.pgn` export, and Keyboard Shortcuts (`?`).
+- **Gameplay Ergonomics**: Chess.com-style click-or-drag Premoves, Resign, interactive 3-fold / 50-move Claim Draw banner, 4 persistent Board Themes, ECO Opening Detector, and right-click tactical arrows.
 
 ## Roadmap
 

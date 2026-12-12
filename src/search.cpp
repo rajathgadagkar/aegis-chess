@@ -6,7 +6,9 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#if !defined(__EMSCRIPTEN__)
 #include <thread>
+#endif
 
 namespace chess {
 
@@ -1318,6 +1320,7 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
     }
 
     std::vector<SearchResult> results(num_threads_);
+#if !defined(__EMSCRIPTEN__)
     std::vector<std::thread> helpers;
     helpers.reserve(num_threads_ - 1);
     for (int i = 1; i < num_threads_; ++i) {
@@ -1325,13 +1328,16 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
             results[i] = run_worker(*workers_[i], board, limits, false);
         });
     }
+#endif
 
     results[0] = run_worker(*workers_[0], board, limits, true);
 
     stop_.store(true, std::memory_order_relaxed);
+#if !defined(__EMSCRIPTEN__)
     for (auto& t : helpers) {
         if (t.joinable()) t.join();
     }
+#endif
 
     int best_idx = 0;
     if (num_threads_ > 1) {

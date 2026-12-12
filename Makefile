@@ -42,9 +42,29 @@ CORE_SRCS := \
 
 HEADERS := $(wildcard include/*.hpp)
 
-.PHONY: all pgo tune test bench tuner nnue-trainer clean
+.PHONY: all pgo tune test bench tuner nnue-trainer wasm clean
 
 all: $(TARGET)
+
+EMXX ?= $(shell command -v em++ 2>/dev/null || echo $(HOME)/.emsdk/upstream/emscripten/em++)
+EMSDK_ENV := $(abspath $(dir $(EMXX))/../../emsdk_env.sh)
+WASM_FLAGS := -std=c++17 -O3 -msimd128 -Wall -Wextra -Wpedantic -Iinclude \
+	-sMODULARIZE=1 -sEXPORT_NAME=AegisWasm \
+	-sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sSTACK_SIZE=4194304 \
+	-sENVIRONMENT=web,worker,node \
+	-sEXPORTED_RUNTIME_METHODS=ccall,cwrap,FS,UTF8ToString \
+	-sNO_EXIT_RUNTIME=1
+NNUE_NET ?= networks/aegis-v9.nnue
+
+wasm: $(CORE_SRCS) $(HEADERS) src/wasm_entry.cpp $(NNUE_NET)
+	@if [ ! -x "$(EMXX)" ] && ! command -v "$(EMXX)" >/dev/null 2>&1; then \
+		echo "Error: Emscripten (em++) not found. Install emsdk or pass EMXX=/path/to/em++"; \
+		exit 1; \
+	fi
+	@if [ -f "$(EMSDK_ENV)" ]; then . "$(EMSDK_ENV)" >/dev/null 2>&1; fi; \
+	PATH="/opt/homebrew/bin:$$PATH" $(EMXX) $(WASM_FLAGS) -o docs/aegis-wasm.js $(CORE_SRCS) src/wasm_entry.cpp
+	cp $(NNUE_NET) docs/aegis-v9.nnue
+	@ls -lh docs/aegis-wasm.js docs/aegis-wasm.wasm docs/aegis-v9.nnue
 
 $(TARGET): $(CORE_SRCS) $(HEADERS) src/main.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $(CORE_SRCS) src/main.cpp

@@ -474,6 +474,7 @@
   const boardStage = document.getElementById("boardStage");
   const arrowLayer = document.getElementById("arrowLayer");
   const userArrowLayer = document.getElementById("userArrowLayer");
+  const engineBadge = document.getElementById("engineBadge");
   const statusBanner = document.getElementById("statusBanner");
   const statusText = document.getElementById("statusText");
   const thinkingPill = document.getElementById("thinkingPill");
@@ -1340,14 +1341,14 @@
 
   // ---- Web Worker Engine Bridge ----
   function cancelSearch() {
-    const wasBusy = pendingPurpose !== null;
+    const wasPlayBusy = pendingPurpose === "play";
     searchId++;
     pendingPurpose = null;
     latestBestMove = null;
     thinkingPill.classList.remove("show");
     moveNowBtn.classList.add("hidden");
     if (worker) {
-      if (wasBusy) {
+      if (wasPlayBusy) {
         worker.terminate();
         worker = spawnWorker();
       } else {
@@ -1388,6 +1389,21 @@
 
   function handleWorkerMessage(e) {
     const msg = e.data;
+    if (msg.type === "ready") {
+      if (engineBadge) {
+        if (msg.backend === "wasm" && msg.nnue) {
+          engineBadge.textContent = `v${msg.version} WASM · NNUE v9`;
+          engineBadge.title = `AegisChess v${msg.version} C++17 WebAssembly + ${msg.network}`;
+        } else if (msg.backend === "wasm") {
+          engineBadge.textContent = `v${msg.version} WASM`;
+          engineBadge.title = `AegisChess v${msg.version} C++17 WebAssembly`;
+        } else {
+          engineBadge.textContent = "v4.3.0 Studio (JS)";
+          engineBadge.title = "JavaScript fallback engine";
+        }
+      }
+      return;
+    }
     if (msg.id !== searchId) return;
 
     const s = curState();
@@ -1401,7 +1417,9 @@
       }
       if (evalVisible()) {
         mDepth.textContent = msg.depth;
-        mNps.textContent = msg.nps >= 1000 ? (msg.nps / 1000).toFixed(1) + "k" : msg.nps;
+        mNps.textContent = msg.nps >= 1000000
+          ? (msg.nps / 1000000).toFixed(2) + "M"
+          : (msg.nps >= 1000 ? (msg.nps / 1000).toFixed(1) + "k" : msg.nps);
         mTime.textContent = msg.tb ? `TB:${msg.tb}` : `${(msg.ms / 1000).toFixed(2)}s`;
         mTime.classList.toggle("tb-pill", Boolean(msg.tb));
         updateEvalUI(cpW);
