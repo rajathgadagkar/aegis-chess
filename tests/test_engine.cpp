@@ -8,6 +8,7 @@
 #include "tb.hpp"
 #include "zobrist.hpp"
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <cassert>
 #include <cstdint>
@@ -22,6 +23,10 @@ namespace {
 
 int g_passed = 0;
 int g_failed = 0;
+
+std::string temp_file(const std::string& name) {
+    return (std::filesystem::temp_directory_path() / name).string();
+}
 
 void check(bool cond, const std::string& name) {
     if (cond) {
@@ -259,7 +264,7 @@ void test_nnue() {
 
     // 3. Binary AEGISNN3 save/load round-trip
     {
-        const std::string tmp_path = "/tmp/aegis_test_net.nnue";
+        const std::string tmp_path = temp_file("aegis_test_net.nnue");
         bool saved = nnue::save_network(tmp_path, net);
         bool loaded = saved && nnue::load_network(tmp_path);
         Board sp;
@@ -282,7 +287,7 @@ void test_nnue() {
                 }
             }
         }
-        const std::string tmp_path = "/tmp/aegis_test_sparse.nnue";
+        const std::string tmp_path = temp_file("aegis_test_sparse.nnue");
         bool saved = nnue::save_network(tmp_path, sparse);
         bool loaded_compact = saved && nnue::load_network(tmp_path, true);
         int ah_compact = nnue::global_network().active_hidden;
@@ -363,7 +368,7 @@ void test_nnue() {
               "NNUE: 16-bucket Pairwise perspective symmetry on vertically mirrored position");
 
         // 5d. Binary AEGISNN4 save/load round-trip
-        const std::string tmp_path = "/tmp/aegis_test_pw16.nnue";
+        const std::string tmp_path = temp_file("aegis_test_pw16.nnue");
         bool saved = nnue::save_network(tmp_path, pw);
         bool loaded = saved && nnue::load_network(tmp_path);
         const auto& g = nnue::global_network();
@@ -426,7 +431,7 @@ void test_nnue() {
         }
         check(simd_ok_256, "NNUE: 8-bucket 256-hidden Pairwise NEON exact path matches scalar fallback bit-for-bit");
 
-        const std::string tmp_path = "/tmp/aegis_test_pw8_256.nnue";
+        const std::string tmp_path = temp_file("aegis_test_pw8_256.nnue");
         bool saved = nnue::save_network(tmp_path, pw256);
         bool loaded = saved && nnue::load_network(tmp_path);
         const auto& g = nnue::global_network();
@@ -460,7 +465,7 @@ void test_book() {
 
     // Binary AEGISBK1 export & external binary load round-trip
     {
-        const std::string bin_path = "/tmp/aegis_test_book.bin";
+        const std::string bin_path = temp_file("aegis_test_book.bin");
         bool saved = book.save_binary(bin_path);
         OpeningBook ext_book;
         bool loaded = saved && ext_book.load_file(bin_path);
@@ -489,7 +494,7 @@ void test_book() {
 
     // Plain-text UCI repertoire file loading
     {
-        const std::string txt_path = "/tmp/aegis_test_book.txt";
+        const std::string txt_path = temp_file("aegis_test_book.txt");
         { std::ofstream out(txt_path); out << "# Custom repertoire\ne2e4 e7e5 g1f3 b8c6 | 100\n"; }
         OpeningBook txt_book;
         bool loaded = txt_book.load_file(txt_path);
