@@ -1134,7 +1134,7 @@ self.onmessage = async (e) => {
     }
   }
 
-  // Prefer the real C++17 AegisChess v4.3.0 WASM + NNUE v9 engine
+  // Prefer the real C++17 AegisChess v4.4.0 WASM + NNUE v9 engine
   if (wasmReady && wasmApi) {
     runWasmSearch(id, fen, state, legal, rootTB, data);
     return;
