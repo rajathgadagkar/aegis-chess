@@ -1,6 +1,9 @@
 #pragma once
 
 #include "types.hpp"
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 
 namespace chess {
 
@@ -21,11 +24,21 @@ constexpr Bitboard RANK_8_BB = RANK_1_BB << 56;
 constexpr Bitboard sq_bb(int sq) { return 1ULL << sq; }
 
 inline int popcount(Bitboard b) {
+#if defined(_MSC_VER)
+    return static_cast<int>(__popcnt64(b));
+#else
     return __builtin_popcountll(b);
+#endif
 }
 
 inline int lsb(Bitboard b) {
+#if defined(_MSC_VER)
+    unsigned long idx = 0;
+    _BitScanForward64(&idx, b);
+    return static_cast<int>(idx);
+#else
     return __builtin_ctzll(b);
+#endif
 }
 
 inline int pop_lsb(Bitboard& b) {

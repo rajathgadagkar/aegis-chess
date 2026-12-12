@@ -4,6 +4,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#if defined(_MSC_VER)
+#include <xmmintrin.h>
+#endif
 
 namespace chess {
 
@@ -55,6 +58,8 @@ public:
     inline void prefetch(Key key) const {
 #if defined(__GNUC__) || defined(__clang__)
         __builtin_prefetch(&buckets_[key & mask_], 0, 1);
+#elif defined(_MSC_VER)
+        _mm_prefetch(reinterpret_cast<const char*>(&buckets_[key & mask_]), _MM_HINT_T2);
 #else
         (void)key;
 #endif
