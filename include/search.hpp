@@ -28,6 +28,12 @@ struct SearchLimits {
     bool silent = false;
 };
 
+struct PvLine {
+    Move move{};
+    int score = 0;
+    std::vector<Move> pv;
+};
+
 struct SearchResult {
     Move best_move{};
     int score = 0;
@@ -35,6 +41,7 @@ struct SearchResult {
     uint64_t nodes = 0;
     int64_t elapsed_ms = 0;
     std::vector<Move> pv;
+    std::vector<PvLine> multipv_lines;
 };
 
 class Searcher {
@@ -45,6 +52,8 @@ public:
     void clear_tt();
     void set_threads(int n);
     int threads() const { return num_threads_; }
+    void set_multipv(int n) { multipv_ = (n < 1 ? 1 : (n > 256 ? 256 : n)); }
+    int multipv() const { return multipv_; }
     void set_tb_probe_depth(int d) { tb_probe_depth_ = (d < 1 ? 1 : (d > 64 ? 64 : d)); }
     void set_fifty_move_rule(bool enable) { fifty_move_rule_ = enable; }
     bool fifty_move_rule() const { return fifty_move_rule_; }
@@ -87,12 +96,14 @@ private:
         Move pv_table[MAX_PLY][MAX_PLY]{};
         int pv_length[MAX_PLY]{};
         uint64_t root_nodes[SQUARE_NB][SQUARE_NB]{};
+        std::vector<Move> root_excluded;
         nnue::AccumulatorStack nnue_stack;
     };
 
     TranspositionTable tt_;
     std::atomic<bool> stop_{false};
     int num_threads_ = 1;
+    int multipv_ = 1;
     int tb_probe_depth_ = 1;
     bool fifty_move_rule_ = true;
     int64_t move_overhead_ms_ = 25;

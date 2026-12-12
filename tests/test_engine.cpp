@@ -165,6 +165,28 @@ void test_tactics() {
               "Search: FiftyMoveRule=true scores 0 at hmc=99, FiftyMoveRule=false scores theoretical win (" +
                   std::to_string(r_on.score) + " vs " + std::to_string(r_off.score) + ")");
     }
+
+    // 7. Multi-PV search returns distinct legal moves sorted descending by score
+    {
+        Board b;
+        b.set_fen("6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1");
+        searcher.set_multipv(3);
+        searcher.clear_tt();
+        SearchResult mpv_res = searcher.search(b, lim);
+        searcher.set_multipv(1);
+        searcher.clear_tt();
+
+        bool ok = (mpv_res.multipv_lines.size() == 3) &&
+                  (mpv_res.best_move == mpv_res.multipv_lines[0].move) &&
+                  (mpv_res.multipv_lines[0].move.to_uci() == "e1e8") &&
+                  (mpv_res.multipv_lines[0].score > SCORE_MATE_IN_MAX) &&
+                  (mpv_res.multipv_lines[0].score >= mpv_res.multipv_lines[1].score) &&
+                  (mpv_res.multipv_lines[1].score >= mpv_res.multipv_lines[2].score) &&
+                  (mpv_res.multipv_lines[0].move != mpv_res.multipv_lines[1].move) &&
+                  (mpv_res.multipv_lines[0].move != mpv_res.multipv_lines[2].move) &&
+                  (mpv_res.multipv_lines[1].move != mpv_res.multipv_lines[2].move);
+        check(ok, "Search: MultiPV=3 returns 3 distinct ranked lines with mate #1 (e1e8)");
+    }
 }
 
 void test_see() {

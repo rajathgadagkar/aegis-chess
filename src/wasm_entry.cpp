@@ -61,6 +61,12 @@ AEGIS_EXPORT void aegis_set_rule50(int enabled) {
     }
 }
 
+AEGIS_EXPORT void aegis_set_multipv(int n) {
+    if (g_searcher) {
+        g_searcher->set_multipv(n);
+    }
+}
+
 AEGIS_EXPORT void aegis_clear_tt() {
     if (g_searcher) {
         g_searcher->clear_tt();

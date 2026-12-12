@@ -331,7 +331,14 @@
     .metric { display: flex; flex-direction: column; }
     .metric span:first-child { color: var(--muted); font-size: 0.68rem; }
     .metric span:last-child { color: var(--text); font-weight: 700; }
-    .pv-line { color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-top: 1px solid var(--border); padding-top: 6px; }
+    .pv-lines { border-top: 1px solid var(--border); padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+    .pv-line { color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 5px; cursor: pointer; }
+    .pv-line:hover { background: rgba(56, 189, 248, 0.12); }
+    .pv-line.pv-secondary { color: #cbd5e1; font-size: 0.74rem; }
+    .pv-rank { font-size: 0.66rem; font-weight: 700; color: var(--muted); min-width: 16px; }
+    .pv-score { font-size: 0.7rem; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: rgba(56, 189, 248, 0.16); color: var(--accent); flex-shrink: 0; }
+    .pv-line.pv-secondary .pv-score { background: rgba(148, 163, 184, 0.14); color: #e2e8f0; }
+    .pv-moves { overflow: hidden; text-overflow: ellipsis; }
 
     .eval-graph-wrap {
       border-top: 1px solid var(--border);
@@ -455,7 +462,7 @@
   <header>
     <div class="brand">
       <h1 style="background:linear-gradient(90deg,#f8fafc,#38bdf8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">AegisChess</h1>
-      <span id="engineBadge" class="badge">v4.3.0 Studio</span>
+      <span id="engineBadge" class="badge">v4.4.0 Studio</span>
     </div>
     <div class="header-right">
       <select id="themeSelect" aria-label="Board theme" title="Board Theme">
@@ -548,7 +555,7 @@
           <div class="metric"><span>NPS</span><span id="mNps">—</span></div>
           <div class="metric"><span>TIME / TB</span><span id="mTime">—</span></div>
         </div>
-        <div id="pvLine" class="pv-line">PV: —</div>
+        <div id="pvLines" class="pv-lines"><div class="pv-line">PV: —</div></div>
         <div class="eval-graph-wrap">
           <div class="eval-graph-label"><span>EVALUATION GRAPH</span><span>Click ply to jump</span></div>
           <svg id="evalGraphSvg" viewBox="0 0 320 54" preserveAspectRatio="none"></svg>
@@ -630,8 +637,16 @@
         <div class="toggle-row">
           <label for="rule50Toggle">
             <input id="rule50Toggle" type="checkbox" checked />
-            Enforce 50-Move Rule
+            50-Move Rule
           </label>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <label for="multiPvSelect" style="font-size:0.74rem;color:var(--muted);">Lines</label>
+            <select id="multiPvSelect" aria-label="Multi-PV lines" style="padding:4px 7px;font-size:0.78rem;">
+              <option value="1">1 Line</option>
+              <option value="2">2 Lines</option>
+              <option value="3" selected>3 Lines</option>
+            </select>
+          </div>
         </div>
         <div class="nav-grid">
           <button id="navStartBtn" title="Start of game (Home)">|&lt;</button>
@@ -714,6 +729,6 @@
     </div>
   </div>
 
-  <script src="./app.js?v=4.3.0"></script>
+  <script src="./app.js?v=4.4.0"></script>
 </body>
 </html>

@@ -407,6 +407,14 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     bool is_root = (ply == 0);
     bool is_pv = (beta - alpha > 1);
     Move excluded = w.excluded_move[ply];
+    bool has_root_excl = is_root && !w.root_excluded.empty();
+    auto is_root_excl = [&](Move mv) -> bool {
+        if (!has_root_excl) return false;
+        for (Move em : w.root_excluded) {
+            if (em == mv) return true;
+        }
+        return false;
+    };
 
     if (!is_root && excluded.is_null()) {
         if (board.is_repetition() || (fifty_move_rule_ && board.is_fifty_move_draw()) || board.is_insufficient_material()) {
@@ -435,7 +443,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     int orig_alpha = alpha;
     Move tt_move{};
     TTEntry tt_entry;
-    bool tt_hit = excluded.is_null() && tt_.probe(board.hash(), tt_entry);
+    bool tt_hit = excluded.is_null() && !has_root_excl && tt_.probe(board.hash(), tt_entry);
     int tt_score = 0;
     if (tt_hit) {
         tt_move = tt_entry.best_move;
@@ -684,7 +692,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         while (stage != STAGE_DONE) {
             if (stage == STAGE_TT) {
                 stage = STAGE_GEN_CAPS;
-                if (!tt_move.is_null() && tt_move != excluded && board.is_pseudo_legal(tt_move)) {
+                if (!tt_move.is_null() && tt_move != excluded && !is_root_excl(tt_move) && board.is_pseudo_legal(tt_move)) {
                     tried_tt_move = tt_move;
                     out_m = tt_move;
                     out_score = 2000000;
@@ -728,7 +736,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                     Move cm = caps[cap_idx];
                     int cs = cap_scores[cap_idx];
                     ++cap_idx;
-                    if (cm == tried_tt_move || cm == excluded) continue;
+                    if (cm == tried_tt_move || cm == excluded || is_root_excl(cm)) continue;
                     if (in_chk) {
                         out_m = cm;
                         out_score = cs;
@@ -766,7 +774,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                 }
                 while (killer_idx < killer_cand_count) {
                     Move km = killer_cands[killer_idx++];
-                    if (km == tried_tt_move || km == excluded || km.is_capture() || km.is_promotion()) continue;
+                    if (km == tried_tt_move || km == excluded || is_root_excl(km) || km.is_capture() || km.is_promotion()) continue;
                     bool dup = false;
                     for (int t = 0; t < tried_killer_count; ++t) {
                         if (tried_killers[t] == km) { dup = true; break; }
@@ -793,7 +801,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                 quiet_len = 0;
                 for (int k = 0; k < quiets.size(); ++k) {
                     Move qm = quiets[k];
-                    if (qm == tried_tt_move || qm == excluded) continue;
+                    if (qm == tried_tt_move || qm == excluded || is_root_excl(qm)) continue;
                     bool dup = false;
                     for (int t = 0; t < tried_killer_count; ++t) {
                         if (tried_killers[t] == qm) { dup = true; break; }
@@ -1074,11 +1082,11 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     }
 
     if (legal_moves == 0) {
-        if (!excluded.is_null()) return alpha;
+        if (!excluded.is_null() || has_root_excl) return alpha;
         return in_chk ? (-SCORE_MATE + ply) : 0;
     }
 
-    if (excluded.is_null()) {
+    if (excluded.is_null() && !has_root_excl) {
         TTFlag flag = TT_EXACT;
         if (best_score <= orig_alpha) flag = TT_UPPER;
         else if (best_score >= beta)  flag = TT_LOWER;
@@ -1120,6 +1128,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
     }
     w.local_nodes = 0;
     w.nodes.store(0, std::memory_order_relaxed);
+    w.root_excluded.clear();
     std::fill_n(&w.killers[0][0], MAX_PLY * 2, Move{});
     std::fill_n(w.prev_move, MAX_PLY, Move{});
     std::fill_n(w.excluded_move, MAX_PLY, Move{});
@@ -1139,10 +1148,41 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
     result.best_move = root_legal[0];
 
     int max_d = std::clamp(limits.max_depth, 1, MAX_PLY - 1);
+    int mpv = is_main ? std::min<int>(multipv_, root_legal.size()) : 1;
     bool root_in_chk = board.in_check();
     int prev_score = 0;
+    std::vector<int> prev_scores;
     Move prev_best{};
     int best_stability = 0;
+
+    auto emit_uci_line = [&](int d, int pv_rank, int sc, const std::vector<Move>& pv_moves) {
+        uint64_t nodes_all = total_nodes();
+        int64_t ms = std::max<int64_t>(1, elapsed_ms());
+        uint64_t nps = (nodes_all * 1000ULL) / static_cast<uint64_t>(ms);
+        std::cout << "info depth " << d;
+        if (mpv > 1) {
+            std::cout << " multipv " << pv_rank;
+        }
+        std::cout << " score ";
+        if (sc > SCORE_MATE_IN_MAX) {
+            int mate_moves = (SCORE_MATE - sc + 1) / 2;
+            std::cout << "mate " << mate_moves;
+        } else if (sc < -SCORE_MATE_IN_MAX) {
+            int mate_moves = -(SCORE_MATE + sc + 1) / 2;
+            std::cout << "mate " << mate_moves;
+        } else {
+            std::cout << "cp " << sc;
+        }
+        std::cout << " nodes " << nodes_all
+                  << " nps " << nps
+                  << " hashfull " << tt_.hashfull_permille()
+                  << " time " << elapsed_ms()
+                  << " pv";
+        for (Move pm : pv_moves) {
+            std::cout << ' ' << pm.to_uci();
+        }
+        std::cout << std::endl;
+    };
 
     for (int depth = 1; depth <= max_d; ++depth) {
         int search_depth = depth;
@@ -1151,85 +1191,161 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
         }
 
         int score = 0;
-        int alpha = -SCORE_INF;
-        int beta  =  SCORE_INF;
-        int delta = params::AspDelta + (w.id % 3) * 8;
+        if (mpv == 1) {
+            w.root_excluded.clear();
+            int alpha = -SCORE_INF;
+            int beta  =  SCORE_INF;
+            int delta = params::AspDelta + (w.id % 3) * 8;
 
-        if (search_depth >= 4 && std::abs(prev_score) < SCORE_MATE_IN_MAX) {
-            alpha = std::max(-SCORE_INF, prev_score - delta);
-            beta  = std::min( SCORE_INF, prev_score + delta);
-        }
+            if (search_depth >= 4 && std::abs(prev_score) < SCORE_MATE_IN_MAX) {
+                alpha = std::max(-SCORE_INF, prev_score - delta);
+                beta  = std::min( SCORE_INF, prev_score + delta);
+            }
 
-        int asp_depth = search_depth;
-        while (true) {
-            score = negamax(w, board, asp_depth, alpha, beta, 0, true, false, root_in_chk);
+            int asp_depth = search_depth;
+            while (true) {
+                score = negamax(w, board, asp_depth, alpha, beta, 0, true, false, root_in_chk);
+                if (stop_.load(std::memory_order_relaxed) && depth > 1) {
+                    break;
+                }
+                if (score <= alpha) {
+                    beta = (alpha + beta) / 2;
+                    alpha = std::max(-SCORE_INF, score - delta);
+                    asp_depth = search_depth;
+                    delta += delta / 2 + 5;
+                    if (delta > 1000) alpha = -SCORE_INF;
+                } else if (score >= beta) {
+                    beta = std::min(SCORE_INF, score + delta);
+                    if (asp_depth > 1 && std::abs(score) < SCORE_MATE_IN_MAX) --asp_depth;
+                    delta += delta / 2 + 5;
+                    if (delta > 1000) beta = SCORE_INF;
+                } else {
+                    break;
+                }
+            }
+
             if (stop_.load(std::memory_order_relaxed) && depth > 1) {
                 break;
             }
-            if (score <= alpha) {
-                beta = (alpha + beta) / 2;
-                alpha = std::max(-SCORE_INF, score - delta);
-                asp_depth = search_depth;
-                delta += delta / 2 + 5;
-                if (delta > 1000) alpha = -SCORE_INF;
-            } else if (score >= beta) {
-                beta = std::min(SCORE_INF, score + delta);
-                if (asp_depth > 1 && std::abs(score) < SCORE_MATE_IN_MAX) --asp_depth;
-                delta += delta / 2 + 5;
-                if (delta > 1000) beta = SCORE_INF;
-            } else {
-                break;
-            }
-        }
 
-        if (stop_.load(std::memory_order_relaxed) && depth > 1) {
-            break;
+            result.depth = search_depth;
+            result.score = score;
+            result.pv.clear();
+            for (int i = 0; i < w.pv_length[0]; ++i) {
+                result.pv.push_back(w.pv_table[0][i]);
+            }
+            if (!result.pv.empty()) {
+                result.best_move = result.pv[0];
+            }
+            result.multipv_lines.clear();
+            result.multipv_lines.push_back({result.best_move, score, result.pv});
+
+            w.nodes.store(w.local_nodes, std::memory_order_relaxed);
+            if (is_main && !limits.silent) {
+                emit_uci_line(search_depth, 1, score, result.pv);
+            }
+        } else {
+            w.root_excluded.clear();
+            std::vector<PvLine> depth_lines;
+            depth_lines.reserve(static_cast<size_t>(mpv));
+            bool aborted_mid_depth = false;
+
+            for (int pv_idx = 0; pv_idx < mpv; ++pv_idx) {
+                int alpha = -SCORE_INF;
+                int beta  =  SCORE_INF;
+                int delta = params::AspDelta + 8;
+                if (search_depth >= 4 && pv_idx < static_cast<int>(prev_scores.size()) &&
+                    std::abs(prev_scores[static_cast<size_t>(pv_idx)]) < SCORE_MATE_IN_MAX) {
+                    int ps = prev_scores[static_cast<size_t>(pv_idx)];
+                    alpha = std::max(-SCORE_INF, ps - delta);
+                    beta  = std::min( SCORE_INF, ps + delta);
+                }
+
+                int pv_score = 0;
+                int asp_depth = search_depth;
+                while (true) {
+                    pv_score = negamax(w, board, asp_depth, alpha, beta, 0, true, false, root_in_chk);
+                    if (stop_.load(std::memory_order_relaxed) && depth > 1) {
+                        aborted_mid_depth = true;
+                        break;
+                    }
+                    if (pv_score <= alpha) {
+                        beta = (alpha + beta) / 2;
+                        alpha = std::max(-SCORE_INF, pv_score - delta);
+                        asp_depth = search_depth;
+                        delta += delta / 2 + 5;
+                        if (delta > 1000) alpha = -SCORE_INF;
+                    } else if (pv_score >= beta) {
+                        beta = std::min(SCORE_INF, pv_score + delta);
+                        if (asp_depth > 1 && std::abs(pv_score) < SCORE_MATE_IN_MAX) --asp_depth;
+                        delta += delta / 2 + 5;
+                        if (delta > 1000) beta = SCORE_INF;
+                    } else {
+                        break;
+                    }
+                }
+                if (aborted_mid_depth) break;
+
+                PvLine line;
+                line.score = pv_score;
+                for (int i = 0; i < w.pv_length[0]; ++i) {
+                    line.pv.push_back(w.pv_table[0][i]);
+                }
+                if (!line.pv.empty()) {
+                    line.move = line.pv[0];
+                } else {
+                    for (int k = 0; k < root_legal.size(); ++k) {
+                        bool seen = false;
+                        for (Move em : w.root_excluded) {
+                            if (em == root_legal[k]) { seen = true; break; }
+                        }
+                        if (!seen) {
+                            line.move = root_legal[k];
+                            line.pv.push_back(root_legal[k]);
+                            break;
+                        }
+                    }
+                }
+                if (!line.move.is_null()) {
+                    w.root_excluded.push_back(line.move);
+                    depth_lines.push_back(std::move(line));
+                }
+            }
+            w.root_excluded.clear();
+
+            if (aborted_mid_depth) break;
+            if (depth_lines.empty()) break;
+
+            std::stable_sort(depth_lines.begin(), depth_lines.end(),
+                             [](const PvLine& a, const PvLine& b) { return a.score > b.score; });
+
+            prev_scores.resize(depth_lines.size());
+            for (size_t i = 0; i < depth_lines.size(); ++i) {
+                prev_scores[i] = depth_lines[i].score;
+            }
+            score = depth_lines[0].score;
+            result.depth = search_depth;
+            result.score = score;
+            result.best_move = depth_lines[0].move;
+            result.pv = depth_lines[0].pv;
+            result.multipv_lines = depth_lines;
+
+            w.nodes.store(w.local_nodes, std::memory_order_relaxed);
+            if (is_main && !limits.silent) {
+                for (size_t i = 0; i < result.multipv_lines.size(); ++i) {
+                    emit_uci_line(search_depth, static_cast<int>(i + 1),
+                                  result.multipv_lines[i].score, result.multipv_lines[i].pv);
+                }
+            }
         }
 
         int score_drop = prev_score - score;
         prev_score = score;
-        result.depth = search_depth;
-        result.score = score;
-        result.pv.clear();
-        for (int i = 0; i < w.pv_length[0]; ++i) {
-            result.pv.push_back(w.pv_table[0][i]);
-        }
-        if (!result.pv.empty()) {
-            result.best_move = result.pv[0];
-        }
-
         if (result.best_move == prev_best) {
             ++best_stability;
         } else {
             prev_best = result.best_move;
             best_stability = 0;
-        }
-
-        w.nodes.store(w.local_nodes, std::memory_order_relaxed);
-
-        if (is_main && !limits.silent) {
-            uint64_t nodes_all = total_nodes();
-            int64_t ms = std::max<int64_t>(1, elapsed_ms());
-            uint64_t nps = (nodes_all * 1000ULL) / static_cast<uint64_t>(ms);
-            std::cout << "info depth " << search_depth << " score ";
-            if (score > SCORE_MATE_IN_MAX) {
-                int mate_moves = (SCORE_MATE - score + 1) / 2;
-                std::cout << "mate " << mate_moves;
-            } else if (score < -SCORE_MATE_IN_MAX) {
-                int mate_moves = -(SCORE_MATE + score + 1) / 2;
-                std::cout << "mate " << mate_moves;
-            } else {
-                std::cout << "cp " << score;
-            }
-            std::cout << " nodes " << nodes_all
-                      << " nps " << nps
-                      << " hashfull " << tt_.hashfull_permille()
-                      << " time " << elapsed_ms()
-                      << " pv";
-            for (Move pm : result.pv) {
-                std::cout << ' ' << pm.to_uci();
-            }
-            std::cout << std::endl;
         }
 
         if (is_main) {
@@ -1260,7 +1376,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
                 }
                 if (elapsed_ms() >= dyn_soft) break;
             }
-            if (std::abs(score) > SCORE_MATE_IN_MAX) break;
+            if (mpv == 1 && std::abs(score) > SCORE_MATE_IN_MAX) break;
         }
     }
 
@@ -1275,7 +1391,7 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
     start_time_ = std::chrono::steady_clock::now();
 
     // Root DTZ tablebase probe (instant optimal move when in 3/4/5-piece Syzygy or KPK)
-    if (!limits.infinite && popcount(board.all_occ()) <= tb::max_pieces()) {
+    if (!limits.infinite && multipv_ == 1 && popcount(board.all_occ()) <= tb::max_pieces()) {
         Move tb_move{};
         int tb_score = 0;
         if (tb::probe_root_dtz(board, tb_move, tb_score) && !tb_move.is_null()) {

@@ -153,6 +153,9 @@ void UCIEngine::handle_setoption(const std::string& args) {
     } else if (name == "Threads" && !value.empty()) {
         int t = std::clamp(std::stoi(value), 1, 64);
         searcher_.set_threads(t);
+    } else if (name == "MultiPV" && !value.empty()) {
+        int mpv = std::clamp(std::stoi(value), 1, 256);
+        searcher_.set_multipv(mpv);
     } else if (name == "UseNNUE" && !value.empty()) {
         bool en = (value == "true" || value == "True" || value == "1");
         nnue::set_enabled(en);
@@ -281,6 +284,7 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "id author " << ENGINE_AUTHOR << "\n"
                   << "option name Hash type spin default 32 min 1 max 1024\n"
                   << "option name Threads type spin default 1 min 1 max 64\n"
+                  << "option name MultiPV type spin default 1 min 1 max 256\n"
                   << "option name UseNNUE type check default true\n"
                   << "option name EvalFile type string default networks/aegis-v9.nnue\n"
                   << "option name OwnBook type check default true\n"

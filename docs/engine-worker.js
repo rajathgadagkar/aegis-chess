@@ -763,16 +763,17 @@ function negamax(s, depth, alpha, beta, ply, pvOut, allowNull) {
 
 let activeSearchId = 0;
 
-// ---- AegisChess v4.3.0 WebAssembly + NNUE v9 Backend ----
+// ---- AegisChess v4.4.0 WebAssembly + NNUE v9 Backend ----
 const WASM_NETWORK_FILE = "aegis-v9.nnue";
-const WASM_CACHE_VER = "4.3.0";
+const WASM_CACHE_VER = "4.4.0";
 
 let wasmMod = null;
 let wasmApi = null;
 let wasmReady = false;
 let wasmNnueActive = false;
-let wasmVersion = "4.3.0";
+let wasmVersion = "4.4.0";
 let wasmRule50State = true;
+let wasmMultiPvState = 1;
 let wasmStreamCtx = null;
 
 function uciToJsMove(state, uci) {
@@ -804,13 +805,15 @@ function onWasmStdout(line) {
   if (ctx.id !== activeSearchId) return;
 
   const tokens = line.trim().split(/\s+/);
-  let depth = 0, score = 0, hasScore = false, nodesVal = 0, npsVal = 0, timeVal = 0;
+  let depth = 0, multipv = 1, score = 0, hasScore = false, nodesVal = 0, npsVal = 0, timeVal = 0;
   let pvStart = -1;
 
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i];
     if (t === "depth" && i + 1 < tokens.length) {
       depth = parseInt(tokens[++i], 10) || 0;
+    } else if (t === "multipv" && i + 1 < tokens.length) {
+      multipv = parseInt(tokens[++i], 10) || 1;
     } else if (t === "score" && i + 2 < tokens.length) {
       const kind = tokens[++i];
       const val = parseInt(tokens[++i], 10) || 0;
@@ -842,15 +845,18 @@ function onWasmStdout(line) {
   const totalNodes = ctx.isAnalyze ? (ctx.baseNodes + nodesVal) : nodesVal;
   const computedNps = npsVal > 0 ? npsVal : Math.round((totalNodes * 1000) / elapsedMs);
 
-  ctx.lastDepth = depth;
-  ctx.lastScore = score;
-  ctx.lastNodes = nodesVal;
-  ctx.lastPv = pvMoves;
+  if (multipv === 1) {
+    ctx.lastDepth = depth;
+    ctx.lastScore = score;
+    ctx.lastNodes = nodesVal;
+    ctx.lastPv = pvMoves;
+  }
 
   self.postMessage({
     type: "info",
     id: ctx.id,
     depth,
+    multipv,
     score,
     nodes: totalNodes,
     nps: computedNps,
@@ -886,6 +892,7 @@ async function initWasmEngine() {
       nnueActive: mod.cwrap("aegis_nnue_active", "number", []),
       version: mod.cwrap("aegis_version", "string", []),
       setRule50: mod.cwrap("aegis_set_rule50", null, ["number"]),
+      setMultiPv: mod.cwrap("aegis_set_multipv", null, ["number"]),
       clearTT: mod.cwrap("aegis_clear_tt", null, []),
       search: mod.cwrap("aegis_search", "string", [
         "string", "number", "number", "number", "number", "number", "number"
@@ -938,12 +945,17 @@ function runWasmSearch(id, fen, state, legal, rootTB, data) {
   const { movetime, mode, clockMs, incMs } = data;
   const isAuto = mode === "auto";
   const isAnalyze = mode === "analyze";
+  const reqMultiPv = isAnalyze ? Math.max(1, Math.min(3, parseInt(data.multiPv || 1, 10) || 1)) : 1;
   const t0 = performance.now();
 
   if (wasmRule50State !== respect50MoveRule) {
     wasmRule50State = respect50MoveRule;
     wasmApi.setRule50(respect50MoveRule ? 1 : 0);
     wasmApi.clearTT();
+  }
+  if (wasmMultiPvState !== reqMultiPv) {
+    wasmMultiPvState = reqMultiPv;
+    wasmApi.setMultiPv(reqMultiPv);
   }
 
   // Analysis mode: incremental depth-by-depth with persistent TT so stop/position changes remain responsive
@@ -1000,7 +1012,7 @@ function runWasmSearch(id, fen, state, legal, rootTB, data) {
         });
       }
 
-      if (Math.abs(bestScore) > 29000 || d >= 64) {
+      if ((reqMultiPv === 1 && Math.abs(bestScore) > 29000) || d >= 64) {
         self.postMessage({
           type: "done",
           id,

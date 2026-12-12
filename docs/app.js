@@ -326,7 +326,7 @@
 
   let worker = null;
   function spawnWorker() {
-    const w = new Worker("./engine-worker.js?v=4.3.0");
+    const w = new Worker("./engine-worker.js?v=4.4.0");
     w.onmessage = handleWorkerMessage;
     return w;
   }
@@ -416,6 +416,7 @@
   let activeTab = "play";
   let showEvalInPlay = false;
   let analysisRule50 = true;
+  let analysisMultiPv = parseInt(localStorage.getItem("aegis_multipv") || "3", 10) || 3;
   let premoveEnabled = localStorage.getItem("aegis_premove") !== "0";
   let playMode = "w";
   let flipped = false;
@@ -425,6 +426,7 @@
   let premoveSel = -1;
   let premoveTargets = [];
   let arrowMove = null;
+  let pvLinesState = new Map(); // rank (1..3) -> { scoreW, pv, san }
   let userArrows = [];          // [{ from, to, color }]
   let userMarks = new Map();    // sq -> 'green' | 'red' | 'amber'
   let searchId = 0;
@@ -458,6 +460,7 @@
   const showEvalToggle = document.getElementById("showEvalToggle");
   const premoveToggle = document.getElementById("premoveToggle");
   const rule50Toggle = document.getElementById("rule50Toggle");
+  const multiPvSelect = document.getElementById("multiPvSelect");
   const playControls = document.getElementById("playControls");
   const analysisControls = document.getElementById("analysisControls");
   const telemetryBox = document.getElementById("telemetryBox");
@@ -505,7 +508,7 @@
   const mScore = document.getElementById("mScore");
   const mNps = document.getElementById("mNps");
   const mTime = document.getElementById("mTime");
-  const pvLine = document.getElementById("pvLine");
+  const pvLinesEl = document.getElementById("pvLines");
   const movesBox = document.getElementById("movesBox");
   const fenInput = document.getElementById("fenInput");
   const modeSelect = document.getElementById("modeSelect");
@@ -524,6 +527,10 @@
   themeSelect.value = savedTheme;
   soundBtn.textContent = `Sound: ${soundEnabled ? "On" : "Off"}`;
   premoveToggle.checked = premoveEnabled;
+  if (multiPvSelect) {
+    analysisMultiPv = Math.max(1, Math.min(3, analysisMultiPv));
+    multiPvSelect.value = String(analysisMultiPv);
+  }
   const savedCustomMin = localStorage.getItem("aegis_custom_min");
   const savedCustomInc = localStorage.getItem("aegis_custom_inc");
   if (savedCustomMin) customMinInput.value = savedCustomMin;
@@ -856,19 +863,63 @@
     return [(idx & 7) * 100 + 50, (idx >> 3) * 100 + 50];
   }
 
+  function formatScoreShort(cpWhite) {
+    if (Math.abs(cpWhite) > 25000) {
+      const m = Math.max(1, Math.ceil((30000 - Math.abs(cpWhite)) / 2));
+      return (cpWhite > 0 ? "+M" : "-M") + m;
+    }
+    if (Math.abs(cpWhite) >= 18000) return cpWhite > 0 ? "+TB" : "-TB";
+    return (cpWhite >= 0 ? "+" : "") + (cpWhite / 100).toFixed(2);
+  }
+
+  function renderPvLines() {
+    if (!pvLinesEl) return;
+    if (!pvLinesState.size) {
+      pvLinesEl.innerHTML = '<div class="pv-line">PV: —</div>';
+      return;
+    }
+    const ranks = Array.from(pvLinesState.keys()).sort((a, b) => a - b);
+    let html = "";
+    for (const rank of ranks) {
+      const item = pvLinesState.get(rank);
+      if (!item || !item.san) continue;
+      const cls = rank === 1 ? "pv-line" : "pv-line pv-secondary";
+      const sc = formatScoreShort(item.scoreW);
+      html += `<div class="${cls}" data-pv-rank="${rank}" title="Click to play first move of line #${rank}"><span class="pv-rank">#${rank}</span><span class="pv-score">${sc}</span><span class="pv-moves">${item.san}</span></div>`;
+    }
+    pvLinesEl.innerHTML = html || '<div class="pv-line">PV: —</div>';
+  }
+
   function renderArrow() {
     arrowLayer.innerHTML = "";
-    if (!arrowMove || !evalVisible()) return;
-    const [x1, y1] = toBoardXY(arrowMove.from);
-    const [x2, y2] = toBoardXY(arrowMove.to);
-    arrowLayer.innerHTML = `
-      <defs>
-        <marker id="ah" markerWidth="4" markerHeight="4" refX="2.4" refY="2" orient="auto">
-          <path d="M0,0 L4,2 L0,4 Z" fill="rgba(56,189,248,0.85)"/>
-        </marker>
-      </defs>
-      <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="rgba(56,189,248,0.85)" stroke-width="14" stroke-linecap="round" marker-end="url(#ah)"/>
-    `;
+    if (!evalVisible()) return;
+    const arrows = [];
+    if (activeTab === "analysis" && pvLinesState.size > 1) {
+      const palette = [
+        { id: "ah1", color: "rgba(56,189,248,0.88)", width: 14 },
+        { id: "ah2", color: "rgba(52,211,153,0.58)", width: 11 },
+        { id: "ah3", color: "rgba(167,139,250,0.48)", width: 9 }
+      ];
+      for (let r = Math.min(3, analysisMultiPv); r >= 1; r--) {
+        const item = pvLinesState.get(r);
+        if (item && item.pv && item.pv.length) {
+          arrows.push({ move: item.pv[0], style: palette[r - 1] });
+        }
+      }
+    } else if (arrowMove) {
+      arrows.push({ move: arrowMove, style: { id: "ah1", color: "rgba(56,189,248,0.85)", width: 14 } });
+    }
+    if (!arrows.length) return;
+    let defs = "<defs>";
+    let lines = "";
+    for (const a of arrows) {
+      const [x1, y1] = toBoardXY(a.move.from);
+      const [x2, y2] = toBoardXY(a.move.to);
+      defs += `<marker id="${a.style.id}" markerWidth="4" markerHeight="4" refX="2.4" refY="2" orient="auto"><path d="M0,0 L4,2 L0,4 Z" fill="${a.style.color}"/></marker>`;
+      lines += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${a.style.color}" stroke-width="${a.style.width}" stroke-linecap="round" marker-end="url(#${a.style.id})"/>`;
+    }
+    defs += "</defs>";
+    arrowLayer.innerHTML = defs + lines;
   }
 
   function renderUserArrows() {
@@ -1375,6 +1426,8 @@
     const activeClockMs = (activeTab === "play" && clockBaseSec > 0)
       ? (s.turn === "w" ? whiteMs : blackMs)
       : 0;
+    pvLinesState.clear();
+    renderPvLines();
     worker.postMessage({
       id: searchId,
       fen: toFEN(s),
@@ -1383,7 +1436,8 @@
       clockMs: activeClockMs,
       incMs: clockIncSec * 1000,
       useBook: purpose === "play" && bookToggleSelect.value === "1",
-      fiftyMoveRule: activeTab === "analysis" ? analysisRule50 : true
+      fiftyMoveRule: activeTab === "analysis" ? analysisRule50 : true,
+      multiPv: activeTab === "analysis" ? analysisMultiPv : 1
     });
   }
 
@@ -1398,7 +1452,7 @@
           engineBadge.textContent = `v${msg.version} WASM`;
           engineBadge.title = `AegisChess v${msg.version} C++17 WebAssembly`;
         } else {
-          engineBadge.textContent = "v4.3.0 Studio (JS)";
+          engineBadge.textContent = "v4.4.0 Studio (JS)";
           engineBadge.title = "JavaScript fallback engine";
         }
       }
@@ -1409,11 +1463,14 @@
     const s = curState();
     const whiteSign = s.turn === "w" ? 1 : -1;
     if (msg.type === "info") {
+      const rank = msg.multipv || 1;
       const cpW = msg.score * whiteSign;
-      timeline[viewPly].evalCp = cpW;
-      if (msg.pv && msg.pv.length) {
-        latestBestMove = msg.pv[0];
-        if (pendingPurpose === "play") moveNowBtn.classList.remove("hidden");
+      if (rank === 1) {
+        timeline[viewPly].evalCp = cpW;
+        if (msg.pv && msg.pv.length) {
+          latestBestMove = msg.pv[0];
+          if (pendingPurpose === "play") moveNowBtn.classList.remove("hidden");
+        }
       }
       if (evalVisible()) {
         mDepth.textContent = msg.depth;
@@ -1422,12 +1479,15 @@
           : (msg.nps >= 1000 ? (msg.nps / 1000).toFixed(1) + "k" : msg.nps);
         mTime.textContent = msg.tb ? `TB:${msg.tb}` : `${(msg.ms / 1000).toFixed(2)}s`;
         mTime.classList.toggle("tb-pill", Boolean(msg.tb));
-        updateEvalUI(cpW);
-        renderEvalGraph();
+        if (rank === 1) {
+          updateEvalUI(cpW);
+          renderEvalGraph();
+        }
         if (msg.pv && msg.pv.length) {
-          pvLine.textContent = "PV: " + pvToSAN(s, msg.pv);
+          pvLinesState.set(rank, { scoreW: cpW, pv: msg.pv, san: pvToSAN(s, msg.pv) });
+          renderPvLines();
           if (pendingPurpose === "analyze") {
-            arrowMove = msg.pv[0];
+            if (rank === 1) arrowMove = msg.pv[0];
             renderArrow();
           }
         }
@@ -1453,7 +1513,11 @@
         }
         updateEvalUI(cpW);
         renderEvalGraph();
-        if (msg.pv && msg.pv.length) pvLine.textContent = "PV: " + pvToSAN(s, msg.pv);
+        if (msg.pv && msg.pv.length && (!pvLinesState.size || activeTab !== "analysis")) {
+          pvLinesState.clear();
+          pvLinesState.set(1, { scoreW: cpW, pv: msg.pv, san: pvToSAN(s, msg.pv) });
+          renderPvLines();
+        }
       }
       if (purpose === "hint" || purpose === "analyze") {
         if (evalVisible()) {
@@ -1570,7 +1634,8 @@
     mNps.textContent = "—";
     mTime.textContent = "—";
     mTime.classList.remove("tb-pill");
-    pvLine.textContent = "PV: —";
+    pvLinesState.clear();
+    renderPvLines();
     updateEvalUI(0);
     if (activeTab === "play") flipped = (playMode === "b");
     render();
@@ -1664,6 +1729,30 @@
       startEngineSearch("analyze");
     }
   });
+
+  if (multiPvSelect) {
+    multiPvSelect.addEventListener("change", () => {
+      analysisMultiPv = Math.max(1, Math.min(3, parseInt(multiPvSelect.value, 10) || 1));
+      localStorage.setItem("aegis_multipv", String(analysisMultiPv));
+      if (activeTab === "analysis" && !gameOver) {
+        cancelSearch();
+        startEngineSearch("analyze");
+      }
+    });
+  }
+
+  if (pvLinesEl) {
+    pvLinesEl.addEventListener("click", (e) => {
+      const row = e.target.closest(".pv-line[data-pv-rank]");
+      if (!row || !canHumanMove()) return;
+      const rank = parseInt(row.dataset.pvRank, 10);
+      const item = pvLinesState.get(rank);
+      if (!item || !item.pv || !item.pv.length) return;
+      const m = item.pv[0];
+      const match = generateMoves(curState()).find(x => x.from === m.from && x.to === m.to && (x.promo || "") === (m.promo || ""));
+      if (match) commitMove(match);
+    });
+  }
 
   document.getElementById("newGameBtn").addEventListener("click", () => resetGame(START_FEN));
   modeSelect.addEventListener("change", () => { playMode = modeSelect.value; resetGame(START_FEN); });
