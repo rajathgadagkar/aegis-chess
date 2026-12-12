@@ -167,7 +167,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v4.2.0` | **Fused Single-Pass NEON Finny Refresh & Castling**, Deferred Threat Bitboards past TT Cutoffs, **NMP Mate-Threat Detection**, `opp_worsening` RFP/LMR, Decisive-Cutoff History Bonus | `4,353,766` (40p d12, `4.33M nps` PGO, `1,005 ms`) | **+22.0 ± 28.7 Elo** (`300g`: `+89 =141 -70`, `93.5%` LOS) · **~2864 Elo** vs SF19 `2850` (`+36 =32 -32`) |
 | `v4.3.0` | **NNUE Gen 9 (`networks/aegis-v9.nnue`, `3.0 MB`)**: **8-Bucket `(8x768 -> 256)x2 -> 8` Pairwise (`AEGISNN4`)** trained on GPU (`tools/train_nnue_gpu.py`) across `15.80M` SF19 self-play + `25M` quiet-filtered, strided Lichess CC0 Stockfish evaluations | `4,936,333` (40p d12, `4.09M nps` PGO, `1,208 ms`) | **~+225 Elo** over `v4.2.0` (`+214.8` 128pw vs v8 + `+10.4` 256pw vs 128pw) · **~3111 Elo** vs SF19 `3000` (`+43 =45 -12`, `65.5%`, `100.0%` LOS) |
 
-## Web Playground & Analysis Studio (`v4.2.0`)
+## Web Playground & Analysis Studio (`v4.3.0`)
 
 The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featuring:
 - **Categorized & Custom Time Controls**: UltraBullet (`0.5+0`), Bullet (`1+0`, `1+1`, `2+1`), Blitz (`3+0`, `3+2`, `5+0`, `5+3`), Rapid (`10+0`, `10+5`, `15+10`), Classical (`30+0`, `30+20`), persistent Custom Time Controls (`Minutes` + `Increment`), tenths-of-a-second precision under 10s, and Pause / Resume (`Space`).
