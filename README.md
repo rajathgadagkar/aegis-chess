@@ -2,12 +2,12 @@
 
 **AegisChess** is a high-performance, zero-dependency UCI chess engine written from scratch in modern C++17, paired with a browser-based **Play & Analysis Studio** hosted on GitHub Pages. Built around clean systems engineering and strict empirical validation, every search heuristic, evaluation term, and neural network generation is verified head-to-head against its predecessor before merging.
 
-## Highlights (`v4.2.0`)
+## Highlights (`v4.3.0`)
 
 - **Zero External Dependencies**: Pure C++17 engine, C++17 NNUE/Texel trainers, vanilla JS Web Studio, and Python testing scripts — compiles with `0` warnings under `-Wall -Wextra -Wpedantic`.
-- **Calibrated Strength**: **~2864 Elo** on the Stockfish 19 `UCI_LimitStrength` scale (`+36 =32 -32`, `52.0%` over 100 games vs. Stockfish 19 `UCI_Elo=2850` at `100ms/move`, `OwnBook=false`).
-- **Throughput**: `4.33M nps` single-threaded PGO on Apple Silicon (`4,353,766` nodes on 40-pos depth-12 `bench` in `1,005 ms`) and `16.6M nps` across 4 Lazy SMP threads (`depth 16` startpos in `116 ms`).
-- **Dual Evaluation Backends**: SIMD-accelerated (**ARM NEON / x86 AVX2**) horizontally-mirrored king-bucketed **`(8x768 -> 512)x2 -> 8` SCReLU NNUE** (`AEGISNN3`, Finny tables, lossless dead-neuron compaction) with automatic fallback to a Texel-tuned tapered Handcrafted Evaluation (HCE).
+- **Calibrated Strength**: **~3111 Elo** on the Stockfish 19 `UCI_LimitStrength` scale (`+43 =45 -12`, `65.5%`, `+111.4 ± 51.2 Elo`, `100.0%` LOS over 100 games vs. Stockfish 19 `UCI_Elo=3000` at `100ms/move`, `OwnBook=false`).
+- **Throughput**: `4.09M nps` single-threaded PGO on Apple Silicon (`4,936,333` nodes on 40-pos depth-12 `bench` in `1,208 ms`) and `16.6M nps` across 4 Lazy SMP threads.
+- **Dual Evaluation Backends**: SIMD-accelerated (**ARM NEON / x86 AVX2**) horizontally-mirrored king-bucketed **`(8x768 -> 256)x2 -> 8` Pairwise NNUE** (`AEGISNN4`, `3.0 MB`, Finny tables, backward-compatible `AEGISNN3`/`AEGISNN2`/`AEGISNN1` loader) with automatic fallback to a Texel-tuned tapered Handcrafted Evaluation (HCE).
 - **Modern Search**: Lazy SMP with score+depth thread voting, 6-way 10-byte cache-line-packed TT, TT-first deferred move generation, dedicated check-evasion generator, Singular Extensions / Multi-Cut, ProbCut, LMR-depth pruning, 6-ply continuation history, pawn-structure & threat-indexed quiet history, and 5-table correction history (Pawn, Minor, Major, Non-Pawn, Continuation).
 - **Complete Endgame & Opening Support**: Built-in 889-position engine opening book (+ external `AEGISBK1` binary / text books), 3/4/5-piece Syzygy WDL/DTZ disk probing, and an exact retrograde-analyzed KPK bitbase + KBPK/4-piece draws.
 
@@ -60,8 +60,8 @@ AegisChess works out of the box with **En Croissant**, **CuteChess**, **BanksiaG
 - **5-Stage MovePicker**: TT move -> Winning/Equal Captures (SEE + MVV-LVA + Capture History) -> Promotions -> Killers -> Countermove -> Single-pass cached **Quiet History** (From-To + Piece-To + Pawn-Structure + Threat-Indexed + 1/2/4/6-Ply Continuation History Gravity with capture-cutoff malus) -> Losing Captures.
 
 ### Evaluation
-- **SIMD King-Bucketed NNUE (Default when `networks/aegis-v8.nnue` is present)**:
-  - Horizontally-mirrored **`(8x768 -> 512)x2 -> 8` SCReLU** quantized `int16`/`int32` (`QA=255, QB=64`) dual-perspective architecture (`AEGISNN3`) with 8 material-phase output buckets and backward-compatible loading of 4-bucket `AEGISNN3`, `AEGISNN2`, and `AEGISNN1` networks.
+- **SIMD King-Bucketed NNUE (Default when `networks/aegis-v9.nnue` is present)**:
+  - Horizontally-mirrored **`(8x768 -> 256)x2 -> 8` Pairwise (`u0 * u1`)** quantized `int16`/`int32` (`QA=255, QB=64`) dual-perspective architecture (`AEGISNN4`, `3.0 MB`) with 8 material-phase output buckets and backward-compatible loading of `AEGISNN3` (SCReLU), `AEGISNN2`, and `AEGISNN1` networks.
   - **Lossless Dead-Neuron Compaction** & **L2-Resident Bucket Layout** (`kb_shift=1` for 4-bucket nets like `aegis-v6.nnue`, shrinking active FT weights `6.3 MB -> 576 KB` and active SIMD lanes `512 -> 96` with `0 cp` eval difference).
   - **Per-Worker Finny Tables**, **O(1) lazy dirty-flag accumulator stack** with cached parent king states, and **4x-unrolled ARM NEON / x86 AVX2** exact `int16->int32` SCReLU inference.
   - Built-in multi-threaded factorized C++17 trainer (`tools/nnue_trainer.cpp`) supporting shared+residual king-bucket factorization, leak-free game-level validation splits, compact `AEGISDS1` binary shards, and Stockfish teacher relabeling (`tools/relabel_sf.py`).
@@ -77,8 +77,8 @@ AegisChess works out of the box with **En Croissant**, **CuteChess**, **BanksiaG
 | :--- | :---: | :---: | :---: | :--- |
 | `Hash` | `spin` | `32` | `1 - 1024` | Transposition table size in MB |
 | `Threads` | `spin` | `1` | `1 - 64` | Number of Lazy SMP search threads |
-| `UseNNUE` | `check` | `true` | `true / false` | Enable `(8x768 -> 512)x2 -> 8` NNUE evaluation (auto-falls back to HCE if `EvalFile` is missing) |
-| `EvalFile` | `string` | `networks/aegis-v8.nnue` | file path | Path to an `AEGISNN3` (or legacy `AEGISNN2`/`AEGISNN1`) quantized NNUE network |
+| `UseNNUE` | `check` | `true` | `true / false` | Enable `(8x768 -> 256)x2 -> 8` Pairwise NNUE evaluation (auto-falls back to HCE if `EvalFile` is missing) |
+| `EvalFile` | `string` | `networks/aegis-v9.nnue` | file path | Path to an `AEGISNN4` / `AEGISNN3` (or legacy `AEGISNN2`/`AEGISNN1`) quantized NNUE network |
 | `OwnBook` | `check` | `true` | `true / false` | Use opening book (external `BookFile` if loaded, else built-in book) |
 | `BookBestMove` | `check` | `false` | `true / false` | Always play the highest-weight book move |
 | `BookFile` | `string` | `<empty>` | file path | Path to an external `AEGISBK1` binary `.bin` or plain-text UCI repertoire file |
@@ -165,6 +165,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v4.0.1` | ARM64 NEON `vmlal_high_s16` (`SMLAL2`) in exact SCReLU, LMR threat-destination penalty (`+512`), RFP fail-medium, ProbCut `cap_history` ordering + `tt_.prefetch`, `AspDelta` (`16`) wiring | `4,550,220` (40p d12, `4.30M nps` PGO, `-4.7%` nodes / `-4.9%` time) | **+8.1 ± 28.4 Elo** (`300g` combined: `+81 =145 -74`, `71.3%` LOS) |
 | `v4.1.0` | **NNUE Gen 8 (`networks/aegis-v8.nnue`, `6.0 MB`)**: Full **8-Bucket `(8x768 -> 512)x2 -> 8` SCReLU** distilled from **`15,799,599` Stockfish-19-relabeled quiet positions** (`scripts/train_gen8.sh`, `12` fresh `v7` self-play shards @ `1,000` SF19 nodes + Gen 7 data, 25 epochs, val MSE `0.006372`) | `4,110,660` (40p d12, `4.08M nps` PGO, `-9.7%` nodes) | **+43.1 ± 30.9 Elo** (`300g` combined: `+110 =117 -73`, `56.2%`, `99.7%` LOS; `+63.2 Elo` @ `100ms`) |
 | `v4.2.0` | **Fused Single-Pass NEON Finny Refresh & Castling**, Deferred Threat Bitboards past TT Cutoffs, **NMP Mate-Threat Detection**, `opp_worsening` RFP/LMR, Decisive-Cutoff History Bonus | `4,353,766` (40p d12, `4.33M nps` PGO, `1,005 ms`) | **+22.0 ± 28.7 Elo** (`300g`: `+89 =141 -70`, `93.5%` LOS) · **~2864 Elo** vs SF19 `2850` (`+36 =32 -32`) |
+| `v4.3.0` | **NNUE Gen 9 (`networks/aegis-v9.nnue`, `3.0 MB`)**: **8-Bucket `(8x768 -> 256)x2 -> 8` Pairwise (`AEGISNN4`)** trained on GPU (`tools/train_nnue_gpu.py`) across `15.80M` SF19 self-play + `25M` quiet-filtered, strided Lichess CC0 Stockfish evaluations | `4,936,333` (40p d12, `4.09M nps` PGO, `1,208 ms`) | **~+225 Elo** over `v4.2.0` (`+214.8` 128pw vs v8 + `+10.4` 256pw vs 128pw) · **~3111 Elo** vs SF19 `3000` (`+43 =45 -12`, `65.5%`, `100.0%` LOS) |
 
 ## Web Playground & Analysis Studio (`v4.2.0`)
 
@@ -178,13 +179,13 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio featurin
 - [x] `v1.0.0`–`v2.9.0`: Magic Bitboards, Lazy SMP, Syzygy 5-Piece WDL/DTZ, KPK Bitbase, 889-Position Book, Texel Tuner, SIMD NNUE Foundation, Singular Extensions, ProbCut, 6-Ply ContHist, 5-Stage MovePicker, Lazy Accumulators
 - [x] `v3.0.0`–`v3.4.1`: King-Bucketed `(4x768 -> 512)x2 -> 8` SCReLU NNUE, Finny Tables, `fastchess` SPRT, 22-Param SPSA Tuner, Stockfish 19 Teacher Distillation (`aegis-v5.nnue`, `aegis-v6.nnue`), 4x-Unrolled NEON SIMD
 - [x] `v3.5.0`–`v3.9.0`: Minor/Major CorrHist, Full-Piece Threat Bitboards, 8-Bucket NNUE Architecture, 6-Way 10-Byte TT, Dedicated Check-Evasion Gen, Lossless Dead-Neuron Compaction, PGO (`4.31M nps`), LMR-Depth Pruning, Quiescence TT Refinement
-- [x] `v4.0.0`–`v4.2.0`: Full 8-bucket Gen 7 (`5.16M`) & Gen 8 (`15.80M` SF19 positions, `networks/aegis-v8.nnue`) NNUE, fused NEON Finny refresh/castling, NMP mate-threat & `opp_worsening` search (`~2864` calibrated Elo vs Stockfish 19)
-- [ ] Wider NNUE (`768`/`1024` hidden or L2 layer trained on existing `15.80M` SF19 dataset) & focused fixed-node SPSA search tune
+- [x] `v4.0.0`–`v4.3.0`: Full 8-bucket Gen 7/8 SCReLU & Gen 9 (`networks/aegis-v9.nnue`, `3.0 MB`) `(8x768 -> 256)x2 -> 8` Pairwise `AEGISNN4` GPU-trained NNUE (`~3111` calibrated Elo vs Stockfish 19)
+- [ ] Wider Pairwise NNUE (`512` hidden / `16` king buckets on `50M+` quiet positions) & focused SPSA search re-tune for the new `v9` eval
 - [ ] 6-piece Syzygy WDL/DTZ disk probing & full Polyglot Zobrist book compatibility
 
 ## Acknowledgments & Credits
 
-- **Stockfish (GPLv3)**: Huge credit to the Stockfish developers. Starting with `aegis-v5.nnue` (`v3.3.0`), AegisChess's NNUE networks are trained using **Stockfish 19** as an external evaluation teacher (`tools/relabel_sf.py`) to relabel quiet positions generated by AegisChess self-play, and Stockfish is also used for Elo gauntlet calibration (`scripts/gauntlet.sh`). AegisChess is an independent, from-scratch C++17 engine and contains no Stockfish source code.
+- **Stockfish (GPLv3) & Lichess Open Database (CC0)**: Huge credit to the Stockfish and Lichess communities. Starting with `aegis-v5.nnue` (`v3.3.0`), AegisChess's NNUE networks are trained using **Stockfish 19** as an external evaluation teacher (`tools/relabel_sf.py`) and quiet-filtered positions from the **Lichess CC0 Stockfish Evaluation Database** (`tools/train_nnue_gpu.py`), and Stockfish 19 is used for Elo gauntlet calibration. AegisChess is an independent, from-scratch C++17 engine and contains no Stockfish source code.
 - **Chess Programming Wiki (CPW)**: Invaluable reference for bitboard techniques, search heuristics, and standard perft verification positions.
 - **Ronald de Man & Ronald Friederich**: Syzygy endgame tablebase format (`.rtbw` / `.rtbz`) and PeSTO piece-square evaluation anchors used in the HCE fallback.
 - **`fastchess`**: Fast multi-threaded SPRT match testing harness supported by `scripts/sprt.sh`.
