@@ -447,6 +447,9 @@
   let clockTimer = null;
   let clockPaused = false;
   let autoPlayTimer = null;
+  let reviewActive = false;
+  let reviewPly = 0;
+  const REVIEW_MOVETIME_MS = 180;
 
   const curEntry = () => timeline[viewPly];
   const curState = () => curEntry().state;
@@ -461,6 +464,13 @@
   const premoveToggle = document.getElementById("premoveToggle");
   const rule50Toggle = document.getElementById("rule50Toggle");
   const multiPvSelect = document.getElementById("multiPvSelect");
+  const reviewGameBtn = document.getElementById("reviewGameBtn");
+  const prevMistakeBtn = document.getElementById("prevMistakeBtn");
+  const nextMistakeBtn = document.getElementById("nextMistakeBtn");
+  const reviewProgressWrap = document.getElementById("reviewProgressWrap");
+  const reviewProgressText = document.getElementById("reviewProgressText");
+  const reviewProgressPct = document.getElementById("reviewProgressPct");
+  const reviewProgressFill = document.getElementById("reviewProgressFill");
   const playControls = document.getElementById("playControls");
   const analysisControls = document.getElementById("analysisControls");
   const telemetryBox = document.getElementById("telemetryBox");
@@ -617,6 +627,25 @@
       startClockIfNeeded();
     }
     renderClocks();
+  }
+
+  function getMoveQuality(ply) {
+    if (ply < 1 || !timeline[ply] || !timeline[ply - 1]) return null;
+    const prevCp = timeline[ply - 1].evalCp;
+    const curCp = timeline[ply].evalCp;
+    if (prevCp == null || curCp == null) return null;
+    if (Math.abs(prevCp) > 15000 || Math.abs(curCp) > 15000) return null;
+    const isWhiteMove = (ply % 2) === 1;
+    const drop = isWhiteMove ? (prevCp - curCp) : (curCp - prevCp);
+    if (drop >= 250) return "blunder";
+    if (drop >= 120) return "mistake";
+    if (drop >= 60)  return "inacc";
+    const prevBest = timeline[ply - 1].bestMove;
+    const played = timeline[ply].lastMove;
+    if (prevBest && played && prevBest.from === played.from && prevBest.to === played.to && (prevBest.promo || "") === (played.promo || "")) {
+      return "best";
+    }
+    return null;
   }
 
   function renderAccuracy() {
@@ -801,11 +830,21 @@
     const linePath = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
     const areaPath = `${linePath} L${W},${MID} L0,${MID} Z`;
     const curPt = pts[viewPly] || pts[pts.length - 1];
+    let markers = "";
+    for (let i = 1; i < n; i++) {
+      const q = getMoveQuality(i);
+      if (q === "blunder" || q === "mistake" || q === "inacc") {
+        const col = q === "blunder" ? "#f87171" : (q === "mistake" ? "#fb923c" : "#facc15");
+        const rad = q === "blunder" ? 2.8 : 2.2;
+        markers += `<circle cx="${pts[i][0].toFixed(1)}" cy="${pts[i][1].toFixed(1)}" r="${rad}" fill="${col}" stroke="#0f172a" stroke-width="0.7"/>`;
+      }
+    }
 
     evalGraphSvg.innerHTML = `
       <line x1="0" y1="${MID}" x2="${W}" y2="${MID}" stroke="#334155" stroke-dasharray="3,3" stroke-width="1"/>
       <path d="${areaPath}" fill="rgba(56,189,248,0.18)"/>
       <path d="${linePath}" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linejoin="round"/>
+      ${markers}
       <line x1="${curPt[0].toFixed(1)}" y1="0" x2="${curPt[0].toFixed(1)}" y2="${H}" stroke="rgba(250,204,21,0.55)" stroke-width="1.2"/>
       <circle cx="${curPt[0].toFixed(1)}" cy="${curPt[1].toFixed(1)}" r="3.4" fill="#facc15" stroke="#0f172a" stroke-width="1"/>
     `;
@@ -1023,16 +1062,12 @@
     }
 
     const qualityBadge = (ply) => {
-      if (!evalVisible() || ply < 1 || !timeline[ply] || !timeline[ply - 1]) return "";
-      const prevCp = timeline[ply - 1].evalCp;
-      const curCp = timeline[ply].evalCp;
-      if (prevCp == null || curCp == null) return "";
-      if (Math.abs(prevCp) > 15000 || Math.abs(curCp) > 15000) return "";
-      const isWhiteMove = (ply % 2) === 1;
-      const drop = isWhiteMove ? (prevCp - curCp) : (curCp - prevCp);
-      if (drop >= 250) return '<span class="q-blunder" title="Blunder">??</span>';
-      if (drop >= 120) return '<span class="q-mistake" title="Mistake">?</span>';
-      if (drop >= 60)  return '<span class="q-inacc" title="Inaccuracy">?!</span>';
+      if (!evalVisible()) return "";
+      const q = getMoveQuality(ply);
+      if (q === "blunder") return '<span class="q-blunder" title="Blunder">??</span>';
+      if (q === "mistake") return '<span class="q-mistake" title="Mistake">?</span>';
+      if (q === "inacc")   return '<span class="q-inacc" title="Inaccuracy">?!</span>';
+      if (q === "best")    return '<span class="q-best" title="Best Move">★</span>';
       return "";
     };
     let mHtml = "";
@@ -1460,6 +1495,26 @@
     }
     if (msg.id !== searchId) return;
 
+    if (pendingPurpose === "review") {
+      if (msg.type === "done") {
+        pendingPurpose = null;
+        const entry = timeline[reviewPly];
+        if (entry) {
+          const sign = entry.state.turn === "w" ? 1 : -1;
+          if (msg.move) {
+            entry.evalCp = msg.score * sign;
+            entry.bestMove = msg.move;
+          }
+          entry.reviewed = true;
+        }
+        renderEvalGraph();
+        renderAccuracy();
+        reviewPly++;
+        stepGameReview();
+      }
+      return;
+    }
+
     const s = curState();
     const whiteSign = s.turn === "w" ? 1 : -1;
     if (msg.type === "info") {
@@ -1531,9 +1586,114 @@
   }
   worker = spawnWorker();
 
+  function stopGameReview(resumeAnalysis) {
+    if (!reviewActive) return;
+    reviewActive = false;
+    cancelSearch();
+    if (reviewGameBtn) reviewGameBtn.textContent = "Review Game";
+    if (reviewProgressWrap) reviewProgressWrap.classList.add("hidden");
+    render();
+    if (resumeAnalysis && activeTab === "analysis" && !gameOver) {
+      startEngineSearch("analyze");
+    }
+  }
+
+  function stepGameReview() {
+    if (!reviewActive) return;
+    const total = timeline.length;
+    if (reviewPly >= total) {
+      reviewActive = false;
+      if (reviewGameBtn) reviewGameBtn.textContent = "Review Game";
+      if (reviewProgressWrap) reviewProgressWrap.classList.add("hidden");
+      thinkingPill.classList.remove("show");
+      render();
+      let firstErr = -1;
+      for (let i = 1; i < timeline.length; i++) {
+        const q = getMoveQuality(i);
+        if (q === "blunder" || q === "mistake" || q === "inacc") { firstErr = i; break; }
+      }
+      if (firstErr >= 1) {
+        jumpToPly(firstErr);
+        statusText.textContent = `Review complete · First error at move ${Math.ceil(firstErr / 2)}`;
+      } else {
+        statusText.textContent = "Review complete · No major errors found";
+        if (activeTab === "analysis" && !gameOver) startEngineSearch("analyze");
+      }
+      return;
+    }
+    const pct = Math.round((reviewPly / total) * 100);
+    if (reviewProgressText) reviewProgressText.textContent = `Reviewing ply ${reviewPly + 1} / ${total}...`;
+    if (reviewProgressPct) reviewProgressPct.textContent = `${pct}%`;
+    if (reviewProgressFill) reviewProgressFill.style.width = `${pct}%`;
+
+    const s = timeline[reviewPly].state;
+    const legal = generateMoves(s);
+    if (legal.length === 0) {
+      const inChk = isAttacked(s.board, kingSq(s.board, s.turn), s.turn === "w" ? "b" : "w");
+      timeline[reviewPly].evalCp = inChk ? (s.turn === "w" ? -30000 : 30000) : 0;
+      timeline[reviewPly].reviewed = true;
+      reviewPly++;
+      setTimeout(stepGameReview, 0);
+      return;
+    }
+
+    if (!worker) worker = spawnWorker();
+    searchId++;
+    pendingPurpose = "review";
+    thinkingPill.textContent = `Review ${reviewPly + 1}/${total}`;
+    thinkingPill.classList.add("show");
+    worker.postMessage({
+      id: searchId,
+      fen: toFEN(s),
+      mode: "fixed",
+      movetime: REVIEW_MOVETIME_MS,
+      clockMs: 0,
+      incMs: 0,
+      useBook: false,
+      fiftyMoveRule: analysisRule50,
+      multiPv: 1
+    });
+  }
+
+  function startGameReview() {
+    if (reviewActive) {
+      stopGameReview(true);
+      return;
+    }
+    if (timeline.length <= 1) {
+      statusText.textContent = "Play or import a game first to review";
+      return;
+    }
+    if (activeTab !== "analysis") switchTab("analysis");
+    stopAutoPlay();
+    cancelSearch();
+    reviewActive = true;
+    reviewPly = 0;
+    if (reviewGameBtn) reviewGameBtn.textContent = "Stop Review";
+    if (reviewProgressWrap) reviewProgressWrap.classList.remove("hidden");
+    stepGameReview();
+  }
+
+  function jumpToMistake(dir) {
+    if (timeline.length <= 1) return;
+    const n = timeline.length;
+    for (let step = 1; step < n; step++) {
+      let idx = viewPly + dir * step;
+      if (idx < 1) idx = n - 1 - ((-idx) % (n - 1));
+      if (idx >= n) idx = 1 + ((idx - 1) % (n - 1));
+      const q = getMoveQuality(idx);
+      if (q === "blunder" || q === "mistake" || q === "inacc") {
+        jumpToPly(idx);
+        return;
+      }
+    }
+    statusText.textContent = "No inaccuracies or blunders marked (run Review Game)";
+  }
+
   function jumpToPly(ply) {
     const clamped = Math.max(0, Math.min(timeline.length - 1, ply));
     if (clamped === viewPly && activeTab !== "analysis") return;
+    if (reviewActive) stopGameReview(false);
     cancelSearch();
     clearPremove();
     viewPly = clamped;
@@ -1553,6 +1713,7 @@
 
   function switchTab(nextTab) {
     if (activeTab === nextTab) return;
+    if (reviewActive) stopGameReview(false);
     cancelSearch();
     clearPremove();
     stopClock();
@@ -1616,6 +1777,7 @@
   }
 
   function resetGame(fen = START_FEN) {
+    if (reviewActive) stopGameReview(false);
     cancelSearch();
     clearPremove();
     stopClock();
@@ -1674,6 +1836,7 @@
       nextTimeline.push({ state: cur, lastMove: match, san, evalCp: 0 });
     }
 
+    if (reviewActive) stopGameReview(false);
     cancelSearch();
     stopClock();
     timeoutWinner = null;
@@ -1734,12 +1897,15 @@
     multiPvSelect.addEventListener("change", () => {
       analysisMultiPv = Math.max(1, Math.min(3, parseInt(multiPvSelect.value, 10) || 1));
       localStorage.setItem("aegis_multipv", String(analysisMultiPv));
-      if (activeTab === "analysis" && !gameOver) {
+      if (activeTab === "analysis" && !gameOver && !reviewActive) {
         cancelSearch();
         startEngineSearch("analyze");
       }
     });
   }
+  if (reviewGameBtn) reviewGameBtn.addEventListener("click", startGameReview);
+  if (prevMistakeBtn) prevMistakeBtn.addEventListener("click", () => jumpToMistake(-1));
+  if (nextMistakeBtn) nextMistakeBtn.addEventListener("click", () => jumpToMistake(1));
 
   if (pvLinesEl) {
     pvLinesEl.addEventListener("click", (e) => {

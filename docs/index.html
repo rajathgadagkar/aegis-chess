@@ -294,9 +294,15 @@
     button.danger { color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.1); }
     button.danger:hover { border-color: #ef4444; background: rgba(239, 68, 68, 0.22); }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .q-best    { color: #34d399; font-weight: 700; margin-left: 2px; font-size: 0.7rem; }
     .q-blunder { color: #f87171; font-weight: 700; margin-left: 2px; font-size: 0.74rem; }
     .q-mistake { color: #fb923c; font-weight: 700; margin-left: 2px; font-size: 0.74rem; }
     .q-inacc   { color: #facc15; font-weight: 700; margin-left: 2px; font-size: 0.74rem; }
+    .review-row { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; }
+    .review-progress { background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 6px 9px; display: flex; flex-direction: column; gap: 5px; }
+    .review-progress-head { display: flex; justify-content: space-between; font-size: 0.72rem; color: var(--muted); font-weight: 600; }
+    .review-progress-track { height: 5px; background: #0b1220; border-radius: 999px; overflow: hidden; }
+    .review-progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #0284c7, #38bdf8); transition: width 0.15s ease-out; }
     .preset-row { display: flex; gap: 6px; align-items: center; }
     .preset-row select { flex: 1; }
     .shortcut-bar {
@@ -648,6 +654,15 @@
             </select>
           </div>
         </div>
+        <div class="review-row">
+          <button id="reviewGameBtn" class="primary" title="Analyze every move in this game with AegisChess WASM">Review Game</button>
+          <button id="prevMistakeBtn" title="Jump to previous inaccuracy, mistake, or blunder">&lt; Err</button>
+          <button id="nextMistakeBtn" title="Jump to next inaccuracy, mistake, or blunder">Err &gt;</button>
+        </div>
+        <div id="reviewProgressWrap" class="review-progress hidden">
+          <div class="review-progress-head"><span id="reviewProgressText">Reviewing game...</span><span id="reviewProgressPct">0%</span></div>
+          <div class="review-progress-track"><div id="reviewProgressFill" class="review-progress-fill"></div></div>
+        </div>
         <div class="nav-grid">
           <button id="navStartBtn" title="Start of game (Home)">|&lt;</button>
           <button id="navPrevBtn" title="Previous move (Left Arrow)">&lt;</button>
@@ -729,6 +744,6 @@
     </div>
   </div>
 
-  <script src="./app.js?v=4.4.0"></script>
+  <script src="./app.js?v=4.4.1"></script>
 </body>
 </html>
