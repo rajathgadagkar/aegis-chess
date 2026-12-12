@@ -606,6 +606,36 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
                 sum += static_cast<int64_t>(t0 * t1) * w_them[i];
             }
         }
+#elif defined(AEGIS_USE_AVX2)
+        if (net.fast_screlu_safe) {
+            const __m256i vzero = _mm256_setzero_si256();
+            const __m256i vqa   = _mm256_set1_epi16(QA);
+            __m256i acc32 = _mm256_setzero_si256();
+            auto pair_avx2 = [&](const int16_t* a, const int16_t* w) {
+                for (int i = 0; i < HALF_L1; i += 16) {
+                    __m256i u0 = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + i)), vzero), vqa);
+                    __m256i u1 = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + HALF_L1 + i)), vzero), vqa);
+                    __m256i vw = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w + i));
+                    __m256i p  = _mm256_mullo_epi16(u0, vw);
+                    acc32      = _mm256_add_epi32(acc32, _mm256_madd_epi16(p, u1));
+                }
+            };
+            pair_avx2(us, w_us);
+            pair_avx2(them, w_them);
+            alignas(32) int32_t lanes[8];
+            _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), acc32);
+            sum = static_cast<int64_t>(lanes[0]) + lanes[1] + lanes[2] + lanes[3]
+                + lanes[4] + lanes[5] + lanes[6] + lanes[7];
+        } else {
+            for (int i = 0; i < HALF_L1; ++i) {
+                int32_t u0 = std::clamp<int32_t>(us[i], 0, QA);
+                int32_t u1 = std::clamp<int32_t>(us[HALF_L1 + i], 0, QA);
+                int32_t t0 = std::clamp<int32_t>(them[i], 0, QA);
+                int32_t t1 = std::clamp<int32_t>(them[HALF_L1 + i], 0, QA);
+                sum += static_cast<int64_t>(u0 * u1) * w_us[i];
+                sum += static_cast<int64_t>(t0 * t1) * w_them[i];
+            }
+        }
 #else
         for (int i = 0; i < HALF_L1; ++i) {
             int32_t u0 = std::clamp<int32_t>(us[i], 0, QA);
