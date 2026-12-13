@@ -236,7 +236,8 @@ void test_nnue() {
         "8/8/4k3/8/8/4K3/4P3/8 w - - 0 1"
     };
     bool inc_ok = true;
-    nnue::AccumulatorStack stack;
+    auto stack_ptr = std::make_unique<nnue::AccumulatorStack>();
+    nnue::AccumulatorStack& stack = *stack_ptr;
     for (const auto& fen : fens) {
         Board b;
         b.set_fen(fen);
@@ -314,7 +315,8 @@ void test_nnue() {
         bool loaded_compact = saved && nnue::load_network(tmp_path, true);
         int ah_compact = nnue::global_network().active_hidden;
         bool exact_ok = loaded_compact && (ah_compact == 64);
-        nnue::AccumulatorStack cstack;
+        auto cstack_ptr = std::make_unique<nnue::AccumulatorStack>();
+        nnue::AccumulatorStack& cstack = *cstack_ptr;
         for (const auto& fen : fens) {
             Board b;
             b.set_fen(fen);
@@ -350,7 +352,8 @@ void test_nnue() {
 
         // 5a. Incremental + Finny table equivalence on all legal moves (incl. 16-bucket king crossings)
         bool pw_inc_ok = true;
-        nnue::AccumulatorStack pw_stack;
+        auto pw_stack_ptr = std::make_unique<nnue::AccumulatorStack>();
+        nnue::AccumulatorStack& pw_stack = *pw_stack_ptr;
         for (const auto& fen : fens) {
             Board b;
             b.set_fen(fen);
@@ -426,7 +429,8 @@ void test_nnue() {
         }
 
         bool inc_ok_256 = true;
-        nnue::AccumulatorStack st256;
+        auto st256_ptr = std::make_unique<nnue::AccumulatorStack>();
+        nnue::AccumulatorStack& st256 = *st256_ptr;
         for (const auto& fen : fens) {
             Board b;
             b.set_fen(fen);
@@ -495,7 +499,8 @@ void test_nnue() {
 
         // 7a. Incremental + Finny table equivalence on all legal moves
         bool inc_ok_l1 = true;
-        nnue::AccumulatorStack st_l1;
+        auto st_l1_ptr = std::make_unique<nnue::AccumulatorStack>();
+        nnue::AccumulatorStack& st_l1 = *st_l1_ptr;
         for (const auto& fen : fens) {
             Board b;
             b.set_fen(fen);
@@ -517,7 +522,8 @@ void test_nnue() {
         for (const auto& fen : fens) {
             Board b;
             b.set_fen(fen);
-            nnue::AccumulatorStack ref_st;
+            auto ref_st_ptr = std::make_unique<nnue::AccumulatorStack>();
+            nnue::AccumulatorStack& ref_st = *ref_st_ptr;
             ref_st.refresh(b, 0, l1);
             const nnue::Accumulator& acc = ref_st.at(b, 0, l1);
             const int bucket = nnue::output_bucket(popcount(b.all_occ()));
