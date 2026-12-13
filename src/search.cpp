@@ -114,6 +114,11 @@ int Searcher::raw_eval_unscaled(const Worker& w, const Board& board, int ply) co
 }
 
 int Searcher::scale_eval(const Board& board, int ev) const {
+    int material = 3 * popcount(board.piece_bb(WHITE, KNIGHT) | board.piece_bb(BLACK, KNIGHT))
+                 + 3 * popcount(board.piece_bb(WHITE, BISHOP) | board.piece_bb(BLACK, BISHOP))
+                 + 5 * popcount(board.piece_bb(WHITE, ROOK)   | board.piece_bb(BLACK, ROOK))
+                 + 9 * popcount(board.piece_bb(WHITE, QUEEN)  | board.piece_bb(BLACK, QUEEN));
+    ev = (ev * (768 + material * 5)) / 1024;
     if (fifty_move_rule_) {
         int hmc = board.halfmove_clock();
         if (hmc >= 14) {
