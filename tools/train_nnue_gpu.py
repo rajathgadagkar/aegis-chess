@@ -29,8 +29,10 @@ import numpy as np
 BASE_IN_SZ = 768
 LICHESS_EVAL_URL = "https://database.lichess.org/lichess_db_eval.jsonl.zst"
 OUT_BUCKETS = 8
+L1_SIZE = 16
 QA = 255
 QB = 64
+Q_ACT = 127
 SCALE = 400.0
 K_SCALE = 400.0
 
@@ -424,8 +426,14 @@ def export_nnue(model, out_path: str, num_kb: int, hidden_sz: int, arch: str):
         ft_shared = model.ft_shared.weight[:BASE_IN_SZ].detach().cpu().numpy()        # (768, hidden_sz)
         ft_res = model.ft_res.weight[:num_kb * BASE_IN_SZ].detach().cpu().numpy()     # (num_kb * 768, hidden_sz)
         ft_b = model.ft_b.detach().cpu().numpy()                                      # (hidden_sz,)
-        out_w = model.out_w.detach().cpu().numpy()                                    # (8, out_in)
         out_b = model.out_b.detach().cpu().numpy()                                    # (8,)
+        if arch == "pairwise_l1":
+            l1_w = model.l1_w.detach().cpu().numpy()                                  # (8, 16, hidden_sz)
+            l1_b = model.l1_b.detach().cpu().numpy()                                  # (8, 16)
+            l2_w = model.l2_w.detach().cpu().numpy()                                  # (8, 16)
+            skip_w = model.skip_w.detach().cpu().numpy()                              # (8, hidden_sz)
+        else:
+            out_w = model.out_w.detach().cpu().numpy()                                # (8, out_in)
 
     ft_baked = np.empty((num_kb * BASE_IN_SZ, hidden_sz), dtype=np.float32)
     for kb in range(num_kb):
@@ -434,17 +442,35 @@ def export_nnue(model, out_path: str, num_kb: int, hidden_sz: int, arch: str):
 
     q_ft_w = np.clip(np.rint(ft_baked * QA), -32000, 32000).astype("<i2")
     q_ft_b = np.clip(np.rint(ft_b * QA), -32000, 32000).astype("<i2")
-    q_out_w = np.clip(np.rint(out_w * QB), -127, 127).astype("<i2")
-    q_out_b = np.rint(out_b * QA * QB).astype("<i4")
 
-    magic = b"AEGISNN4" if arch == "pairwise" else b"AEGISNN3"
-    with open(out_path, "wb") as f:
-        f.write(magic)
-        f.write(struct.pack("<IIII", num_kb, BASE_IN_SZ, hidden_sz, OUT_BUCKETS))
-        f.write(q_ft_w.tobytes())
-        f.write(q_ft_b.tobytes())
-        f.write(q_out_w.tobytes())
-        f.write(q_out_b.tobytes())
+    if arch == "pairwise_l1":
+        q_l1_w = np.clip(np.rint(l1_w * QB), -127, 127).astype("<i1")
+        q_l1_b = np.rint(l1_b * Q_ACT * QB).astype("<i4")
+        q_l2_w = np.clip(np.rint(l2_w * QB), -512, 512).astype("<i2")
+        q_skip_w = np.clip(np.rint(skip_w * QB), -512, 512).astype("<i2")
+        q_out_b = np.rint(out_b * Q_ACT * QB).astype("<i4")
+        magic = b"AEGISNN5"
+        with open(out_path, "wb") as f:
+            f.write(magic)
+            f.write(struct.pack("<IIIII", num_kb, BASE_IN_SZ, hidden_sz, L1_SIZE, OUT_BUCKETS))
+            f.write(q_ft_w.tobytes())
+            f.write(q_ft_b.tobytes())
+            f.write(q_l1_w.tobytes())
+            f.write(q_l1_b.tobytes())
+            f.write(q_l2_w.tobytes())
+            f.write(q_skip_w.tobytes())
+            f.write(q_out_b.tobytes())
+    else:
+        q_out_w = np.clip(np.rint(out_w * QB), -127, 127).astype("<i2")
+        q_out_b = np.rint(out_b * QA * QB).astype("<i4")
+        magic = b"AEGISNN4" if arch == "pairwise" else b"AEGISNN3"
+        with open(out_path, "wb") as f:
+            f.write(magic)
+            f.write(struct.pack("<IIII", num_kb, BASE_IN_SZ, hidden_sz, OUT_BUCKETS))
+            f.write(q_ft_w.tobytes())
+            f.write(q_ft_b.tobytes())
+            f.write(q_out_w.tobytes())
+            f.write(q_out_b.tobytes())
 
     print(f"Exported {magic.decode()} ({num_kb}x{BASE_IN_SZ}->{hidden_sz}, {arch}) -> {out_path} "
           f"({os.path.getsize(out_path):,} bytes)", flush=True)
@@ -482,20 +508,38 @@ def train_gpu(args):
             self.ft_shared = nn.EmbeddingBag(BASE_IN_SZ + 1, hid, mode="sum", padding_idx=BASE_IN_SZ)
             self.ft_res = nn.EmbeddingBag(num_kb * BASE_IN_SZ + 1, hid, mode="sum", padding_idx=num_kb * BASE_IN_SZ)
             self.ft_b = nn.Parameter(torch.full((hid,), 0.05))
-            out_in = hid if arch == "pairwise" else (2 * hid)
-            self.out_w = nn.Parameter(torch.empty(OUT_BUCKETS, out_in))
             self.out_b = nn.Parameter(torch.zeros(OUT_BUCKETS))
 
             nn.init.normal_(self.ft_shared.weight[:BASE_IN_SZ], 0.0, 0.06)
             nn.init.zeros_(self.ft_shared.weight[BASE_IN_SZ:])
             nn.init.zeros_(self.ft_res.weight)
-            nn.init.normal_(self.out_w, 0.0, 0.05)
+
+            if arch == "pairwise_l1":
+                self.l1_w = nn.Parameter(torch.empty(OUT_BUCKETS, L1_SIZE, hid))
+                self.l1_b = nn.Parameter(torch.zeros(OUT_BUCKETS, L1_SIZE))
+                self.l2_w = nn.Parameter(torch.empty(OUT_BUCKETS, L1_SIZE))
+                self.skip_w = nn.Parameter(torch.empty(OUT_BUCKETS, hid))
+                nn.init.normal_(self.l1_w, 0.0, 1.0 / math.sqrt(hid))
+                nn.init.normal_(self.l2_w, 0.0, 0.25)
+                nn.init.normal_(self.skip_w, 0.0, 0.05)
+            else:
+                out_in = hid if arch == "pairwise" else (2 * hid)
+                self.out_w = nn.Parameter(torch.empty(OUT_BUCKETS, out_in))
+                nn.init.normal_(self.out_w, 0.0, 0.05)
 
         def forward(self, us_base, us_kb_feat, th_base, th_kb_feat, buckets):
             us = self.ft_shared(us_base) + self.ft_res(us_kb_feat) + self.ft_b
             th = self.ft_shared(th_base) + self.ft_res(th_kb_feat) + self.ft_b
             us = torch.clamp(us, 0.0, 1.0)
             th = torch.clamp(th, 0.0, 1.0)
+            if self.arch == "pairwise_l1":
+                half = self.hid // 2
+                act = torch.cat([us[:, :half] * us[:, half:], th[:, :half] * th[:, half:]], dim=1)
+                z1 = torch.bmm(self.l1_w[buckets], act.unsqueeze(2)).squeeze(2) + self.l1_b[buckets]
+                h1 = torch.clamp(z1, 0.0, 1.0)
+                l2_out = ((h1 * h1) * self.l2_w[buckets]).sum(dim=1)
+                skip_out = (act * self.skip_w[buckets]).sum(dim=1)
+                return l2_out + skip_out + self.out_b[buckets]
             if self.arch == "pairwise":
                 half = self.hid // 2
                 act = torch.cat([us[:, :half] * us[:, half:], th[:, :half] * th[:, half:]], dim=1)
@@ -506,8 +550,13 @@ def train_gpu(args):
             return (act * w).sum(dim=1) + b
 
     model = AegisNNUE(args.kb, hidden_sz, args.arch).to(device)
+    main_params = [model.ft_shared.weight, model.ft_b, model.out_b]
+    if args.arch == "pairwise_l1":
+        main_params += [model.l1_w, model.l1_b, model.l2_w, model.skip_w]
+    else:
+        main_params += [model.out_w]
     optimizer = torch.optim.AdamW([
-        {"params": [model.ft_shared.weight, model.ft_b, model.out_w, model.out_b], "lr": args.lr, "weight_decay": 1e-4},
+        {"params": main_params, "lr": args.lr, "weight_decay": 1e-4},
         {"params": [model.ft_res.weight], "lr": args.lr * 0.5, "weight_decay": 1e-3},
     ])
 
@@ -613,7 +662,13 @@ def train_gpu(args):
                 model.ft_shared.weight[:BASE_IN_SZ].clamp_(-1.98, 1.98)
                 model.ft_res.weight[:pad_kb].clamp_(-1.25, 1.25)
                 model.ft_b.clamp_(-1.98, 1.98)
-                model.out_w.clamp_(-1.98, 1.98)
+                if args.arch == "pairwise_l1":
+                    model.l1_w.clamp_(-1.98, 1.98)
+                    model.l1_b.clamp_(-3.98, 3.98)
+                    model.l2_w.clamp_(-7.98, 7.98)
+                    model.skip_w.clamp_(-7.98, 7.98)
+                else:
+                    model.out_w.clamp_(-1.98, 1.98)
                 model.out_b.clamp_(-3.98, 3.98)
 
             tr_loss += loss.item() * len(idx)
@@ -655,7 +710,7 @@ def main():
     t.add_argument("--data", nargs="+", required=True, help="One or more .bin files")
     t.add_argument("--kb", type=int, choices=[4, 8, 16], default=8)
     t.add_argument("--hidden", type=int, choices=[128, 256, 512], default=128)
-    t.add_argument("--arch", choices=["screlu", "pairwise"], default="pairwise")
+    t.add_argument("--arch", choices=["screlu", "pairwise", "pairwise_l1"], default="pairwise_l1")
     t.add_argument("--epochs", type=int, default=15)
     t.add_argument("--batch", type=int, default=16384)
     t.add_argument("--lr", type=float, default=0.0012)

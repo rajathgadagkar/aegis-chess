@@ -23,6 +23,7 @@ constexpr char MAGIC_V1[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '1'};
 constexpr char MAGIC_V2[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '2'};
 constexpr char MAGIC_V3[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '3'};
 constexpr char MAGIC_V4[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '4'};
+constexpr char MAGIC_V5[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '5'};
 
 Network g_net;
 bool g_enabled = false;
@@ -282,7 +283,44 @@ bool load_network(const std::string& path, bool compact) {
     Network& tmp = *tmp_ptr;
     tmp.active_hidden = HIDDEN_SIZE;
 
-    if (std::memcmp(magic, MAGIC_V4, 8) == 0) {
+    if (std::memcmp(magic, MAGIC_V5, 8) == 0) {
+        // AEGISNN5: (kb x 768 -> hid_sz)x2 Pairwise -> L1(16) SCReLU -> 8 + direct skip.
+        uint32_t kb = 0, base_in = 0, hid_sz = 0, l1_sz = 0, buckets = 0;
+        in.read(reinterpret_cast<char*>(&kb), sizeof(kb));
+        in.read(reinterpret_cast<char*>(&base_in), sizeof(base_in));
+        in.read(reinterpret_cast<char*>(&hid_sz), sizeof(hid_sz));
+        in.read(reinterpret_cast<char*>(&l1_sz), sizeof(l1_sz));
+        in.read(reinterpret_cast<char*>(&buckets), sizeof(buckets));
+        if (!in || (kb != 4 && kb != 8 && kb != 16) || base_in != BASE_INPUT_SIZE ||
+            hid_sz == 0 || hid_sz > HIDDEN_SIZE || (hid_sz % 64) != 0 ||
+            l1_sz != L1_SIZE || buckets != OUTPUT_BUCKETS) {
+            return false;
+        }
+        const size_t ft_elems = static_cast<size_t>(kb) * BASE_INPUT_SIZE * hid_sz;
+        in.read(reinterpret_cast<char*>(tmp.ft_weights),
+                static_cast<std::streamsize>(ft_elems * sizeof(int16_t)));
+        in.read(reinterpret_cast<char*>(tmp.ft_biases),
+                static_cast<std::streamsize>(hid_sz * sizeof(int16_t)));
+        for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
+            for (int j = 0; j < L1_SIZE; ++j) {
+                in.read(reinterpret_cast<char*>(tmp.l1_weights[b][j]),
+                        static_cast<std::streamsize>(hid_sz * sizeof(int8_t)));
+            }
+        }
+        in.read(reinterpret_cast<char*>(tmp.l1_biases), sizeof(tmp.l1_biases));
+        in.read(reinterpret_cast<char*>(tmp.l2_weights), sizeof(tmp.l2_weights));
+        for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
+            in.read(reinterpret_cast<char*>(tmp.skip_weights[b]),
+                    static_cast<std::streamsize>(hid_sz * sizeof(int16_t)));
+        }
+        in.read(reinterpret_cast<char*>(tmp.out_bias), sizeof(tmp.out_bias));
+        if (!in) return false;
+        tmp.num_king_buckets = static_cast<uint8_t>(kb);
+        tmp.active_hidden = static_cast<int>(hid_sz);
+        tmp.mirrored = true;
+        tmp.pairwise = false;
+        tmp.deep_l1 = true;
+    } else if (std::memcmp(magic, MAGIC_V4, 8) == 0) {
         // AEGISNN4: (kb x 768 -> hid_sz)x2 -> 8 Pairwise (u0 * u1) single-layer network.
         uint32_t kb = 0, base_in = 0, hid_sz = 0, buckets = 0;
         in.read(reinterpret_cast<char*>(&kb), sizeof(kb));
@@ -435,7 +473,7 @@ bool load_network(const std::string& path, bool compact) {
 
     // Lossless inference compaction for SCReLU nets: pack active hidden neurons into
     // [0, active_hidden) rounded to a multiple of 32 for 4x-unrolled SIMD.
-    if (compact && !tmp.pairwise) {
+    if (compact && !tmp.pairwise && !tmp.deep_l1) {
         std::vector<int> active;
         active.reserve(HIDDEN_SIZE);
         for (int h = 0; h < HIDDEN_SIZE; ++h) {
@@ -501,9 +539,36 @@ bool save_network(const std::string& path, const Network& net) {
 
     uint32_t kb      = net.num_king_buckets;
     uint32_t base_in = BASE_INPUT_SIZE;
-    uint32_t hid_sz  = net.pairwise ? static_cast<uint32_t>(net.active_hidden) : HIDDEN_SIZE;
+    uint32_t hid_sz  = (net.pairwise || net.deep_l1) ? static_cast<uint32_t>(net.active_hidden) : HIDDEN_SIZE;
     uint32_t buckets = OUTPUT_BUCKETS;
     const size_t ft_elems = static_cast<size_t>(kb) * BASE_INPUT_SIZE * hid_sz;
+    if (net.deep_l1) {
+        uint32_t l1_sz = L1_SIZE;
+        out.write(MAGIC_V5, 8);
+        out.write(reinterpret_cast<const char*>(&kb), sizeof(kb));
+        out.write(reinterpret_cast<const char*>(&base_in), sizeof(base_in));
+        out.write(reinterpret_cast<const char*>(&hid_sz), sizeof(hid_sz));
+        out.write(reinterpret_cast<const char*>(&l1_sz), sizeof(l1_sz));
+        out.write(reinterpret_cast<const char*>(&buckets), sizeof(buckets));
+        out.write(reinterpret_cast<const char*>(net.ft_weights),
+                  static_cast<std::streamsize>(ft_elems * sizeof(int16_t)));
+        out.write(reinterpret_cast<const char*>(net.ft_biases),
+                  static_cast<std::streamsize>(hid_sz * sizeof(int16_t)));
+        for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
+            for (int j = 0; j < L1_SIZE; ++j) {
+                out.write(reinterpret_cast<const char*>(net.l1_weights[b][j]),
+                          static_cast<std::streamsize>(hid_sz * sizeof(int8_t)));
+            }
+        }
+        out.write(reinterpret_cast<const char*>(net.l1_biases), sizeof(net.l1_biases));
+        out.write(reinterpret_cast<const char*>(net.l2_weights), sizeof(net.l2_weights));
+        for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
+            out.write(reinterpret_cast<const char*>(net.skip_weights[b]),
+                      static_cast<std::streamsize>(hid_sz * sizeof(int16_t)));
+        }
+        out.write(reinterpret_cast<const char*>(net.out_bias), sizeof(net.out_bias));
+        return static_cast<bool>(out);
+    }
     out.write(net.pairwise ? MAGIC_V4 : MAGIC_V3, 8);
     out.write(reinterpret_cast<const char*>(&kb), sizeof(kb));
     out.write(reinterpret_cast<const char*>(&base_in), sizeof(base_in));
@@ -541,6 +606,173 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
     const int16_t* them   = (stm == WHITE) ? acc.black : acc.white;
     const int16_t* w_us   = net.out_weights[bucket];
     const int16_t* w_them = net.out_weights[bucket] + HIDDEN_SIZE;
+
+    if (net.deep_l1) {
+        const int half = ah / 2;
+        alignas(64) int8_t act[HIDDEN_SIZE];
+        int32_t z1[L1_SIZE];
+        int64_t skip_sum = 0;
+
+#if defined(AEGIS_USE_NEON)
+        const int16x8_t vzero = vdupq_n_s16(0);
+        const int16x8_t vqa   = vdupq_n_s16(QA);
+        auto pack_pairwise = [&](const int16_t* a, int8_t* dst) {
+            for (int i = 0; i < half; i += 16) {
+                int16x8_t u0_0 = vminq_s16(vmaxq_s16(vld1q_s16(a + i),            vzero), vqa);
+                int16x8_t u1_0 = vminq_s16(vmaxq_s16(vld1q_s16(a + half + i),     vzero), vqa);
+                int16x8_t u0_1 = vminq_s16(vmaxq_s16(vld1q_s16(a + i + 8),        vzero), vqa);
+                int16x8_t u1_1 = vminq_s16(vmaxq_s16(vld1q_s16(a + half + i + 8), vzero), vqa);
+                uint16x8_t p0  = vshrq_n_u16(vmulq_u16(vreinterpretq_u16_s16(u0_0), vreinterpretq_u16_s16(u1_0)), 9);
+                uint16x8_t p1  = vshrq_n_u16(vmulq_u16(vreinterpretq_u16_s16(u0_1), vreinterpretq_u16_s16(u1_1)), 9);
+                uint8x16_t pk  = vcombine_u8(vmovn_u16(p0), vmovn_u16(p1));
+                vst1q_s8(dst + i, vreinterpretq_s8_u8(pk));
+            }
+        };
+        pack_pairwise(us, act);
+        pack_pairwise(them, act + half);
+
+        for (int j = 0; j < L1_SIZE; j += 4) {
+            const int8_t* w0 = net.l1_weights[bucket][j];
+            const int8_t* w1 = net.l1_weights[bucket][j + 1];
+            const int8_t* w2 = net.l1_weights[bucket][j + 2];
+            const int8_t* w3 = net.l1_weights[bucket][j + 3];
+            int32x4_t a0 = vdupq_n_s32(0);
+            int32x4_t a1 = vdupq_n_s32(0);
+            int32x4_t a2 = vdupq_n_s32(0);
+            int32x4_t a3 = vdupq_n_s32(0);
+            for (int i = 0; i < ah; i += 16) {
+                int8x16_t va = vld1q_s8(act + i);
+#if defined(__ARM_FEATURE_DOTPROD)
+                a0 = vdotq_s32(a0, va, vld1q_s8(w0 + i));
+                a1 = vdotq_s32(a1, va, vld1q_s8(w1 + i));
+                a2 = vdotq_s32(a2, va, vld1q_s8(w2 + i));
+                a3 = vdotq_s32(a3, va, vld1q_s8(w3 + i));
+#else
+                int8x8_t va_lo = vget_low_s8(va);
+                int8x8_t va_hi = vget_high_s8(va);
+                auto mac_row = [&](int32x4_t acc_v, const int8_t* wp) -> int32x4_t {
+                    int8x16_t vw = vld1q_s8(wp);
+                    int16x8_t lo = vmull_s8(va_lo, vget_low_s8(vw));
+                    int16x8_t hi = vmull_s8(va_hi, vget_high_s8(vw));
+                    return vpadalq_s16(vpadalq_s16(acc_v, lo), hi);
+                };
+                a0 = mac_row(a0, w0 + i);
+                a1 = mac_row(a1, w1 + i);
+                a2 = mac_row(a2, w2 + i);
+                a3 = mac_row(a3, w3 + i);
+#endif
+            }
+#if defined(__aarch64__)
+            z1[j]     = net.l1_biases[bucket][j]     + vaddvq_s32(a0);
+            z1[j + 1] = net.l1_biases[bucket][j + 1] + vaddvq_s32(a1);
+            z1[j + 2] = net.l1_biases[bucket][j + 2] + vaddvq_s32(a2);
+            z1[j + 3] = net.l1_biases[bucket][j + 3] + vaddvq_s32(a3);
+#else
+            auto hsum = [](int32x4_t v) {
+                return vgetq_lane_s32(v, 0) + vgetq_lane_s32(v, 1) + vgetq_lane_s32(v, 2) + vgetq_lane_s32(v, 3);
+            };
+            z1[j]     = net.l1_biases[bucket][j]     + hsum(a0);
+            z1[j + 1] = net.l1_biases[bucket][j + 1] + hsum(a1);
+            z1[j + 2] = net.l1_biases[bucket][j + 2] + hsum(a2);
+            z1[j + 3] = net.l1_biases[bucket][j + 3] + hsum(a3);
+#endif
+        }
+
+        const int16_t* sw = net.skip_weights[bucket];
+        int32x4_t s_lo = vdupq_n_s32(0);
+        int32x4_t s_hi = vdupq_n_s32(0);
+        for (int i = 0; i < ah; i += 16) {
+            int8x16_t va = vld1q_s8(act + i);
+            int16x8_t a_lo = vmovl_s8(vget_low_s8(va));
+            int16x8_t a_hi = vmovl_s8(vget_high_s8(va));
+            int16x8_t w_lo = vld1q_s16(sw + i);
+            int16x8_t w_hi = vld1q_s16(sw + i + 8);
+            s_lo = vmlal_s16(s_lo, vget_low_s16(a_lo),  vget_low_s16(w_lo));
+            s_hi = vmlal_s16(s_hi, vget_high_s16(a_lo), vget_high_s16(w_lo));
+            s_lo = vmlal_s16(s_lo, vget_low_s16(a_hi),  vget_low_s16(w_hi));
+            s_hi = vmlal_s16(s_hi, vget_high_s16(a_hi), vget_high_s16(w_hi));
+        }
+        int32x4_t s_tot = vaddq_s32(s_lo, s_hi);
+        skip_sum = static_cast<int64_t>(vgetq_lane_s32(s_tot, 0))
+                 + static_cast<int64_t>(vgetq_lane_s32(s_tot, 1))
+                 + static_cast<int64_t>(vgetq_lane_s32(s_tot, 2))
+                 + static_cast<int64_t>(vgetq_lane_s32(s_tot, 3));
+#elif defined(AEGIS_USE_AVX2)
+        const __m256i vzero = _mm256_setzero_si256();
+        const __m256i vqa   = _mm256_set1_epi16(QA);
+        const __m256i vones = _mm256_set1_epi16(1);
+        auto pack_pairwise = [&](const int16_t* a, int8_t* dst) {
+            for (int i = 0; i < half; i += 32) {
+                __m256i u0_0 = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + i)), vzero), vqa);
+                __m256i u1_0 = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + half + i)), vzero), vqa);
+                __m256i u0_1 = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + i + 16)), vzero), vqa);
+                __m256i u1_1 = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + half + i + 16)), vzero), vqa);
+                __m256i p0   = _mm256_srli_epi16(_mm256_mullo_epi16(u0_0, u1_0), 9);
+                __m256i p1   = _mm256_srli_epi16(_mm256_mullo_epi16(u0_1, u1_1), 9);
+                __m256i pk   = _mm256_permute4x64_epi64(_mm256_packus_epi16(p0, p1), 0xD8);
+                _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i), pk);
+            }
+        };
+        pack_pairwise(us, act);
+        pack_pairwise(them, act + half);
+
+        for (int j = 0; j < L1_SIZE; ++j) {
+            const int8_t* wj = net.l1_weights[bucket][j];
+            __m256i acc32 = _mm256_setzero_si256();
+            for (int i = 0; i < ah; i += 32) {
+                __m256i va = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(act + i));
+                __m256i vw = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(wj + i));
+                __m256i p16 = _mm256_maddubs_epi16(va, vw);
+                acc32 = _mm256_add_epi32(acc32, _mm256_madd_epi16(p16, vones));
+            }
+            alignas(32) int32_t lanes[8];
+            _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), acc32);
+            z1[j] = net.l1_biases[bucket][j] + lanes[0] + lanes[1] + lanes[2] + lanes[3]
+                  + lanes[4] + lanes[5] + lanes[6] + lanes[7];
+        }
+
+        const int16_t* sw = net.skip_weights[bucket];
+        __m256i sacc = _mm256_setzero_si256();
+        for (int i = 0; i < ah; i += 16) {
+            __m256i va16 = _mm256_cvtepi8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(act + i)));
+            __m256i vw16 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(sw + i));
+            sacc = _mm256_add_epi32(sacc, _mm256_madd_epi16(va16, vw16));
+        }
+        alignas(32) int32_t slanes[8];
+        _mm256_store_si256(reinterpret_cast<__m256i*>(slanes), sacc);
+        skip_sum = static_cast<int64_t>(slanes[0]) + slanes[1] + slanes[2] + slanes[3]
+                 + slanes[4] + slanes[5] + slanes[6] + slanes[7];
+#else
+        for (int i = 0; i < half; ++i) {
+            int32_t u0 = std::clamp<int32_t>(us[i], 0, QA);
+            int32_t u1 = std::clamp<int32_t>(us[half + i], 0, QA);
+            int32_t t0 = std::clamp<int32_t>(them[i], 0, QA);
+            int32_t t1 = std::clamp<int32_t>(them[half + i], 0, QA);
+            act[i]        = static_cast<int8_t>((u0 * u1) >> 9);
+            act[half + i] = static_cast<int8_t>((t0 * t1) >> 9);
+        }
+        for (int j = 0; j < L1_SIZE; ++j) {
+            const int8_t* wj = net.l1_weights[bucket][j];
+            int32_t acc_j = net.l1_biases[bucket][j];
+            for (int i = 0; i < ah; ++i) {
+                acc_j += static_cast<int32_t>(act[i]) * static_cast<int32_t>(wj[i]);
+            }
+            z1[j] = acc_j;
+        }
+        const int16_t* sw = net.skip_weights[bucket];
+        for (int i = 0; i < ah; ++i) {
+            skip_sum += static_cast<int64_t>(act[i]) * sw[i];
+        }
+#endif
+        int64_t l2_sum = 0;
+        for (int j = 0; j < L1_SIZE; ++j) {
+            int32_t h1 = std::clamp<int32_t>(z1[j] >> 6, 0, Q_ACT);
+            l2_sum += static_cast<int64_t>(h1 * h1) * net.l2_weights[bucket][j];
+        }
+        int64_t total = (l2_sum / Q_ACT) + skip_sum + net.out_bias[bucket];
+        int64_t out = total * SCALE / (Q_ACT * QB);
+        return static_cast<int>(std::clamp<int64_t>(out, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1));
+    }
 
     if (net.pairwise) {
         const int HALF_L1 = ah / 2;

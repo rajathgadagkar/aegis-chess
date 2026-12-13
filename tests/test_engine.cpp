@@ -466,6 +466,109 @@ void test_nnue() {
         std::remove(tmp_path.c_str());
         check(rt_ok, "NNUE: Binary AEGISNN4 8-bucket 256-hidden Pairwise save/load round-trip matches exact eval");
     }
+
+    // 7. 2-layer Pairwise + L1(16) SCReLU + skip (AEGISNN5) incremental, SIMD vs scalar parity, symmetry, and save/load round-trip
+    {
+        auto l1_ptr = std::make_unique<nnue::Network>();
+        nnue::Network& l1 = *l1_ptr;
+        l1.num_king_buckets = 8;
+        l1.active_hidden = 256;
+        l1.mirrored = true;
+        l1.pairwise = false;
+        l1.deep_l1 = true;
+        l1.loaded = true;
+        for (int i = 0; i < 8 * nnue::BASE_INPUT_SIZE * 256; ++i) l1.ft_weights[i] = next_i16(60);
+        for (int i = 0; i < 256; ++i) l1.ft_biases[i] = next_i16(40);
+        for (int b = 0; b < nnue::OUTPUT_BUCKETS; ++b) {
+            for (int j = 0; j < nnue::L1_SIZE; ++j) {
+                for (int i = 0; i < 256; ++i) {
+                    l1.l1_weights[b][j][i] = static_cast<int8_t>(next_i16(100));
+                }
+                l1.l1_biases[b][j] = static_cast<int32_t>(next_i16(1000)) * 4;
+                l1.l2_weights[b][j] = next_i16(200);
+            }
+            for (int i = 0; i < 256; ++i) {
+                l1.skip_weights[b][i] = next_i16(120);
+            }
+            l1.out_bias[b] = static_cast<int32_t>(next_i16(2000));
+        }
+
+        // 7a. Incremental + Finny table equivalence on all legal moves
+        bool inc_ok_l1 = true;
+        nnue::AccumulatorStack st_l1;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            st_l1.refresh(b, 0, l1);
+            MoveList legal;
+            generate_legal(b, legal, false);
+            for (int i = 0; i < legal.size(); ++i) {
+                st_l1.push_move(b, legal[i], 0, l1);
+                UndoState u;
+                b.make_move(legal[i], u);
+                if (st_l1.evaluate(b, 1, l1) != nnue::evaluate_direct(b, l1)) inc_ok_l1 = false;
+                b.unmake_move(legal[i], u);
+            }
+        }
+        check(inc_ok_l1, "NNUE: 2-layer AEGISNN5 incremental + Finny matches direct eval");
+
+        // 7b. Exact scalar reference matches SIMD (NEON/AVX2) bit-for-bit
+        bool simd_ok_l1 = true;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            nnue::AccumulatorStack ref_st;
+            ref_st.refresh(b, 0, l1);
+            const nnue::Accumulator& acc = ref_st.at(b, 0, l1);
+            const int bucket = nnue::output_bucket(popcount(b.all_occ()));
+            const int16_t* us = (b.side() == WHITE) ? acc.white : acc.black;
+            const int16_t* th = (b.side() == WHITE) ? acc.black : acc.white;
+            int8_t act[256];
+            for (int i = 0; i < 128; ++i) {
+                int32_t u0 = std::clamp<int32_t>(us[i], 0, nnue::QA);
+                int32_t u1 = std::clamp<int32_t>(us[128 + i], 0, nnue::QA);
+                int32_t t0 = std::clamp<int32_t>(th[i], 0, nnue::QA);
+                int32_t t1 = std::clamp<int32_t>(th[128 + i], 0, nnue::QA);
+                act[i]       = static_cast<int8_t>((u0 * u1) >> 9);
+                act[128 + i] = static_cast<int8_t>((t0 * t1) >> 9);
+            }
+            int64_t l2_sum = 0;
+            for (int j = 0; j < nnue::L1_SIZE; ++j) {
+                int32_t z = l1.l1_biases[bucket][j];
+                for (int i = 0; i < 256; ++i) z += static_cast<int32_t>(act[i]) * l1.l1_weights[bucket][j][i];
+                int32_t h1 = std::clamp<int32_t>(z >> 6, 0, nnue::Q_ACT);
+                l2_sum += static_cast<int64_t>(h1 * h1) * l1.l2_weights[bucket][j];
+            }
+            int64_t skip_sum = 0;
+            for (int i = 0; i < 256; ++i) skip_sum += static_cast<int64_t>(act[i]) * l1.skip_weights[bucket][i];
+            int64_t total = (l2_sum / nnue::Q_ACT) + skip_sum + l1.out_bias[bucket];
+            int64_t out = total * nnue::SCALE / (nnue::Q_ACT * nnue::QB);
+            int ref_ev = static_cast<int>(std::clamp<int64_t>(out, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1));
+            if (ref_ev != nnue::evaluate_direct(b, l1)) simd_ok_l1 = false;
+        }
+        check(simd_ok_l1, "NNUE: 2-layer AEGISNN5 SIMD inference matches scalar reference bit-for-bit");
+
+        // 7c. Perspective symmetry on vertically mirrored position
+        Board w_pos, b_pos;
+        w_pos.set_fen("r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4");
+        b_pos.set_fen("rnbqk2r/pppp1ppp/5n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQK2R b KQkq - 4 4");
+        check(nnue::evaluate_direct(w_pos, l1) == nnue::evaluate_direct(b_pos, l1),
+              "NNUE: 2-layer AEGISNN5 perspective symmetry on vertically mirrored position");
+
+        // 7d. Binary AEGISNN5 save/load round-trip
+        const std::string tmp_path = temp_file("aegis_test_nn5.nnue");
+        bool saved = nnue::save_network(tmp_path, l1);
+        bool loaded = saved && nnue::load_network(tmp_path);
+        const auto& g = nnue::global_network();
+        bool rt_ok = loaded && g.deep_l1 && !g.pairwise && g.num_king_buckets == 8 && g.active_hidden == 256;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            if (nnue::evaluate_direct(b, l1) != nnue::evaluate_direct(b)) rt_ok = false;
+        }
+        std::remove(tmp_path.c_str());
+        check(rt_ok, "NNUE: Binary AEGISNN5 save/load round-trip matches exact eval");
+    }
 }
 
 void test_book() {

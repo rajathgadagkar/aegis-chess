@@ -15,8 +15,10 @@ constexpr int BASE_INPUT_SIZE = 768; // 2 perspectives * 6 piece types * 64 squa
 constexpr int INPUT_SIZE      = KING_BUCKETS * BASE_INPUT_SIZE; // 12288 max king-bucketed features
 constexpr int HIDDEN_SIZE     = 512; // L1 size per perspective
 constexpr int OUTPUT_BUCKETS  = 8;   // Material-phase output heads by piece count
+constexpr int L1_SIZE         = 16;  // Hidden layer width for 2-layer AEGISNN5 networks
 constexpr int QA              = 255; // Feature transformer quantization
-constexpr int QB              = 64;  // Output layer quantization
+constexpr int QB              = 64;  // Output / hidden layer weight quantization
+constexpr int Q_ACT           = 127; // Pairwise & L1 activation quantization ((255*255)>>9 = 127)
 constexpr int SCALE           = 400; // Centipawn output scale
 
 // Map total piece count (2..32) to output bucket (0..OUTPUT_BUCKETS-1).
@@ -97,10 +99,16 @@ struct alignas(64) Network {
     int16_t ft_biases[HIDDEN_SIZE]{};
     int16_t out_weights[OUTPUT_BUCKETS][2 * HIDDEN_SIZE]{};
     int32_t out_bias[OUTPUT_BUCKETS]{};
-    int active_hidden = HIDDEN_SIZE; // Compacted active L1 width (multiple of 32, <= HIDDEN_SIZE)
+    // 2-layer AEGISNN5 head: (H pairwise activations) -> L1_SIZE (16) SCReLU -> 1 + direct skip
+    alignas(64) int8_t  l1_weights[OUTPUT_BUCKETS][L1_SIZE][HIDDEN_SIZE]{};
+    alignas(64) int32_t l1_biases[OUTPUT_BUCKETS][L1_SIZE]{};
+    alignas(64) int16_t l2_weights[OUTPUT_BUCKETS][L1_SIZE]{};
+    alignas(64) int16_t skip_weights[OUTPUT_BUCKETS][HIDDEN_SIZE]{};
+    int active_hidden = HIDDEN_SIZE; // Compacted active L0 width (multiple of 32, <= HIDDEN_SIZE)
     uint8_t num_king_buckets = 8;    // Active king buckets (4, 8, or 16)
-    bool mirrored = true;            // true for AEGISNN3/4 (horizontally mirrored), false for legacy AEGISNN1/2
+    bool mirrored = true;            // true for AEGISNN3/4/5 (horizontally mirrored), false for legacy AEGISNN1/2
     bool pairwise = false;           // true for AEGISNN4 pairwise (u0 * u1) single-layer output
+    bool deep_l1 = false;            // true for AEGISNN5 2-layer pairwise + L1(16) SCReLU + skip
     bool fast_screlu_safe = false;   // true when max |out_weights| <= 127 (exact int16->int32 NEON fast path)
     bool loaded = false;
 };
