@@ -1047,7 +1047,8 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                 if (alpha >= beta) {
                     ++w.cutoff_cnt[ply];
                     int h_depth = depth + (static_ev <= orig_alpha ? 1 : 0) + (best_score > beta + 100 ? 1 : 0);
-                    int bonus = std::min(h_depth * h_depth * params::HistBonusMult, 2048);
+                    int bonus = std::clamp(180 * h_depth - 120, 32, 2048);
+                    int malus = std::clamp(140 * h_depth - 90, 24, 1600);
                     if (is_quiet) {
                         if (w.killers[ply][0] != m) {
                             w.killers[ply][1] = w.killers[ply][0];
@@ -1060,19 +1061,19 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                         ensure_threats();
                         update_quiet_histories(w, board, m, ply, bonus, opp_all_att);
                         for (int q = 0; q < quiet_count; ++q) {
-                            update_quiet_histories(w, board, quiet_tried[q], ply, -bonus, opp_all_att);
+                            update_quiet_histories(w, board, quiet_tried[q], ply, -malus, opp_all_att);
                         }
                     } else if (m.is_capture()) {
                         update_cap_history(w, board, m, bonus);
                         if (quiet_count > 0) {
                             ensure_threats();
                             for (int q = 0; q < quiet_count; ++q) {
-                                update_quiet_histories(w, board, quiet_tried[q], ply, -bonus / 2, opp_all_att);
+                                update_quiet_histories(w, board, quiet_tried[q], ply, -malus / 2, opp_all_att);
                             }
                         }
                     }
                     for (int c = 0; c < cap_count; ++c) {
-                        update_cap_history(w, board, cap_tried[c], -bonus);
+                        update_cap_history(w, board, cap_tried[c], -malus);
                     }
                     break;
                 }
