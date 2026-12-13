@@ -2,7 +2,7 @@
 
 **AegisChess** is a high-performance, zero-dependency UCI chess engine written from scratch in modern C++17, paired with a browser-based **Play & Analysis Studio** hosted on GitHub Pages. Built around clean systems engineering and strict empirical validation, every search heuristic, evaluation term, and neural network generation is verified head-to-head against its predecessor before merging.
 
-## Highlights (`v4.4.0`)
+## Highlights (`v4.4.1`)
 
 - **Zero External Dependencies**: Pure C++17 engine, C++17 NNUE/Texel trainers, vanilla JS Web Studio, and Python testing scripts — compiles with `0` warnings under `-Wall -Wextra -Wpedantic`.
 - **Calibrated Strength**: **~3111 Elo** on the Stockfish 19 `UCI_LimitStrength` scale (`+43 =45 -12`, `65.5%`, `+111.4 ± 51.2 Elo`, `100.0%` LOS over 100 games vs. Stockfish 19 `UCI_Elo=3000` at `100ms/move`, `OwnBook=false`).
@@ -169,10 +169,11 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v4.2.0` | **Fused Single-Pass NEON Finny Refresh & Castling**, Deferred Threat Bitboards past TT Cutoffs, **NMP Mate-Threat Detection**, `opp_worsening` RFP/LMR, Decisive-Cutoff History Bonus | `4,353,766` (40p d12, `4.33M nps` PGO, `1,005 ms`) | **+22.0 ± 28.7 Elo** (`300g`: `+89 =141 -70`, `93.5%` LOS) · **~2864 Elo** vs SF19 `2850` (`+36 =32 -32`) |
 | `v4.3.0` | **NNUE Gen 9 (`networks/aegis-v9.nnue`, `3.0 MB`)**: **8-Bucket `(8x768 -> 256)x2 -> 8` Pairwise (`AEGISNN4`)** trained on GPU (`tools/train_nnue_gpu.py`) across `15.80M` SF19 self-play + `25M` quiet-filtered, strided Lichess CC0 Stockfish evaluations | `4,936,333` (40p d12, `4.09M nps` PGO, `1,208 ms`) | **~+225 Elo** over `v4.2.0` (`+214.8` 128pw vs v8 + `+10.4` 256pw vs 128pw) · **~3111 Elo** vs SF19 `3000` (`+43 =45 -12`, `65.5%`, `100.0%` LOS) |
 | `v4.4.0` | **Multi-PV (`MultiPV` `1–256`)**, **AVX2 Pairwise SIMD** (`AEGISNN4`), **Windows MSVC + 7-Target Multi-OS GitHub Releases**, Multi-PV WASM & Analysis Studio UI (1–3 ranked clickable lines + layered board arrows) | `4,936,333` (40p d12, `4.09M nps` PGO) | 61/61 unit tests, zero overhead at `MultiPV=1` |
+| `v4.4.1` | **One-Click Full-Game Review** in Web Studio: background WASM + NNUE v9 ply-by-ply sweep, live progress bar, `★` Best Move & blunder badges, color-coded eval graph error markers, and `< Err` / `Err >` mistake navigation | `4,936,333` (40p d12, `4.09M nps` PGO) | 61/61 unit tests, synced Studio & Release |
 
-## Web Playground & Analysis Studio (`v4.4.0`)
+## Web Playground & Analysis Studio (`v4.4.1`)
 
-The `docs/` directory hosts a zero-dependency GitHub Pages chess studio powered directly by the real C++17 **AegisChess `v4.4.0` + `aegis-v9.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128`, ~1.5–2.0M nps in-browser, with automatic JS fallback):
+The `docs/` directory hosts a zero-dependency GitHub Pages chess studio powered directly by the real C++17 **AegisChess `v4.4.1` + `aegis-v9.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128`, ~1.5–2.0M nps in-browser, with automatic JS fallback):
 - **Real C++17 WASM + NNUE Engine**: Runs `docs/aegis-wasm.wasm` (`250 KB`) + `docs/aegis-v9.nnue` (`3.0 MB`) inside a dedicated Web Worker with 32 MB TT, real-time Multi-PV streaming, warm-worker analysis cancellation, 46-line opening book, and exact KPK/KBPK tablebases.
 - **Categorized & Custom Time Controls**: UltraBullet (`0.5+0`), Bullet (`1+0`, `1+1`, `2+1`), Blitz (`3+0`, `3+2`, `5+0`, `5+3`), Rapid (`10+0`, `10+5`, `15+10`), Classical (`30+0`, `30+20`), persistent Custom Time Controls (`Minutes` + `Increment`), tenths-of-a-second precision under 10s, and Pause / Resume (`Space`).
 - **Live Accuracy, Multi-PV & Full-Game Review**: One-click **Review Game** analyzes every ply in the background with WASM + NNUE v9, populating White / Black Accuracy %, move badges (`★`, `?!`, `?`, `??`), color-coded error markers on the clickable SVG eval graph, and **`< Err` / `Err >`** quick-jump navigation into **Multi-PV (`1` / `2` / `3` Lines)** with clickable ranked SAN variations and layered board arrows, plus continuous depth-64 Infinite Analysis with persistent TT, Auto-Replay, live `Enforce 50-Move Rule` toggle, `.pgn` export, and Keyboard Shortcuts (`?`).
@@ -183,7 +184,7 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio powered 
 - [x] `v1.0.0`–`v2.9.0`: Magic Bitboards, Lazy SMP, Syzygy 5-Piece WDL/DTZ, KPK Bitbase, 889-Position Book, Texel Tuner, SIMD NNUE Foundation, Singular Extensions, ProbCut, 6-Ply ContHist, 5-Stage MovePicker, Lazy Accumulators
 - [x] `v3.0.0`–`v3.4.1`: King-Bucketed `(4x768 -> 512)x2 -> 8` SCReLU NNUE, Finny Tables, `fastchess` SPRT, 22-Param SPSA Tuner, Stockfish 19 Teacher Distillation (`aegis-v5.nnue`, `aegis-v6.nnue`), 4x-Unrolled NEON SIMD
 - [x] `v3.5.0`–`v3.9.0`: Minor/Major CorrHist, Full-Piece Threat Bitboards, 8-Bucket NNUE Architecture, 6-Way 10-Byte TT, Dedicated Check-Evasion Gen, Lossless Dead-Neuron Compaction, PGO (`4.31M nps`), LMR-Depth Pruning, Quiescence TT Refinement
-- [x] `v4.0.0`–`v4.4.0`: Full 8-bucket Gen 7/8 SCReLU & Gen 9 (`networks/aegis-v9.nnue`, `3.0 MB`) `(8x768 -> 256)x2 -> 8` Pairwise `AEGISNN4` GPU-trained NNUE (`~3111` calibrated Elo vs Stockfish 19), AVX2 Pairwise SIMD, Multi-PV (`1–256`) engine & Web Studio UI, and 7-target multi-OS Releases
+- [x] `v4.0.0`–`v4.4.1`: Full 8-bucket Gen 7/8 SCReLU & Gen 9 (`networks/aegis-v9.nnue`, `3.0 MB`) `(8x768 -> 256)x2 -> 8` Pairwise `AEGISNN4` GPU-trained NNUE (`~3111` calibrated Elo vs Stockfish 19), AVX2 Pairwise SIMD, Multi-PV (`1–256`), Web Studio Full-Game Review, and 7-target multi-OS Releases
 - [ ] Wider Pairwise NNUE Gen 10 (`512` hidden / `16` king buckets on `50M+` quiet positions)
 - [ ] 6-piece Syzygy WDL/DTZ disk probing & full Polyglot Zobrist book compatibility
 

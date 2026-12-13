@@ -326,7 +326,7 @@
 
   let worker = null;
   function spawnWorker() {
-    const w = new Worker("./engine-worker.js?v=4.4.0");
+    const w = new Worker("./engine-worker.js?v=4.4.1");
     w.onmessage = handleWorkerMessage;
     return w;
   }
@@ -1487,7 +1487,7 @@
           engineBadge.textContent = `v${msg.version} WASM`;
           engineBadge.title = `AegisChess v${msg.version} C++17 WebAssembly`;
         } else {
-          engineBadge.textContent = "v4.4.0 Studio (JS)";
+          engineBadge.textContent = "v4.4.1 Studio (JS)";
           engineBadge.title = "JavaScript fallback engine";
         }
       }
