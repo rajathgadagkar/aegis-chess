@@ -4,9 +4,12 @@
 #include "types.hpp"
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace chess {
 namespace tb {
+
+constexpr int MAX_PIECES = 7;
 
 enum WDL : int8_t {
     WDL_NONE         = -3,
@@ -19,12 +22,21 @@ enum WDL : int8_t {
 
 constexpr int SCORE_TB_WIN = 20000;
 
-// Initialize the built-in exact retrograde-analyzed KPK bitbase (< 5 ms).
+struct RootMove {
+    Move move{};
+    WDL wdl = WDL_NONE;
+    int dtz = -1;
+    int rank = 0;
+    int score = 0;
+};
+
+// Initialize the built-in exact retrograde-analyzed KPK bitbase (< 5 ms)
+// and Syzygy combinatorial lookup tables (3..7 pieces).
 void init();
 bool is_initialized();
 
 // Configure optional external Syzygy tablebase directory (supports ':' or ';' separated paths).
-// Scans and indexes 3/4/5-piece .rtbw (WDL) and .rtbz (DTZ) files.
+// Scans and indexes 3..7-piece .rtbw (WDL) and .rtbz (DTZ) files using memory-mapped I/O.
 bool set_path(const std::string& path);
 const std::string& path();
 int loaded_tables();
@@ -32,13 +44,17 @@ int max_pieces();
 void set_rule50(bool enable);
 bool rule50();
 
-// Probe exact WDL (built-in 2/3/4-piece + disk 3/4/5-piece Syzygy .rtbw).
+// Probe exact WDL (built-in 2/3/4-piece + disk 3..7-piece Syzygy .rtbw).
 // Returns WDL from side-to-move's perspective, or WDL_NONE if not covered.
 WDL probe_wdl(const Board& board);
 
-// Probe exact DTZ (distance-to-zeroing in plies) from disk .rtbz tables.
+// Probe exact DTZ (distance-to-zeroing in plies, >= 0) from disk .rtbz tables.
 // Sets *out_wdl if non-null. Returns -1 if not available.
 int probe_dtz(const Board& board, WDL* out_wdl = nullptr);
+
+// Rank all legal root moves using DTZ (when available) or WDL-only fallback.
+// Populates out_moves sorted descending by rank; sets has_dtz if DTZ/KPK was used.
+bool rank_root_moves(const Board& board, std::vector<RootMove>& out_moves, bool& has_dtz);
 
 // Root DTZ move selection (uses disk .rtbz/.rtbw when available, or built-in KPK).
 // Respects 50-move rule and picks optimal WDL + minimal DTZ move.
@@ -53,7 +69,10 @@ bool probe_kpk_white(Color stm, int wk, int bk, int psq);
 // or SCORE_NONE if the position is not in the tablebase.
 int probe_score(const Board& board, int ply);
 
-// Helper for unit tests: compute canonical Syzygy table name (e.g. "KQvK", "KRvKP").
+// Fast RAM-only built-in TB probe (2/3/4-piece KPK & theoretical draws) for quiescence.
+int probe_builtin_score(const Board& board, int ply);
+
+// Helper for unit tests: compute canonical Syzygy table name (e.g. "KQvK", "KRvKP", "KQRBvKR").
 std::string canonical_table_name(const Board& board, bool* out_mirror = nullptr);
 
 } // namespace tb

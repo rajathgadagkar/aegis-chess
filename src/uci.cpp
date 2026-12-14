@@ -185,10 +185,13 @@ void UCIEngine::handle_setoption(const std::string& args) {
         tb::set_path(value == "<empty>" ? "" : value);
         if (!tb::path().empty()) {
             std::cout << "info string Tablebase path set: " << tb::path()
-                      << " (" << tb::loaded_tables() << " external tables + built-in KPK bitbase)" << std::endl;
+                      << " (" << tb::loaded_tables() << " external files, up to "
+                      << tb::max_pieces() << "-piece + built-in KPK bitbase)" << std::endl;
         }
     } else if (name == "SyzygyProbeDepth" && !value.empty()) {
         searcher_.set_tb_probe_depth(std::clamp(std::stoi(value), 1, 64));
+    } else if (name == "SyzygyProbeLimit" && !value.empty()) {
+        searcher_.set_tb_probe_limit(std::clamp(std::stoi(value), 0, 7));
     } else if (name == "FiftyMoveRule" && !value.empty()) {
         bool en = (value == "true" || value == "True" || value == "1");
         searcher_.set_fifty_move_rule(en);
@@ -293,6 +296,7 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name BookFile type string default <empty>\n"
                   << "option name SyzygyPath type string default <empty>\n"
                   << "option name SyzygyProbeDepth type spin default 1 min 1 max 64\n"
+                  << "option name SyzygyProbeLimit type spin default 7 min 0 max 7\n"
                   << "option name FiftyMoveRule type check default true\n"
                   << "option name MoveOverhead type spin default 25 min 0 max 5000\n";
 #ifdef AEGIS_TUNE
@@ -323,7 +327,14 @@ void UCIEngine::handle_command(const std::string& line) {
         }
         tb::WDL wdl = tb::probe_wdl(board_);
         if (wdl != tb::WDL_NONE) {
-            std::cout << " | TB: " << (wdl == tb::WDL_WIN ? "WIN" : (wdl == tb::WDL_LOSS ? "LOSS" : "DRAW"));
+            const char* wdl_str = "DRAW";
+            if (wdl == tb::WDL_WIN) wdl_str = "WIN";
+            else if (wdl == tb::WDL_CURSED_WIN) wdl_str = "CURSED WIN";
+            else if (wdl == tb::WDL_BLESSED_LOSS) wdl_str = "BLESSED LOSS";
+            else if (wdl == tb::WDL_LOSS) wdl_str = "LOSS";
+            std::cout << " | TB: " << wdl_str;
+            int dtz = tb::probe_dtz(board_);
+            if (dtz >= 0) std::cout << " (DTZ " << dtz << ")";
         }
         std::cout << "\n";
     } else if (cmd == "bench") {

@@ -93,6 +93,14 @@ uint64_t Searcher::total_nodes() const {
     return sum;
 }
 
+uint64_t Searcher::total_tb_hits() const {
+    uint64_t sum = 0;
+    for (const auto& w : workers_) {
+        sum += w->tb_hits.load(std::memory_order_relaxed);
+    }
+    return sum;
+}
+
 int64_t Searcher::elapsed_ms() const {
     auto now = std::chrono::steady_clock::now();
     return std::chrono::duration_cast<std::chrono::milliseconds>(now - start_time_).count();
@@ -247,6 +255,7 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
     uint64_t ln = ++w.local_nodes;
     if ((ln & 1023) == 0) {
         w.nodes.store(ln, std::memory_order_relaxed);
+        w.tb_hits.store(w.local_tb_hits, std::memory_order_relaxed);
         check_time(w);
     }
     if (stop_.load(std::memory_order_relaxed)) return 0;
@@ -257,9 +266,12 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
 
     if (ply >= MAX_PLY - 1) return eval_node(w, board, ply);
 
-    if (popcount(board.all_occ()) <= tb::max_pieces()) {
-        int tb_sc = tb::probe_score(board, ply);
-        if (tb_sc != SCORE_NONE) return tb_sc;
+    if (tb_probe_limit_ > 0 && popcount(board.all_occ()) <= std::min(tb_probe_limit_, 4)) {
+        int tb_sc = tb::probe_builtin_score(board, ply);
+        if (tb_sc != SCORE_NONE) {
+            ++w.local_tb_hits;
+            return tb_sc;
+        }
     }
 
     int orig_alpha = alpha;
@@ -405,6 +417,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     uint64_t ln = ++w.local_nodes;
     if ((ln & 1023) == 0) {
         w.nodes.store(ln, std::memory_order_relaxed);
+        w.tb_hits.store(w.local_tb_hits, std::memory_order_relaxed);
         check_time(w);
     }
     if (stop_.load(std::memory_order_relaxed)) return 0;
@@ -412,9 +425,16 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     bool is_root = (ply == 0);
     bool is_pv = (beta - alpha > 1);
     Move excluded = w.excluded_move[ply];
-    bool has_root_excl = is_root && !w.root_excluded.empty();
+    bool has_root_excl = is_root && (!w.root_excluded.empty() || !w.root_allowed.empty());
     auto is_root_excl = [&](Move mv) -> bool {
         if (!has_root_excl) return false;
+        if (!w.root_allowed.empty()) {
+            bool ok = false;
+            for (Move am : w.root_allowed) {
+                if (am == mv) { ok = true; break; }
+            }
+            if (!ok) return true;
+        }
         for (Move em : w.root_excluded) {
             if (em == mv) return true;
         }
@@ -425,9 +445,11 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         if (board.is_repetition() || (fifty_move_rule_ && board.is_fifty_move_draw()) || board.is_insufficient_material()) {
             return 0;
         }
-        if (depth >= tb_probe_depth_ && popcount(board.all_occ()) <= tb::max_pieces()) {
+        int tb_limit = std::min(tb_probe_limit_, tb::max_pieces());
+        if (tb_limit > 0 && depth >= tb_probe_depth_ && board.castling() == NO_CASTLING && popcount(board.all_occ()) <= tb_limit) {
             int tb_sc = tb::probe_score(board, ply);
             if (tb_sc != SCORE_NONE) {
+                ++w.local_tb_hits;
                 tt_.store(board.hash(), depth, tb_sc, TT_EXACT, Move{}, ply);
                 return tb_sc;
             }
@@ -1134,7 +1156,10 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
     }
     w.local_nodes = 0;
     w.nodes.store(0, std::memory_order_relaxed);
+    w.local_tb_hits = 0;
+    w.tb_hits.store(0, std::memory_order_relaxed);
     w.root_excluded.clear();
+    w.root_allowed = tb_root_filter_;
     std::fill_n(&w.killers[0][0], MAX_PLY * 2, Move{});
     std::fill_n(w.prev_move, MAX_PLY, Move{});
     std::fill_n(w.excluded_move, MAX_PLY, Move{});
@@ -1151,10 +1176,11 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
     MoveList root_legal;
     generate_legal(board, root_legal, false);
     if (root_legal.empty()) return result;
-    result.best_move = root_legal[0];
+    result.best_move = !w.root_allowed.empty() ? w.root_allowed[0] : root_legal[0];
 
     int max_d = std::clamp(limits.max_depth, 1, MAX_PLY - 1);
-    int mpv = is_main ? std::min<int>(multipv_, root_legal.size()) : 1;
+    int allowed_cnt = !w.root_allowed.empty() ? static_cast<int>(w.root_allowed.size()) : root_legal.size();
+    int mpv = is_main ? std::min<int>(multipv_, allowed_cnt) : 1;
     bool root_in_chk = board.in_check();
     int prev_score = 0;
     std::vector<int> prev_scores;
@@ -1163,6 +1189,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
 
     auto emit_uci_line = [&](int d, int pv_rank, int sc, const std::vector<Move>& pv_moves) {
         uint64_t nodes_all = total_nodes();
+        uint64_t tbhits_all = total_tb_hits();
         int64_t ms = std::max<int64_t>(1, elapsed_ms());
         uint64_t nps = (nodes_all * 1000ULL) / static_cast<uint64_t>(ms);
         std::cout << "info depth " << d;
@@ -1182,6 +1209,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
         std::cout << " nodes " << nodes_all
                   << " nps " << nps
                   << " hashfull " << tt_.hashfull_permille()
+                  << " tbhits " << tbhits_all
                   << " time " << elapsed_ms()
                   << " pv";
         for (Move pm : pv_moves) {
@@ -1247,6 +1275,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
             result.multipv_lines.push_back({result.best_move, score, result.pv});
 
             w.nodes.store(w.local_nodes, std::memory_order_relaxed);
+            w.tb_hits.store(w.local_tb_hits, std::memory_order_relaxed);
             if (is_main && !limits.silent) {
                 emit_uci_line(search_depth, 1, score, result.pv);
             }
@@ -1337,6 +1366,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
             result.multipv_lines = depth_lines;
 
             w.nodes.store(w.local_nodes, std::memory_order_relaxed);
+            w.tb_hits.store(w.local_tb_hits, std::memory_order_relaxed);
             if (is_main && !limits.silent) {
                 for (size_t i = 0; i < result.multipv_lines.size(); ++i) {
                     emit_uci_line(search_depth, static_cast<int>(i + 1),
@@ -1387,6 +1417,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
     }
 
     w.nodes.store(w.local_nodes, std::memory_order_relaxed);
+    w.tb_hits.store(w.local_tb_hits, std::memory_order_relaxed);
     return result;
 }
 
@@ -1395,25 +1426,41 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
     stop_.store(false, std::memory_order_relaxed);
     max_nodes_ = limits.max_nodes;
     start_time_ = std::chrono::steady_clock::now();
+    tb_root_filter_.clear();
 
-    // Root DTZ tablebase probe (instant optimal move when in 3/4/5-piece Syzygy or KPK)
-    if (!limits.infinite && multipv_ == 1 && popcount(board.all_occ()) <= tb::max_pieces()) {
-        Move tb_move{};
-        int tb_score = 0;
-        if (tb::probe_root_dtz(board, tb_move, tb_score) && !tb_move.is_null()) {
-            SearchResult tb_res;
-            tb_res.best_move = tb_move;
-            tb_res.score = tb_score;
-            tb_res.depth = 1;
-            tb_res.nodes = 1;
-            tb_res.elapsed_ms = 0;
-            tb_res.pv.push_back(tb_move);
-            if (!limits.silent) {
-                std::cout << "info depth 1 score cp " << tb_score
-                          << " nodes 1 nps 1000 hashfull " << tt_.hashfull_permille()
-                          << " time 0 pv " << tb_move.to_uci() << std::endl;
+    // Root tablebase probing: instant DTZ move for single-PV timed search,
+    // or WDL-optimal root move filtering for MultiPV, infinite analysis, and WDL-only sets.
+    int tb_limit = std::min(tb_probe_limit_, tb::max_pieces());
+    if (tb_limit > 0 && board.castling() == NO_CASTLING && popcount(board.all_occ()) <= tb_limit) {
+        std::vector<tb::RootMove> ranked;
+        bool has_dtz = false;
+        if (tb::rank_root_moves(board, ranked, has_dtz) && !ranked.empty()) {
+            if (!limits.infinite && multipv_ == 1 && has_dtz) {
+                SearchResult tb_res;
+                tb_res.best_move = ranked[0].move;
+                tb_res.score = ranked[0].score;
+                tb_res.depth = 1;
+                tb_res.nodes = 1;
+                tb_res.tb_hits = 1;
+                tb_res.elapsed_ms = 0;
+                tb_res.pv.push_back(ranked[0].move);
+                tb_res.multipv_lines.push_back({ranked[0].move, ranked[0].score, tb_res.pv});
+                if (!limits.silent) {
+                    std::cout << "info depth 1 score cp " << tb_res.score
+                              << " nodes 1 nps 1000 hashfull " << tt_.hashfull_permille()
+                              << " tbhits 1 time 0 pv " << tb_res.best_move.to_uci() << std::endl;
+                }
+                return tb_res;
             }
-            return tb_res;
+            // Filter root moves to the optimal WDL class whenever enough optimal moves exist for MultiPV
+            tb::WDL best_wdl = ranked[0].wdl;
+            std::vector<Move> optimal;
+            for (const auto& rm : ranked) {
+                if (rm.wdl == best_wdl) optimal.push_back(rm.move);
+            }
+            if (static_cast<int>(optimal.size()) >= multipv_) {
+                tb_root_filter_ = std::move(optimal);
+            }
         }
     }
 
@@ -1498,6 +1545,7 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
 
     SearchResult result = std::move(results[best_idx]);
     result.nodes = total_nodes();
+    result.tb_hits = total_tb_hits();
     result.elapsed_ms = elapsed_ms();
     return result;
 }

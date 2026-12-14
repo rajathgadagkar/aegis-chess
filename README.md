@@ -2,14 +2,14 @@
 
 **AegisChess** is a high-performance, zero-dependency UCI chess engine written from scratch in modern C++17, paired with a browser-based **Play & Analysis Studio** hosted on GitHub Pages. Built around clean systems engineering and strict empirical validation, every search heuristic, evaluation term, and neural network generation is verified head-to-head against its predecessor before merging.
 
-## Highlights (`v4.6.0`)
+## Highlights (`v4.7.0`)
 
 - **Zero External Dependencies**: Pure C++17 engine, C++17 NNUE/Texel trainers, vanilla JS Web Studio, and Python testing scripts — compiles with `0` warnings under `-Wall -Wextra -Wpedantic`.
 - **Calibrated Strength**: **~3195 Elo** on the Stockfish 19 `UCI_LimitStrength` scale (`+32 =37 -31`, `50.5%`, `+3.5 ± 54.5 Elo`, `55.0%` LOS over 100 games vs. Stockfish 19 `UCI_Elo=3190` [SF19 max cap] at `50ms/move`, `OwnBook=false`; **+61.4 ± 25.1 Elo** over `v4.5.0` across 400 games, `100.0%` LOS).
 - **Throughput**: `4.09M nps` single-threaded PGO on Apple Silicon (`4,936,333` nodes on 40-pos depth-12 `bench` in `1,208 ms`) and `16.6M nps` across 4 Lazy SMP threads.
 - **Dual Evaluation Backends**: SIMD-accelerated (**ARM NEON / x86 AVX2**) horizontally-mirrored king-bucketed **`(8x768 -> 256)x2 -> 8` Pairwise NNUE** (`AEGISNN4`, `3.0 MB`, Finny tables, backward-compatible `AEGISNN3`/`AEGISNN2`/`AEGISNN1` loader) with automatic fallback to a Texel-tuned tapered Handcrafted Evaluation (HCE).
 - **Modern Search**: Lazy SMP with score+depth thread voting, 6-way 10-byte cache-line-packed TT, TT-first deferred move generation, dedicated check-evasion generator, Singular Extensions / Multi-Cut, ProbCut, LMR-depth pruning, 6-ply continuation history, pawn-structure & threat-indexed quiet history, and 5-table correction history (Pawn, Minor, Major, Non-Pawn, Continuation).
-- **Complete Endgame & Opening Support**: Built-in 889-position engine opening book (+ external `AEGISBK1` binary / text books), 3/4/5-piece Syzygy WDL/DTZ disk probing, and an exact retrograde-analyzed KPK bitbase + KBPK/4-piece draws.
+- **Complete Endgame & Opening Support**: Built-in 889-position engine opening book (+ external `AEGISBK1` binary / text books), **full 3..7-piece Syzygy WDL/DTZ** cross-platform memory-mapped (`mmap` / `MapViewOfFile`) probing with lock-free per-table lazy init, `SyzygyProbeLimit`, `tbhits`, and Multi-PV/infinite root TB filtering, plus an exact retrograde-analyzed KPK bitbase + KBPK/4-piece draws.
 
 ## Quick Start
 
@@ -70,7 +70,7 @@ AegisChess works out of the box with **En Croissant**, **CuteChess**, **BanksiaG
 
 ### Opening Books & Endgame Tablebases
 - **Opening Books**: Built-in Zobrist-keyed 889-position repertoire (`92` deep 16-ply lines) plus external `BookFile` support for sorted 16-byte `AEGISBK1` binary books, plain-text UCI files, and `scripts/pgn_to_book.py`.
-- **Tablebases**: Zero-dependency C++17 **3/4/5-piece Syzygy `.rtbw` / `.rtbz`** disk reader (canonical Huffman + Re-Pair decompression, in-search WDL probing, 50-move-aware root DTZ) plus a built-in retrograde-analyzed exact **KPK bitbase** (`196,608` states) and **KBPK / 4-piece theoretical draws**.
+- **Tablebases**: Zero-dependency C++17 **full 3..7-piece Syzygy `.rtbw` / `.rtbz`** reader with cross-platform memory-mapped I/O (`mmap`+`MADV_RANDOM` on POSIX, `CreateFileMapping`/`MapViewOfFile` on Windows), lock-free per-table lazy loading, `enc_type` 0 & 2 indexing, 8-bit & 16-bit wide DTZ maps, `SyzygyProbeLimit`, UCI `tbhits` reporting, and WDL-optimal root filtering for Multi-PV & infinite analysis — plus a built-in retrograde-analyzed exact **KPK bitbase** (`196,608` states) and **KBPK / 4-piece theoretical draws**.
 
 ## UCI Options
 
@@ -84,8 +84,9 @@ AegisChess works out of the box with **En Croissant**, **CuteChess**, **BanksiaG
 | `OwnBook` | `check` | `true` | `true / false` | Use opening book (external `BookFile` if loaded, else built-in book) |
 | `BookBestMove` | `check` | `false` | `true / false` | Always play the highest-weight book move |
 | `BookFile` | `string` | `<empty>` | file path | Path to an external `AEGISBK1` binary `.bin` or plain-text UCI repertoire file |
-| `SyzygyPath` | `string` | `<empty>` | directory | Directory containing Syzygy `.rtbw`/`.rtbz` tablebases (KPK bitbase is always active) |
+| `SyzygyPath` | `string` | `<empty>` | directory | Directory (or `:`/`;`-separated list) containing 3..7-piece Syzygy `.rtbw`/`.rtbz` tablebases (KPK bitbase is always active) |
 | `SyzygyProbeDepth` | `spin` | `1` | `1 - 64` | Minimum remaining search depth to probe endgame tablebases |
+| `SyzygyProbeLimit` | `spin` | `7` | `0 - 7` | Maximum piece count to probe Syzygy tablebases in search (`0` disables in-search TB probing) |
 | `FiftyMoveRule` | `check` | `true` | `true / false` | Enforce the 50-move rule in search, eval dampening, and Syzygy TB (`false` outputs pure theoretical eval) |
 | `MoveOverhead` | `spin` | `25` | `0 - 5000` | Time management safety buffer in milliseconds |
 
@@ -172,11 +173,12 @@ Every major search and evaluation milestone is tracked against its immediate pre
 | `v4.4.1` | **One-Click Full-Game Review** in Web Studio: background WASM + NNUE v9 ply-by-ply sweep, live progress bar, `★` Best Move & blunder badges, color-coded eval graph error markers, and `< Err` / `Err >` mistake navigation | `4,936,333` (40p d12, `4.09M nps` PGO) | 61/61 unit tests, synced Studio & Release |
 | `v4.5.0` | **Material-Phase Eval Scaling**, **Linear History Bonus & Separate Malus**, 2-layer `AEGISNN5` architecture support (NEON/AVX2), and Windows MSVC 1MB stack fix (`65/65` tests) | `5,381,582` (40p d12, `3.79M nps`) | **+27.0 ± 22.1 Elo** (`400g`: `+100 =231 -69`, `99.2%` LOS) · **~3160 Elo** vs SF19 `3100` (`+37 =43 -20`, `99.0%` LOS) |
 | `v4.6.0` | **NNUE Gen 10 (`networks/aegis-v10.nnue`, `3.0 MB`)**: **8-Bucket `(8x768 -> 256)x2 -> 8` Pairwise (`AEGISNN4`)** trained on **`95.80M` quiet positions** (`15.80M` SF19 self-play + `80M` depth-16+ Lichess CC0 evaluations, 15 epochs, val MSE `0.006003`, `0%` size/speed overhead) | `5,508,886` (40p d12, `3.76M nps`) | **+61.4 ± 25.1 Elo** (`400g`: `+143 =184 -73`, `58.8%`, `100.0%` LOS) · **~3195 Elo** vs SF19 `3190` (`+32 =37 -31`, `50.5%`) |
+| `v4.7.0` | **Full 3..7-Piece Syzygy WDL/DTZ Tablebases**: cross-platform memory-mapped I/O (`mmap`+`MADV_RANDOM` / Win32 `MapViewOfFile`), lock-free per-table lazy init, `enc_type` 0 & 2, 8/16-bit wide DTZ maps, `SyzygyProbeLimit` (`0–7`), UCI `tbhits`, Multi-PV/infinite WDL-optimal root filtering (`71/71` tests) | `5,508,886` (40p d12, `3.48M nps`) | **0.0 ± 28.2 Elo** regression check (`200g` `OwnBook=false`: `+34 =132 -34`, `50.0%`), bit-for-bit identical bench |
 
-## Web Playground & Analysis Studio (`v4.6.0`)
+## Web Playground & Analysis Studio (`v4.7.0`)
 
-The `docs/` directory hosts a zero-dependency GitHub Pages chess studio powered directly by the real C++17 **AegisChess `v4.6.0` + `aegis-v10.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128`, ~1.5–2.0M nps in-browser, with automatic JS fallback):
-- **Real C++17 WASM + NNUE Engine**: Runs `docs/aegis-wasm.wasm` (`250 KB`) + `docs/aegis-v10.nnue` (`3.0 MB`) inside a dedicated Web Worker with 32 MB TT, real-time Multi-PV streaming, warm-worker analysis cancellation, 46-line opening book, and exact KPK/KBPK tablebases.
+The `docs/` directory hosts a zero-dependency GitHub Pages chess studio powered directly by the real C++17 **AegisChess `v4.7.0` + `aegis-v10.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128`, ~1.5–2.0M nps in-browser, with automatic JS fallback):
+- **Real C++17 WASM + NNUE Engine**: Runs `docs/aegis-wasm.wasm` + `docs/aegis-v10.nnue` (`3.0 MB`) inside a dedicated Web Worker with 32 MB TT, real-time Multi-PV streaming, warm-worker analysis cancellation, 46-line opening book, and exact KPK/KBPK tablebases.
 - **Categorized & Custom Time Controls**: UltraBullet (`0.5+0`), Bullet (`1+0`, `1+1`, `2+1`), Blitz (`3+0`, `3+2`, `5+0`, `5+3`), Rapid (`10+0`, `10+5`, `15+10`), Classical (`30+0`, `30+20`), persistent Custom Time Controls (`Minutes` + `Increment`), tenths-of-a-second precision under 10s, and Pause / Resume (`Space`).
 - **Live Accuracy, Multi-PV & Full-Game Review**: One-click **Review Game** analyzes every ply in the background with WASM + NNUE v10, populating White / Black Accuracy %, move badges (`★`, `?!`, `?`, `??`), color-coded error markers on the clickable SVG eval graph, and **`< Err` / `Err >`** quick-jump navigation into **Multi-PV (`1` / `2` / `3` Lines)** with clickable ranked SAN variations and layered board arrows, plus continuous depth-64 Infinite Analysis with persistent TT, Auto-Replay, live `Enforce 50-Move Rule` toggle, `.pgn` export, and Keyboard Shortcuts (`?`).
 - **Gameplay Ergonomics**: Chess.com-style click-or-drag Premoves, Resign, interactive 3-fold / 50-move Claim Draw banner, 4 persistent Board Themes, ECO Opening Detector, and right-click tactical arrows.
@@ -186,9 +188,9 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio powered 
 - [x] `v1.0.0`–`v2.9.0`: Magic Bitboards, Lazy SMP, Syzygy 5-Piece WDL/DTZ, KPK Bitbase, 889-Position Book, Texel Tuner, SIMD NNUE Foundation, Singular Extensions, ProbCut, 6-Ply ContHist, 5-Stage MovePicker, Lazy Accumulators
 - [x] `v3.0.0`–`v3.4.1`: King-Bucketed `(4x768 -> 512)x2 -> 8` SCReLU NNUE, Finny Tables, `fastchess` SPRT, 22-Param SPSA Tuner, Stockfish 19 Teacher Distillation (`aegis-v5.nnue`, `aegis-v6.nnue`), 4x-Unrolled NEON SIMD
 - [x] `v3.5.0`–`v3.9.0`: Minor/Major CorrHist, Full-Piece Threat Bitboards, 8-Bucket NNUE Architecture, 6-Way 10-Byte TT, Dedicated Check-Evasion Gen, Lossless Dead-Neuron Compaction, PGO (`4.31M nps`), LMR-Depth Pruning, Quiescence TT Refinement
-- [x] `v4.0.0`–`v4.6.0`: Full 8-bucket Gen 7/8 SCReLU & Gen 9/10 (`networks/aegis-v10.nnue`, `3.0 MB`) `(8x768 -> 256)x2 -> 8` Pairwise `AEGISNN4` GPU-trained NNUE (`95.8M` quiet positions, **~3195** calibrated Elo vs Stockfish 19 `3190`), Material-Phase Eval Scaling & Linear History Bonus/Malus, AVX2 Pairwise SIMD, Multi-PV (`1–256`), Web Studio Full-Game Review, and 7-target multi-OS Releases
+- [x] `v4.0.0`–`v4.7.0`: Full 8-bucket Gen 7/8 SCReLU & Gen 9/10 (`networks/aegis-v10.nnue`, `3.0 MB`) `(8x768 -> 256)x2 -> 8` Pairwise `AEGISNN4` GPU-trained NNUE (`95.8M` quiet positions, **~3195** calibrated Elo vs Stockfish 19 `3190`), Material-Phase Eval Scaling & Linear History Bonus/Malus, AVX2 Pairwise SIMD, Multi-PV (`1–256`), Web Studio Full-Game Review, 7-target multi-OS Releases, and **full 3..7-piece memory-mapped Syzygy WDL/DTZ** (`SyzygyProbeLimit`, `tbhits`, Multi-PV/infinite root TB filtering)
 - [ ] Wider Pairwise NNUE Gen 11 (`512`–`768` hidden / `16` king buckets on `200M+` quiet positions) & deeper search refinements toward `3500+` Elo
-- [ ] 6-piece Syzygy WDL/DTZ disk probing & full Polyglot Zobrist book compatibility
+- [ ] Full Polyglot Zobrist book compatibility
 
 ## Acknowledgments & Credits
 

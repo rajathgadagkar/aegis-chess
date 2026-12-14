@@ -39,6 +39,7 @@ struct SearchResult {
     int score = 0;
     int depth = 0;
     uint64_t nodes = 0;
+    uint64_t tb_hits = 0;
     int64_t elapsed_ms = 0;
     std::vector<Move> pv;
     std::vector<PvLine> multipv_lines;
@@ -55,6 +56,8 @@ public:
     void set_multipv(int n) { multipv_ = (n < 1 ? 1 : (n > 256 ? 256 : n)); }
     int multipv() const { return multipv_; }
     void set_tb_probe_depth(int d) { tb_probe_depth_ = (d < 1 ? 1 : (d > 64 ? 64 : d)); }
+    void set_tb_probe_limit(int n) { tb_probe_limit_ = (n < 0 ? 0 : (n > 7 ? 7 : n)); }
+    int tb_probe_limit() const { return tb_probe_limit_; }
     void set_fifty_move_rule(bool enable) { fifty_move_rule_ = enable; }
     bool fifty_move_rule() const { return fifty_move_rule_; }
     void set_move_overhead(int64_t ms) { move_overhead_ms_ = (ms < 0 ? 0 : (ms > 5000 ? 5000 : ms)); }
@@ -69,6 +72,8 @@ private:
         bool use_nnue = false;
         uint64_t local_nodes = 0;
         std::atomic<uint64_t> nodes{0};
+        uint64_t local_tb_hits = 0;
+        std::atomic<uint64_t> tb_hits{0};
         Move killers[MAX_PLY][2]{};
         static constexpr size_t PAWN_HIST_SIZE = 256;
         int16_t history[COLOR_NB][SQUARE_NB][SQUARE_NB][2][2]{};
@@ -97,6 +102,7 @@ private:
         int pv_length[MAX_PLY]{};
         uint64_t root_nodes[SQUARE_NB][SQUARE_NB]{};
         std::vector<Move> root_excluded;
+        std::vector<Move> root_allowed;
         nnue::AccumulatorStack nnue_stack;
     };
 
@@ -105,9 +111,11 @@ private:
     int num_threads_ = 1;
     int multipv_ = 1;
     int tb_probe_depth_ = 1;
+    int tb_probe_limit_ = 7;
     bool fifty_move_rule_ = true;
     int64_t move_overhead_ms_ = 25;
     std::vector<std::unique_ptr<Worker>> workers_;
+    std::vector<Move> tb_root_filter_;
 
     uint64_t max_nodes_ = 0;
     std::chrono::steady_clock::time_point start_time_;
@@ -117,6 +125,7 @@ private:
     bool fixed_movetime_ = false;
 
     uint64_t total_nodes() const;
+    uint64_t total_tb_hits() const;
     void check_time(Worker& w);
     int64_t elapsed_ms() const;
 

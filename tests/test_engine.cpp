@@ -703,16 +703,26 @@ void test_tb() {
               "TB: Search returns exact TB win score in KPK (" + res.best_move.to_uci() + ")");
     }
 
-    // 7. Syzygy canonical table names (3/4/5-piece) & root DTZ probe
+    // 7. Syzygy canonical table names (3/4/5/6/7-piece + color mirroring) & root DTZ probe
     {
-        Board b3, b4, b5;
+        Board b3, b4, b5, b6, b6m, b7, b7p;
         b3.set_fen("4k3/8/8/8/8/8/4Q3/4K3 w - - 0 1");
         b4.set_fen("4k3/4p3/8/8/8/8/4R3/4K3 w - - 0 1");
         b5.set_fen("4k3/3r4/8/8/8/8/3QR3/4K3 w - - 0 1");
+        b6.set_fen("4k3/3r4/8/8/8/2B5/3QR3/4K3 w - - 0 1");
+        b6m.set_fen("4k3/3qr3/2b5/8/8/8/3R4/4K3 w - - 0 1");
+        b7.set_fen("4k3/3rp3/8/8/8/2B5/3QR3/4K3 w - - 0 1");
+        b7p.set_fen("4k3/3rp3/8/8/8/3PP3/3R4/4K3 w - - 0 1");
+        bool mirror6 = false;
+        std::string n6m = tb::canonical_table_name(b6m, &mirror6);
         check(tb::canonical_table_name(b3) == "KQvK" &&
               tb::canonical_table_name(b4) == "KRvKP" &&
-              tb::canonical_table_name(b5) == "KQRvKR",
-              "TB: Canonical Syzygy table names for 3/4/5-piece positions");
+              tb::canonical_table_name(b5) == "KQRvKR" &&
+              tb::canonical_table_name(b6) == "KQRBvKR" &&
+              n6m == "KQRBvKR" && mirror6 &&
+              tb::canonical_table_name(b7) == "KQRBvKRP" &&
+              tb::canonical_table_name(b7p) == "KRPPvKRP",
+              "TB: Canonical Syzygy table names for 3..7-piece positions & color mirroring");
 
         Board kpk;
         kpk.set_fen("4k3/8/4K3/4P3/8/8/8/8 w - - 0 1");
@@ -721,6 +731,246 @@ void test_tb() {
         bool ok = tb::probe_root_dtz(kpk, rmove, rscore);
         check(ok && !rmove.is_null() && rscore > tb::SCORE_TB_WIN - 500,
               "TB: Root DTZ probe selects winning KPK move (" + rmove.to_uci() + ")");
+    }
+
+    // 8. Synthetic Syzygy 3/4/6/7-piece .rtbw & .rtbz binary validation (mmap + Re-Pair/Huffman + 8/16-bit DTZ maps)
+    {
+        namespace fs = std::filesystem;
+        fs::path tb_dir = fs::temp_directory_path() / "aegis_v47_syzygy_test";
+        std::error_code ec;
+        fs::remove_all(tb_dir, ec);
+        fs::create_directories(tb_dir, ec);
+
+        auto write_bytes = [](const fs::path& p, const std::vector<uint8_t>& buf) {
+            std::ofstream out(p, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+        };
+        auto push_u16_le = [](std::vector<uint8_t>& v, uint16_t x) {
+            v.push_back(static_cast<uint8_t>(x & 0xff));
+            v.push_back(static_cast<uint8_t>((x >> 8) & 0xff));
+        };
+        auto push_u32_le = [](std::vector<uint8_t>& v, uint32_t x) {
+            v.push_back(static_cast<uint8_t>(x & 0xff));
+            v.push_back(static_cast<uint8_t>((x >> 8) & 0xff));
+            v.push_back(static_cast<uint8_t>((x >> 16) & 0xff));
+            v.push_back(static_cast<uint8_t>((x >> 24) & 0xff));
+        };
+
+        // 8a. 3-piece KQvK.rtbw (enc_type=0, split=true, const WTM=4 WIN, BTM=0 LOSS)
+        {
+            std::vector<uint8_t> f = {0x71, 0xe8, 0x23, 0x5d, 0x01};
+            f.push_back(0x00); // order: wtm=0, btm=0
+            // pieces: W_K=6, B_K=14, W_Q=5 (same in low and high nibbles)
+            f.push_back(static_cast<uint8_t>(6 | (6 << 4)));
+            f.push_back(static_cast<uint8_t>(14 | (14 << 4)));
+            f.push_back(static_cast<uint8_t>(5 | (5 << 4)));
+            // off=9 -> pad 1 byte to even (10)
+            f.push_back(0x00);
+            // Pairs header side 0 (WTM): const=4 (WIN)
+            f.push_back(0x80);
+            f.push_back(4);
+            // Pairs header side 1 (BTM): const=0 (LOSS)
+            f.push_back(0x80);
+            f.push_back(0);
+            while (f.size() < 16) f.push_back(0);
+            write_bytes(tb_dir / "KQvK.rtbw", f);
+        }
+
+        // 8b. 3-piece KQvK.rtbz (enc_type=0, 8-bit DTZ map, WTM stored, raw=0 -> map[0]=5 -> dtz = 1 + 5*2 = 11)
+        {
+            std::vector<uint8_t> f = {0xd7, 0x66, 0x0c, 0x5d, 0x00};
+            f.push_back(0x00); // order=0
+            f.push_back(6);
+            f.push_back(14);
+            f.push_back(5);
+            f.push_back(0x00); // pad to even
+            // Pairs header: flags = 0x80 (const) | 0x02 (has_map), bside=0 (WTM), PA_FLAGS not set -> res *= 2
+            f.push_back(0x82);
+            f.push_back(0x00);
+            // 8-bit DTZ map for 4 WDL slots: slot 0 (WIN) = [5], slot 1 (LOSS) = [7], slot 2 (CWIN) = [1], slot 3 (BLOSS) = [1]
+            f.push_back(1); f.push_back(5);
+            f.push_back(1); f.push_back(7);
+            f.push_back(1); f.push_back(1);
+            f.push_back(1); f.push_back(1);
+            while (f.size() < 24) f.push_back(0);
+            write_bytes(tb_dir / "KQvK.rtbz", f);
+        }
+
+        // 8c. 4-piece KQQvK.rtbw (enc_type=2, real Huffman + 14-level Re-Pair compressed bitstream)
+        {
+            std::vector<uint8_t> f = {0x71, 0xe8, 0x23, 0x5d, 0x01};
+            f.push_back(0x00); // order: wtm=0, btm=0
+            // pieces: W_K=6, B_K=14, W_Q=5, W_Q=5
+            f.push_back(static_cast<uint8_t>(6 | (6 << 4)));
+            f.push_back(static_cast<uint8_t>(14 | (14 << 4)));
+            f.push_back(static_cast<uint8_t>(5 | (5 << 4)));
+            f.push_back(static_cast<uint8_t>(5 | (5 << 4)));
+            // off = 10 (even)
+            // Side 0 (WTM): compressed Re-Pair tree producing alternating WIN(4) / DRAW(2)
+            // tb_size = 462 * C(62,2) = 873,642; idx_bits = 14 -> num_indices = 54
+            f.push_back(0x00); // flags (non-const)
+            f.push_back(6);    // block_shift = 6 -> block_size = 64
+            f.push_back(14);   // idx_bits = 14
+            f.push_back(0);    // extra blocks = 0
+            push_u32_le(f, 1); // real_num_blocks = 1
+            f.push_back(1);    // max_len = 1
+            f.push_back(1);    // min_len = 1
+            push_u16_le(f, 15); // offset[0] = 15 (root sym 15 has length 16384)
+            push_u16_le(f, 16); // num_syms = 16
+            auto push_sym = [&](uint16_t s1, uint16_t s2) {
+                f.push_back(static_cast<uint8_t>(s1 & 0xff));
+                f.push_back(static_cast<uint8_t>(((s1 >> 8) & 0x0f) | ((s2 & 0x0f) << 4)));
+                f.push_back(static_cast<uint8_t>((s2 >> 4) & 0xff));
+            };
+            push_sym(4, 0x0fff); // sym 0: leaf WIN (4), len 1
+            push_sym(2, 0x0fff); // sym 1: leaf DRAW (2), len 1
+            push_sym(0, 1);      // sym 2: [WIN, DRAW], len 2
+            for (uint16_t s = 3; s <= 15; ++s) {
+                push_sym(static_cast<uint16_t>(s - 1), static_cast<uint16_t>(s - 1));
+            }
+            // Side 1 (BTM): const=0 (LOSS)
+            f.push_back(0x80);
+            f.push_back(0);
+            // Index table for Side 0: 54 entries of (block=0, offset=8192)
+            for (int i = 0; i < 54; ++i) {
+                push_u32_le(f, 0);
+                push_u16_le(f, 8192);
+            }
+            // Size table for Side 0: 1 entry of 16383 (bsz = 16384)
+            push_u16_le(f, 16383);
+            // 64-byte align before data block
+            while (f.size() % 64 != 0) f.push_back(0);
+            // 64-byte data block: all 0 bits -> decodes sym 15 (offset 15 + 0)
+            for (int i = 0; i < 64; ++i) f.push_back(0);
+            write_bytes(tb_dir / "KQQvK.rtbw", f);
+        }
+
+        // 8d. 6-piece KQRBvKR.rtbw (const WIN/LOSS) + KQRBvKR.rtbz (16-bit WIDE DTZ map, flags & 16)
+        {
+            std::vector<uint8_t> fw = {0x71, 0xe8, 0x23, 0x5d, 0x01, 0x00};
+            uint8_t pcs[6] = {6, 14, 5, 4, 3, 12}; // WK, BK, WQ, WR, WB, BR
+            for (uint8_t p : pcs) fw.push_back(static_cast<uint8_t>(p | (p << 4)));
+            fw.push_back(0x80); fw.push_back(4); // WTM = WIN
+            fw.push_back(0x80); fw.push_back(0); // BTM = LOSS
+            write_bytes(tb_dir / "KQRBvKR.rtbw", fw);
+
+            std::vector<uint8_t> fz = {0xd7, 0x66, 0x0c, 0x5d, 0x00, 0x00};
+            for (uint8_t p : pcs) fz.push_back(p);
+            // flags = 0x80 (const) | 0x02 (has_map) | 0x10 (16-bit wide map) | 0x04 (PA_FLAGS[WIN] -> no *2)
+            fz.push_back(0x96);
+            fz.push_back(0x00);
+            // 16-bit wide DTZ map (4 slots): slot 0 (WIN) = [312], others = [1]
+            push_u16_le(fz, 1); push_u16_le(fz, 312);
+            push_u16_le(fz, 1); push_u16_le(fz, 1);
+            push_u16_le(fz, 1); push_u16_le(fz, 1);
+            push_u16_le(fz, 1); push_u16_le(fz, 1);
+            write_bytes(tb_dir / "KQRBvKR.rtbz", fz);
+        }
+
+        // 8e. 7-piece pawnful KQRBvKRP.rtbw (4 files, has_pawns=true, verifies max_pieces()==7)
+        {
+            std::vector<uint8_t> f = {0x71, 0xe8, 0x23, 0x5d, 0x03}; // split=1, files=4
+            // 7 pieces: B_P(9) first (leading pawn), then WK(6), BK(14), WQ(5), WR(4), WB(3), BR(12)
+            uint8_t pcs[7] = {9, 6, 14, 5, 4, 3, 12};
+            for (int file = 0; file < 4; ++file) {
+                f.push_back(0x00); // order0: wtm=0, btm=0
+                for (uint8_t p : pcs) f.push_back(static_cast<uint8_t>(p | (p << 4)));
+                if (f.size() & 1) f.push_back(0);
+            }
+            // 4 files x 2 sides = 8 const pairs headers
+            for (int file = 0; file < 4; ++file) {
+                f.push_back(0x80); f.push_back(4); // WTM = WIN
+                f.push_back(0x80); f.push_back(0); // BTM = LOSS
+            }
+            write_bytes(tb_dir / "KQRBvKRP.rtbw", f);
+        }
+
+        bool loaded_ok = tb::set_path(tb_dir.string());
+        check(loaded_ok && tb::loaded_tables() == 6 && tb::max_pieces() == 7,
+              "TB: Synthetic 3..7-piece Syzygy directory loaded via mmap (max_pieces=7)");
+
+        // Verify 3-piece KQvK WDL + color-mirrored KvKQ + 8-bit DTZ + root DTZ
+        {
+            Board kqvk_w, kqvk_b, kvkq_b;
+            kqvk_w.set_fen("7k/8/6K1/8/8/8/5Q2/8 w - - 0 1");
+            kqvk_b.set_fen("7k/8/6K1/8/8/8/5Q2/8 b - - 0 1");
+            kvkq_b.set_fen("7K/8/6k1/8/8/8/5q2/8 b - - 0 1");
+            tb::WDL w1 = tb::probe_wdl(kqvk_w);
+            tb::WDL w2 = tb::probe_wdl(kqvk_b);
+            tb::WDL w3 = tb::probe_wdl(kvkq_b);
+            tb::WDL dwdl = tb::WDL_NONE;
+            int dtz = tb::probe_dtz(kqvk_w, &dwdl);
+            Move rm{};
+            int rsc = 0;
+            bool root_ok = tb::probe_root_dtz(kqvk_w, rm, rsc);
+            check(w1 == tb::WDL_WIN && w2 == tb::WDL_LOSS && w3 == tb::WDL_WIN &&
+                  dwdl == tb::WDL_WIN && dtz == 11 && root_ok && !rm.is_null(),
+                  "TB: Synthetic KQvK (.rtbw/.rtbz) probes WDL, color-mirror, 8-bit DTZ (11), and root move");
+        }
+
+        // Verify 4-piece KQQvK compressed Re-Pair + Huffman decompression (enc_type=2)
+        {
+            Board kqq1, kqq2;
+            kqq1.set_fen("7k/8/8/8/8/8/1Q6/K1Q5 w - - 0 1");
+            kqq2.set_fen("6k1/8/8/8/8/8/1Q6/K1Q5 w - - 0 1");
+            tb::WDL r1 = tb::probe_wdl(kqq1);
+            tb::WDL r2 = tb::probe_wdl(kqq2);
+            check((r1 == tb::WDL_WIN || r1 == tb::WDL_DRAW) &&
+                  (r2 == tb::WDL_WIN || r2 == tb::WDL_DRAW) &&
+                  (r1 != r2),
+                  "TB: Compressed Re-Pair/Huffman 4-piece KQQvK (enc_type=2) decodes distinct WDL entries");
+        }
+
+        // Verify 6-piece KQRBvKR WDL + 16-bit wide DTZ map (dtz = 1 + 312 = 313)
+        {
+            Board b6;
+            b6.set_fen("7k/r7/8/8/8/1B6/3QR3/4K3 w - - 0 1");
+            tb::WDL w6 = tb::probe_wdl(b6);
+            tb::WDL d6w = tb::WDL_NONE;
+            int dtz6 = tb::probe_dtz(b6, &d6w);
+            check(w6 == tb::WDL_WIN && d6w == tb::WDL_WIN && dtz6 == 313,
+                  "TB: 6-piece KQRBvKR (.rtbw + 16-bit wide .rtbz) probes WDL=WIN and DTZ=313");
+        }
+
+        // Verify 7-piece pawnful KQRBvKRP across pawn files
+        {
+            Board b7;
+            b7.set_fen("r6k/3p4/8/8/8/1B6/2Q1R3/4K3 w - - 0 1");
+            tb::WDL w7 = tb::probe_wdl(b7);
+            check(w7 == tb::WDL_WIN, "TB: 7-piece pawnful KQRBvKRP (.rtbw) probes WDL=WIN");
+        }
+
+        tb::set_path("");
+        fs::remove_all(tb_dir, ec);
+    }
+
+    // 9. Search integration: SyzygyProbeLimit, tbhits tracking, and MultiPV root TB filtering
+    {
+        Searcher searcher(8);
+        SearchLimits lim;
+        lim.max_depth = 5;
+        lim.silent = true;
+
+        Board kpk;
+        kpk.set_fen("4k3/8/4K3/4P3/8/8/8/8 w - - 0 1");
+
+        // MultiPV=2 forces full search (instead of instant single-PV root return) so tbhits accumulate
+        searcher.set_multipv(2);
+        searcher.set_tb_probe_limit(0);
+        searcher.clear_tt();
+        SearchResult r_off = searcher.search(kpk, lim);
+
+        searcher.set_tb_probe_limit(7);
+        searcher.clear_tt();
+        SearchResult r_on = searcher.search(kpk, lim);
+
+        searcher.set_multipv(1);
+        searcher.clear_tt();
+        check(r_off.tb_hits == 0 && r_on.tb_hits > 0 &&
+              r_on.multipv_lines.size() == 2 &&
+              r_on.multipv_lines[0].score > tb::SCORE_TB_WIN - 500,
+              "TB: Search SyzygyProbeLimit (0 vs 7), tbhits tracking (" +
+                  std::to_string(r_on.tb_hits) + "), and MultiPV root filtering");
     }
 }
 
