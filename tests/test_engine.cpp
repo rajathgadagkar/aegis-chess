@@ -6,7 +6,9 @@
 #include "nnue.hpp"
 #include "search.hpp"
 #include "tb.hpp"
+#include "uci.hpp"
 #include "zobrist.hpp"
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -15,6 +17,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace chess;
@@ -1066,6 +1069,48 @@ void test_pseudo_legal() {
     check(ev_ok, "Movegen: generate_evasions matches generate_legal on all in-check positions");
 }
 
+void test_smp_and_uci() {
+    // 1. Threads=4 Lazy SMP concurrent TT probe/store
+    {
+        Searcher smp(16, 4);
+        Board b;
+        b.set_fen("r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQK2R b KQkq - 0 5");
+        SearchLimits lim;
+        lim.max_depth = 7;
+        lim.silent = true;
+        SearchResult r1 = smp.search(b, lim);
+        SearchResult r2 = smp.search(b, lim);
+        MoveList legal;
+        generate_legal(b, legal, false);
+        bool legal1 = false, legal2 = false;
+        for (int i = 0; i < legal.size(); ++i) {
+            if (legal[i] == r1.best_move) legal1 = true;
+            if (legal[i] == r2.best_move) legal2 = true;
+        }
+        check(legal1 && legal2 && r1.depth >= 7 && r2.depth >= 7 && r1.nodes > 0 && r2.nodes > 0,
+              "SMP: Threads=4 Lazy SMP completes concurrent TT search cleanly");
+    }
+
+    // 2. Non-blocking UCI go infinite + isready + stop
+    {
+        UCIEngine uci;
+        uci.handle_command("setoption name OwnBook value false");
+        uci.handle_command("position startpos moves e2e4 e7e5");
+        auto t0 = std::chrono::steady_clock::now();
+        uci.handle_command("go infinite");
+        auto go_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::steady_clock::now() - t0).count();
+        uci.handle_command("isready");
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        uci.handle_command("stop");
+
+        // Immediate go infinite -> stop race test
+        uci.handle_command("go infinite");
+        uci.handle_command("stop");
+        check(go_ms < 250, "UCI: go infinite returns immediately without blocking stdin (" + std::to_string(go_ms) + " ms)");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1082,6 +1127,7 @@ int main() {
     test_book();
     test_tb();
     test_tactics();
+    test_smp_and_uci();
 
     std::cout << "\nSummary: " << g_passed << " passed, " << g_failed << " failed.\n";
     return g_failed == 0 ? 0 : 1;

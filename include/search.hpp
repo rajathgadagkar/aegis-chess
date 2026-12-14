@@ -9,11 +9,17 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace chess {
 
 void rebuild_lmr_table();
+
+inline std::mutex& uci_io_mutex() {
+    static std::mutex m;
+    return m;
+}
 
 struct SearchLimits {
     int max_depth = 64;
@@ -62,6 +68,10 @@ public:
     bool fifty_move_rule() const { return fifty_move_rule_; }
     void set_move_overhead(int64_t ms) { move_overhead_ms_ = (ms < 0 ? 0 : (ms > 5000 ? 5000 : ms)); }
     int64_t move_overhead() const { return move_overhead_ms_; }
+    void arm_search() {
+        stop_.store(false, std::memory_order_relaxed);
+        search_armed_.store(true, std::memory_order_release);
+    }
     void stop() { stop_.store(true, std::memory_order_relaxed); }
 
     SearchResult search(Board& board, const SearchLimits& limits);
@@ -108,6 +118,7 @@ private:
 
     TranspositionTable tt_;
     std::atomic<bool> stop_{false};
+    std::atomic<bool> search_armed_{false};
     int num_threads_ = 1;
     int multipv_ = 1;
     int tb_probe_depth_ = 1;
@@ -139,7 +150,6 @@ private:
 
     int negamax(Worker& w, Board& board, int depth, int alpha, int beta, int ply, bool allow_null, bool cut_node, bool in_chk);
     int quiescence(Worker& w, Board& board, int alpha, int beta, int ply, bool in_chk);
-    int score_move(const Worker& w, const Board& board, Move m, Move tt_move, int ply) const;
     void pick_best_move(Move* moves, int* scores, int count, int idx) const;
     SearchResult run_worker(Worker& w, Board board, const SearchLimits& limits, bool is_main);
 };

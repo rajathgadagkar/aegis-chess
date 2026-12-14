@@ -1,6 +1,7 @@
 #pragma once
 
 #include "types.hpp"
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -28,14 +29,14 @@ struct TTEntry {
     bool pv = false;
 };
 
-// Compact 10-byte transposition table entry (6 ways per 64-byte cache line).
+// Compact 10-byte atomic transposition table entry (6 ways per 64-byte cache line).
 struct PackedTTEntry {
-    uint16_t key16 = 0;
-    uint16_t move = 0;
-    int16_t score = 0;
-    int16_t eval = SCORE_NONE;
-    int8_t depth = 0;
-    uint8_t meta = 0; // bits 0..1: flag, bit 2: pv, bits 3..7: gen
+    std::atomic<uint16_t> key16{0};
+    std::atomic<uint16_t> move{0};
+    std::atomic<int16_t> score{0};
+    std::atomic<int16_t> eval{SCORE_NONE};
+    std::atomic<int8_t> depth{0};
+    std::atomic<uint8_t> meta{0}; // bits 0..1: flag, bit 2: pv, bits 3..7: gen
 };
 static_assert(sizeof(PackedTTEntry) == 10, "PackedTTEntry must be 10 bytes");
 

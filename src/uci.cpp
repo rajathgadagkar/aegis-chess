@@ -32,6 +32,23 @@ UCIEngine::UCIEngine() {
     }
 }
 
+UCIEngine::~UCIEngine() {
+    stop_and_join();
+}
+
+void UCIEngine::join_search() {
+#if !defined(__EMSCRIPTEN__)
+    if (search_thread_.joinable()) {
+        search_thread_.join();
+    }
+#endif
+}
+
+void UCIEngine::stop_and_join() {
+    searcher_.stop();
+    join_search();
+}
+
 bool UCIEngine::apply_uci_move(const std::string& move_str) {
     MoveList legal;
     generate_legal(board_, legal, false);
@@ -71,6 +88,7 @@ void UCIEngine::handle_position(const std::string& args) {
 }
 
 void UCIEngine::handle_go(const std::string& args) {
+    stop_and_join();
     std::istringstream iss(args);
     std::string token;
     SearchLimits limits;
@@ -124,8 +142,18 @@ void UCIEngine::handle_go(const std::string& args) {
         limits.max_depth = 6;
     }
 
+#if !defined(__EMSCRIPTEN__)
+    searcher_.arm_search();
+    Board search_board = board_;
+    search_thread_ = std::thread([this, search_board, limits]() mutable {
+        SearchResult res = searcher_.search(search_board, limits);
+        std::lock_guard<std::mutex> io_lock(uci_io_mutex());
+        std::cout << "bestmove " << res.best_move.to_uci() << std::endl;
+    });
+#else
     SearchResult res = searcher_.search(board_, limits);
     std::cout << "bestmove " << res.best_move.to_uci() << std::endl;
+#endif
 }
 
 void UCIEngine::handle_setoption(const std::string& args) {
@@ -307,19 +335,24 @@ void UCIEngine::handle_command(const std::string& line) {
 #endif
         std::cout << "uciok" << std::endl;
     } else if (cmd == "isready") {
+        std::lock_guard<std::mutex> io_lock(uci_io_mutex());
         std::cout << "readyok" << std::endl;
     } else if (cmd == "ucinewgame") {
+        stop_and_join();
         searcher_.clear_tt();
         board_.set_fen(Board::STARTPOS_FEN);
     } else if (cmd == "position") {
+        stop_and_join();
         handle_position(rest);
     } else if (cmd == "go") {
         handle_go(rest);
     } else if (cmd == "setoption") {
+        stop_and_join();
         handle_setoption(rest);
     } else if (cmd == "stop") {
-        searcher_.stop();
+        stop_and_join();
     } else if (cmd == "d") {
+        stop_and_join();
         std::cout << board_.pretty() << "Static eval (HCE): " << evaluate(board_) << " cp";
         if (nnue::is_loaded()) {
             std::cout << " | NNUE: " << nnue::evaluate_direct(board_) << " cp"
@@ -338,6 +371,7 @@ void UCIEngine::handle_command(const std::string& line) {
         }
         std::cout << "\n";
     } else if (cmd == "bench") {
+        stop_and_join();
         int depth = 12;
         std::istringstream bss(rest);
         bss >> depth;
@@ -354,9 +388,13 @@ void UCIEngine::handle_command(const std::string& line) {
 void UCIEngine::loop() {
     std::string line;
     while (std::getline(std::cin, line)) {
-        if (line == "quit") break;
+        if (line == "quit") {
+            stop_and_join();
+            break;
+        }
         handle_command(line);
     }
+    stop_and_join();
 }
 
 } // namespace chess

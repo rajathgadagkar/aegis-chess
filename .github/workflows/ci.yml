@@ -39,3 +39,32 @@ jobs:
           fi
           "$BIN" bench
           printf "uci\nisready\nposition startpos moves e2e4 e7e5\ngo depth 6\nquit\n" | "$BIN" | grep -q "bestmove "
+          {
+            printf "uci\nsetoption name OwnBook value false\nposition startpos\ngo infinite\nisready\n"
+            sleep 0.2
+            printf "stop\nquit\n"
+          } | "$BIN" | grep -q "bestmove "
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ASan + UBSan test suite
+        run: |
+          cmake -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DAEGIS_NATIVE=OFF -DAEGIS_LTO=OFF \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          cmake --build build-asan --parallel
+          ctest --test-dir build-asan --output-on-failure
+
+      - name: TSan (Threads=4 SMP + UCI go infinite/stop)
+        run: |
+          cmake -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DAEGIS_NATIVE=OFF -DAEGIS_LTO=OFF \
+            -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer"
+          cmake --build build-tsan --parallel
+          ./build-tsan/aegis-tests
+          {
+            printf "uci\nsetoption name OwnBook value false\nsetoption name Threads value 4\nposition startpos\ngo infinite\nisready\n"
+            sleep 0.2
+            printf "stop\nquit\n"
+          } | ./build-tsan/aegis-chess | grep -q "bestmove "

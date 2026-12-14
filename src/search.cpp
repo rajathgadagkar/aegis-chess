@@ -203,43 +203,6 @@ int Searcher::get_quiet_history(const Worker& w, const Board& board, Move m, int
     return h;
 }
 
-int Searcher::score_move(const Worker& w, const Board& board, Move m, Move tt_move, int ply) const {
-    if (m == tt_move) return 2000000;
-
-    if (m.is_capture()) {
-        Piece moved = board.piece_on(m.from());
-        PieceType attacker = type_of(moved);
-        PieceType victim = m.is_ep() ? PAWN : type_of(board.piece_on(m.to()));
-        int mvv = (attacker < PIECE_TYPE_NB && victim < PIECE_TYPE_NB)
-                      ? MVV_LVA[attacker][victim] * 100
-                      : 0;
-        int cap_h = (moved != NO_PIECE && victim < PIECE_TYPE_NB)
-                        ? w.cap_history[moved][m.to()][victim]
-                        : 0;
-        if (board.see_ge(m, 0)) {
-            return 1000000 + mvv + cap_h;
-        }
-        return -100000 + mvv + cap_h;
-    }
-
-    if (m.is_promotion()) {
-        return 900000 + static_cast<int>(m.promo_piece()) * 100;
-    }
-
-    if (ply < MAX_PLY) {
-        if (m == w.killers[ply][0]) return 800000;
-        if (m == w.killers[ply][1]) return 700000;
-        if (ply > 0 && !w.prev_move[ply - 1].is_null()) {
-            Move pm = w.prev_move[ply - 1];
-            if (m == w.countermoves[board.side()][pm.from()][pm.to()]) {
-                return 600000;
-            }
-        }
-    }
-
-    return get_quiet_history(w, board, m, ply, 0ULL);
-}
-
 void Searcher::pick_best_move(Move* moves, int* scores, int count, int idx) const {
     int best = idx;
     for (int i = idx + 1; i < count; ++i) {
@@ -1192,6 +1155,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
         uint64_t tbhits_all = total_tb_hits();
         int64_t ms = std::max<int64_t>(1, elapsed_ms());
         uint64_t nps = (nodes_all * 1000ULL) / static_cast<uint64_t>(ms);
+        std::lock_guard<std::mutex> io_lock(uci_io_mutex());
         std::cout << "info depth " << d;
         if (mpv > 1) {
             std::cout << " multipv " << pv_rank;
@@ -1412,7 +1376,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
                 }
                 if (elapsed_ms() >= dyn_soft) break;
             }
-            if (mpv == 1 && std::abs(score) > SCORE_MATE_IN_MAX) break;
+            if (mpv == 1 && score > SCORE_MATE_IN_MAX) break;
         }
     }
 
@@ -1423,7 +1387,9 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
 
 SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
     tt_.new_search();
-    stop_.store(false, std::memory_order_relaxed);
+    if (!search_armed_.exchange(false, std::memory_order_acq_rel)) {
+        stop_.store(false, std::memory_order_relaxed);
+    }
     max_nodes_ = limits.max_nodes;
     start_time_ = std::chrono::steady_clock::now();
     tb_root_filter_.clear();
@@ -1446,6 +1412,7 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
                 tb_res.pv.push_back(ranked[0].move);
                 tb_res.multipv_lines.push_back({ranked[0].move, ranked[0].score, tb_res.pv});
                 if (!limits.silent) {
+                    std::lock_guard<std::mutex> io_lock(uci_io_mutex());
                     std::cout << "info depth 1 score cp " << tb_res.score
                               << " nodes 1 nps 1000 hashfull " << tt_.hashfull_permille()
                               << " tbhits 1 time 0 pv " << tb_res.best_move.to_uci() << std::endl;
