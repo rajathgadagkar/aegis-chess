@@ -56,6 +56,61 @@ Searcher::Searcher(size_t tt_mb, int num_threads) : tt_(tt_mb) {
     set_threads(num_threads);
 }
 
+Searcher::~Searcher() {
+#if !defined(__EMSCRIPTEN__)
+    stop_pool();
+#endif
+}
+
+#if !defined(__EMSCRIPTEN__)
+void Searcher::stop_pool() {
+    {
+        std::lock_guard<std::mutex> lock(pool_mtx_);
+        if (helper_threads_.empty()) return;
+        pool_exit_ = true;
+        pool_cv_.notify_all();
+    }
+    for (auto& t : helper_threads_) {
+        if (t.joinable()) t.join();
+    }
+    helper_threads_.clear();
+    std::lock_guard<std::mutex> lock(pool_mtx_);
+    pool_exit_ = false;
+}
+
+void Searcher::start_pool() {
+    stop_pool();
+    pool_results_.resize(static_cast<size_t>(num_threads_));
+    for (int i = 1; i < num_threads_; ++i) {
+        helper_threads_.emplace_back([this, i]() { helper_loop(i); });
+    }
+}
+
+void Searcher::helper_loop(int id) {
+    uint64_t seen_gen = 0;
+    while (true) {
+        Board local_board;
+        SearchLimits local_limits;
+        {
+            std::unique_lock<std::mutex> lock(pool_mtx_);
+            pool_cv_.wait(lock, [&]() { return pool_exit_ || search_gen_ != seen_gen; });
+            if (pool_exit_) return;
+            seen_gen = search_gen_;
+            local_board = pool_board_;
+            local_limits = pool_limits_;
+        }
+        SearchResult res = run_worker(*workers_[static_cast<size_t>(id)], local_board, local_limits, false);
+        {
+            std::lock_guard<std::mutex> lock(pool_mtx_);
+            pool_results_[static_cast<size_t>(id)] = std::move(res);
+            if (--active_helpers_ == 0) {
+                pool_done_cv_.notify_one();
+            }
+        }
+    }
+}
+#endif
+
 void Searcher::clear_tt() {
     tt_.clear();
     for (auto& w : workers_) {
@@ -75,6 +130,9 @@ void Searcher::clear_tt() {
 }
 
 void Searcher::set_threads(int n) {
+#if !defined(__EMSCRIPTEN__)
+    stop_pool();
+#endif
     num_threads_ = std::clamp(n, 1, 64);
     workers_.clear();
     workers_.reserve(num_threads_);
@@ -83,6 +141,9 @@ void Searcher::set_threads(int n) {
         w->id = i;
         workers_.push_back(std::move(w));
     }
+#if !defined(__EMSCRIPTEN__)
+    start_pool();
+#endif
 }
 
 uint64_t Searcher::total_nodes() const {
@@ -268,6 +329,12 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
         corr += (w.minor_corr[side][board.minor_hash() & (Worker::NP_CORR_SIZE - 1)] +
                  w.major_corr[side][board.major_hash() & (Worker::NP_CORR_SIZE - 1)]) /
                 (4 * Worker::CORR_GRAIN);
+        if (ply >= 1 && w.prev_piece[ply - 1] != NO_PIECE && !w.prev_move[ply - 1].is_null()) {
+            corr += w.cont_corr[side][w.prev_piece[ply - 1]][w.prev_move[ply - 1].to()] / (3 * Worker::CORR_GRAIN);
+        }
+        if (ply >= 2 && w.prev_piece[ply - 2] != NO_PIECE && !w.prev_move[ply - 2].is_null()) {
+            corr += w.cont_corr2[side][w.prev_piece[ply - 2]][w.prev_move[ply - 2].to()] / (4 * Worker::CORR_GRAIN);
+        }
         stand_pat = std::clamp(scale_eval(board, raw_unscaled) + corr, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1);
         best_score = stand_pat;
         if (tt_hit) {
@@ -424,7 +491,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
     if (ply >= MAX_PLY - 1) return eval_node(w, board, ply);
 
-    if (in_chk) ++depth;
+    if (in_chk && (is_pv || depth <= 3 || ply < 2 * w.root_depth)) ++depth;
 
     if (depth <= 0) {
         return quiescence(w, board, alpha, beta, ply, in_chk);
@@ -1184,9 +1251,11 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
 
     for (int depth = 1; depth <= max_d; ++depth) {
         int search_depth = depth;
-        if (!is_main && ((depth + w.id) % 2 == 0) && depth < max_d) {
-            search_depth = depth + 1;
+        if (!is_main && depth > 1 && depth < max_d) {
+            int bump = ((depth + w.id) % 2 == 0 ? 1 : 0) + ((w.id >= 2 && (depth + w.id) % 4 == 0) ? 1 : 0);
+            search_depth = std::min(max_d, depth + bump);
         }
+        w.root_depth = search_depth;
 
         int score = 0;
         if (mpv == 1) {
@@ -1359,8 +1428,8 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
                     uint64_t best_w = w.root_nodes[result.best_move.from()][result.best_move.to()];
                     double best_frac = total_w > 0 ? static_cast<double>(best_w) / static_cast<double>(total_w) : 0.5;
                     double factor = 1.0;
-                    if (score_drop >= 25) {
-                        factor *= 1.35;
+                    if (score_drop >= 15) {
+                        factor *= std::min(1.50, 1.10 + (score_drop - 15) * 0.01);
                     } else if (best_stability == 0) {
                         factor *= 1.25;
                     } else if (best_frac >= 0.78 && best_stability >= 3) {
@@ -1447,7 +1516,8 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
             if (my_time > 0) {
                 time_managed_ = true;
                 int64_t avail = std::max<int64_t>(1, my_time - move_overhead_ms_);
-                int mtg = limits.movestogo > 0 ? limits.movestogo : 30;
+                int game_ply = std::max(0, (board.fullmove_number() - 1) * 2 + (board.side() == BLACK ? 1 : 0));
+                int mtg = limits.movestogo > 0 ? limits.movestogo : std::clamp(32 - game_ply / 10, 20, 32);
                 int64_t base = avail / mtg + (my_inc * 3) / 4;
                 soft_limit_ms_ = std::clamp(base, int64_t{1}, std::max<int64_t>(1, avail / 3));
                 hard_limit_ms_ = std::clamp(base * 2, soft_limit_ms_, std::max<int64_t>(1, (avail * 3) / 4));
@@ -1457,12 +1527,13 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
 
     std::vector<SearchResult> results(num_threads_);
 #if !defined(__EMSCRIPTEN__)
-    std::vector<std::thread> helpers;
-    helpers.reserve(num_threads_ - 1);
-    for (int i = 1; i < num_threads_; ++i) {
-        helpers.emplace_back([this, i, board, limits, &results]() {
-            results[i] = run_worker(*workers_[i], board, limits, false);
-        });
+    if (num_threads_ > 1) {
+        std::lock_guard<std::mutex> lock(pool_mtx_);
+        pool_board_ = board;
+        pool_limits_ = limits;
+        active_helpers_ = num_threads_ - 1;
+        ++search_gen_;
+        pool_cv_.notify_all();
     }
 #endif
 
@@ -1470,8 +1541,12 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
 
     stop_.store(true, std::memory_order_relaxed);
 #if !defined(__EMSCRIPTEN__)
-    for (auto& t : helpers) {
-        if (t.joinable()) t.join();
+    if (num_threads_ > 1) {
+        std::unique_lock<std::mutex> lock(pool_mtx_);
+        pool_done_cv_.wait(lock, [&]() { return active_helpers_ == 0; });
+        for (int i = 1; i < num_threads_; ++i) {
+            results[static_cast<size_t>(i)] = std::move(pool_results_[static_cast<size_t>(i)]);
+        }
     }
 #endif
 
@@ -1494,6 +1569,7 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
             int64_t best_vote = -1;
             for (int i = 0; i < num_threads_; ++i) {
                 if (results[i].best_move.is_null() || results[i].depth <= 0) continue;
+                if (results[i].depth < results[0].depth) continue;
                 Move cand = results[i].best_move;
                 int64_t vote = 0;
                 for (int j = 0; j < num_threads_; ++j) {

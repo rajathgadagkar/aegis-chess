@@ -7,9 +7,13 @@
 #include "types.hpp"
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#if !defined(__EMSCRIPTEN__)
+#include <thread>
+#endif
 #include <vector>
 
 namespace chess {
@@ -54,6 +58,7 @@ struct SearchResult {
 class Searcher {
 public:
     explicit Searcher(size_t tt_mb = 32, int num_threads = 1);
+    ~Searcher();
 
     void resize_tt(size_t mb) { tt_.resize(mb); }
     void clear_tt();
@@ -79,6 +84,7 @@ public:
 private:
     struct Worker {
         int id = 0;
+        int root_depth = 0;
         bool use_nnue = false;
         uint64_t local_nodes = 0;
         std::atomic<uint64_t> nodes{0};
@@ -127,6 +133,21 @@ private:
     int64_t move_overhead_ms_ = 25;
     std::vector<std::unique_ptr<Worker>> workers_;
     std::vector<Move> tb_root_filter_;
+#if !defined(__EMSCRIPTEN__)
+    void start_pool();
+    void stop_pool();
+    void helper_loop(int id);
+    std::vector<std::thread> helper_threads_;
+    std::mutex pool_mtx_;
+    std::condition_variable pool_cv_;
+    std::condition_variable pool_done_cv_;
+    uint64_t search_gen_ = 0;
+    int active_helpers_ = 0;
+    bool pool_exit_ = false;
+    Board pool_board_;
+    SearchLimits pool_limits_;
+    std::vector<SearchResult> pool_results_;
+#endif
 
     uint64_t max_nodes_ = 0;
     std::chrono::steady_clock::time_point start_time_;
