@@ -1777,7 +1777,11 @@ bool set_path(const std::string& p) {
     bool any_valid_dir = false;
     size_t start = 0;
     while (start <= p.size()) {
+#if defined(_WIN32)
+        size_t sep = p.find(';', start);
+#else
         size_t sep = p.find_first_of(":;", start);
+#endif
         std::string dir = (sep == std::string::npos) ? p.substr(start) : p.substr(start, sep - start);
         if (!dir.empty()) {
             std::error_code ec;

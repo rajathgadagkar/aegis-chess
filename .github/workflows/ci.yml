@@ -38,12 +38,12 @@ jobs:
             BIN=./build/aegis-chess
           fi
           "$BIN" bench
-          printf "uci\nisready\nposition startpos moves e2e4 e7e5\ngo depth 6\nquit\n" | "$BIN" | grep -q "bestmove "
+          printf "uci\nisready\nposition startpos moves e2e4 e7e5\ngo depth 6\nquit\n" | "$BIN" | grep "bestmove " > /dev/null
           {
             printf "uci\nsetoption name OwnBook value false\nposition startpos\ngo infinite\nisready\n"
             sleep 0.2
             printf "stop\nquit\n"
-          } | "$BIN" | grep -q "bestmove "
+          } | "$BIN" | grep "bestmove " > /dev/null
 
   sanitizers:
     runs-on: ubuntu-latest
@@ -62,9 +62,9 @@ jobs:
           cmake -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DAEGIS_NATIVE=OFF -DAEGIS_LTO=OFF \
             -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer"
           cmake --build build-tsan --parallel
-          ./build-tsan/aegis-tests
+          setarch "$(uname -m)" -R ./build-tsan/aegis-tests
           {
             printf "uci\nsetoption name OwnBook value false\nsetoption name Threads value 4\nposition startpos\ngo infinite\nisready\n"
             sleep 0.2
             printf "stop\nquit\n"
-          } | ./build-tsan/aegis-chess | grep -q "bestmove "
+          } | setarch "$(uname -m)" -R ./build-tsan/aegis-chess | grep "bestmove " > /dev/null
