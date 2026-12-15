@@ -1691,10 +1691,11 @@ int wdl_to_search_score(const Board& board, WDL wdl, int ply) {
     if (wdl == WDL_DRAW) return 0;
     if (g_rule50 && (wdl == WDL_CURSED_WIN || wdl == WDL_BLESSED_LOSS)) return 0;
 
+    int total_pieces = popcount(board.all_occ());
     int progress = 0;
     Bitboard wp = board.piece_bb(WHITE, PAWN);
     Bitboard bp = board.piece_bb(BLACK, PAWN);
-    if (wp && popcount(board.all_occ()) == 3) {
+    if (wp && total_pieces == 3) {
         int psq = lsb(wp);
         int wk  = lsb(board.piece_bb(WHITE, KING));
         int bk  = lsb(board.piece_bb(BLACK, KING));
@@ -1703,7 +1704,7 @@ int wdl_to_search_score(const Board& board, WDL wdl, int ply) {
         int bk_dist = std::max(std::abs(file_of(bk) - file_of(psq)),
                                std::abs(rank_of(bk) - rank_of(psq)));
         progress = rank_of(psq) * 40 - dist * 8 + bk_dist * 4;
-    } else if (bp && popcount(board.all_occ()) == 3) {
+    } else if (bp && total_pieces == 3) {
         int psq = lsb(bp);
         int wk  = lsb(board.piece_bb(WHITE, KING));
         int bk  = lsb(board.piece_bb(BLACK, KING));
@@ -1712,6 +1713,17 @@ int wdl_to_search_score(const Board& board, WDL wdl, int ply) {
         int wk_dist = std::max(std::abs(file_of(wk) - file_of(psq)),
                                std::abs(rank_of(wk) - rank_of(psq)));
         progress = (7 - rank_of(psq)) * 40 - dist * 8 + wk_dist * 4;
+    } else if (total_pieces >= 4) {
+        Color winner = (wdl == WDL_WIN || wdl == WDL_CURSED_WIN) ? board.side() : ~board.side();
+        Color loser  = ~winner;
+        auto mat_of = [&](Color c) {
+            return 10 * popcount(board.piece_bb(c, PAWN))
+                 + 30 * popcount(board.piece_bb(c, KNIGHT) | board.piece_bb(c, BISHOP))
+                 + 50 * popcount(board.piece_bb(c, ROOK))
+                 + 90 * popcount(board.piece_bb(c, QUEEN));
+        };
+        int mat_diff = mat_of(winner) - mat_of(loser);
+        progress = std::clamp(mat_diff / 3, -60, 80) + std::max(0, 7 - total_pieces) * 8;
     }
 
     if (wdl == WDL_WIN || wdl == WDL_CURSED_WIN) return (SCORE_TB_WIN - ply + progress);
@@ -1919,6 +1931,7 @@ bool rank_root_moves(const Board& board, std::vector<RootMove>& out_moves, bool&
         UndoState undo;
         copy.make_move(m, undo);
 
+        bool repeats = copy.is_repetition();
         WDL child_wdl = WDL_NONE;
         int child_dtz = probe_dtz(copy, &child_wdl);
         if (child_dtz >= 0) any_dtz = true;
@@ -1947,6 +1960,7 @@ bool rank_root_moves(const Board& board, std::vector<RootMove>& out_moves, bool&
         int rank = eff_wdl * 100000;
         if (eff_wdl > 0) {
             rank += (zeroing ? 5000 : 0) - dtz_plies * 4;
+            if (repeats) rank -= 50000;
             if (child_sc != SCORE_NONE) rank += (-child_sc) / 256;
         } else if (eff_wdl < 0) {
             rank += dtz_plies * 4;

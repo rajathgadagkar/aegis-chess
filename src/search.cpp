@@ -183,11 +183,43 @@ int Searcher::raw_eval_unscaled(const Worker& w, const Board& board, int ply) co
 }
 
 int Searcher::scale_eval(const Board& board, int ev) const {
-    int material = 3 * popcount(board.piece_bb(WHITE, KNIGHT) | board.piece_bb(BLACK, KNIGHT))
-                 + 3 * popcount(board.piece_bb(WHITE, BISHOP) | board.piece_bb(BLACK, BISHOP))
-                 + 5 * popcount(board.piece_bb(WHITE, ROOK)   | board.piece_bb(BLACK, ROOK))
-                 + 9 * popcount(board.piece_bb(WHITE, QUEEN)  | board.piece_bb(BLACK, QUEEN));
+    Bitboard wn = board.piece_bb(WHITE, KNIGHT), bn = board.piece_bb(BLACK, KNIGHT);
+    Bitboard wb = board.piece_bb(WHITE, BISHOP), bb = board.piece_bb(BLACK, BISHOP);
+    Bitboard wr = board.piece_bb(WHITE, ROOK),   br = board.piece_bb(BLACK, ROOK);
+    Bitboard wq = board.piece_bb(WHITE, QUEEN),  bq = board.piece_bb(BLACK, QUEEN);
+
+    int material = 3 * popcount(wn | bn)
+                 + 3 * popcount(wb | bb)
+                 + 5 * popcount(wr | br)
+                 + 9 * popcount(wq | bq);
     ev = (ev * (768 + material * 5)) / 1024;
+
+    // Opposite-colored bishop pure endgame scaling (7/10).
+    if ((wq | bq | wr | br | wn | bn) == 0ULL && popcount(wb) == 1 && popcount(bb) == 1) {
+        constexpr Bitboard LIGHT_SQ = 0x55AA55AA55AA55AAULL;
+        bool w_light = (wb & LIGHT_SQ) != 0ULL;
+        bool b_light = (bb & LIGHT_SQ) != 0ULL;
+        if (w_light != b_light) {
+            ev = (ev * 7) / 10;
+        }
+    }
+
+    // Insufficient mating material dampening for the side with a positive score.
+    if (ev != 0) {
+        Color strong = (ev > 0) ? board.side() : ~board.side();
+        if (board.piece_bb(strong, PAWN) == 0ULL &&
+            board.piece_bb(strong, QUEEN) == 0ULL &&
+            board.piece_bb(strong, ROOK) == 0ULL) {
+            int s_n = popcount(board.piece_bb(strong, KNIGHT));
+            int s_b = popcount(board.piece_bb(strong, BISHOP));
+            if (s_n + s_b <= 1) {
+                ev /= 8;
+            } else if (s_n == 2 && s_b == 0) {
+                ev /= 4;
+            }
+        }
+    }
+
     if (fifty_move_rule_) {
         int hmc = board.halfmove_clock();
         if (hmc >= 14) {
@@ -277,7 +309,7 @@ void Searcher::pick_best_move(Move* moves, int* scores, int count, int idx) cons
 
 int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, bool in_chk) {
     uint64_t ln = ++w.local_nodes;
-    if ((ln & 2047) == 0) {
+    if ((ln & 1023) == 0) {
         w.nodes.store(ln, std::memory_order_relaxed);
         w.tb_hits.store(w.local_tb_hits, std::memory_order_relaxed);
         check_time(w);
@@ -308,10 +340,20 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
     TTEntry tt_entry;
     Move tt_move{};
     bool tt_hit = tt_.probe(board.hash(), tt_entry);
+    auto tt_score_blocked = [&](int sc) -> bool {
+        if (tb_swindle_mode_) {
+            bool is_our_tb_loss = ((ply & 1) == 0) ? (sc <= -(tb::SCORE_TB_WIN - 512)) : (sc >= (tb::SCORE_TB_WIN - 512));
+            if (is_our_tb_loss) return true;
+        }
+        if (tb_fighting_draw_mode_ && sc == 0 && tt_entry.best_move.is_null()) {
+            return true;
+        }
+        return false;
+    };
     if (tt_hit) {
         tt_move = tt_entry.best_move;
-        if (!is_pv) {
-            int tt_score = TranspositionTable::score_from_tt(tt_entry.score, ply);
+        int tt_score = TranspositionTable::score_from_tt(tt_entry.score, ply);
+        if (!is_pv && !tt_score_blocked(tt_score)) {
             if (tt_entry.flag == TT_EXACT) return tt_score;
             if (tt_entry.flag == TT_LOWER && tt_score >= beta) return tt_score;
             if (tt_entry.flag == TT_UPPER && tt_score <= alpha) return tt_score;
@@ -343,7 +385,7 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
         best_score = stand_pat;
         if (tt_hit) {
             int tt_sc = TranspositionTable::score_from_tt(tt_entry.score, ply);
-            if (std::abs(tt_sc) < SCORE_MATE_IN_MAX) {
+            if (std::abs(tt_sc) < SCORE_MATE_IN_MAX && !tt_score_blocked(tt_sc)) {
                 if (tt_entry.flag == TT_EXACT ||
                     (tt_entry.flag == TT_LOWER && tt_sc > best_score) ||
                     (tt_entry.flag == TT_UPPER && tt_sc < best_score)) {
@@ -458,7 +500,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     w.pv_length[ply] = ply;
 
     uint64_t ln = ++w.local_nodes;
-    if ((ln & 2047) == 0) {
+    if ((ln & 1023) == 0) {
         w.nodes.store(ln, std::memory_order_relaxed);
         w.tb_hits.store(w.local_tb_hits, std::memory_order_relaxed);
         check_time(w);
@@ -496,8 +538,17 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                                (tb_fighting_draw_mode_ && tb_sc == 0);
                 if (!skip_tb) {
                     ++w.local_tb_hits;
-                    tt_.store(board.hash(), depth, tb_sc, TT_EXACT, Move{}, ply);
-                    return tb_sc;
+                    TTFlag tb_flag = (tb_sc > 0) ? TT_LOWER : ((tb_sc < 0) ? TT_UPPER : TT_EXACT);
+                    if (tb_flag == TT_EXACT ||
+                        (tb_flag == TT_LOWER && tb_sc >= beta) ||
+                        (tb_flag == TT_UPPER && tb_sc <= alpha)) {
+                        tt_.store(board.hash(), std::min(depth + 6, MAX_PLY - 1), tb_sc, tb_flag, Move{}, ply);
+                        return tb_sc;
+                    }
+                    if (is_pv) {
+                        if (tb_flag == TT_LOWER && tb_sc > alpha) alpha = tb_sc;
+                        else if (tb_flag == TT_UPPER && tb_sc < beta) beta = tb_sc;
+                    }
                 }
             }
         }
@@ -519,10 +570,18 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     TTEntry tt_entry;
     bool tt_hit = excluded.is_null() && !has_root_excl && tt_.probe(board.hash(), tt_entry);
     int tt_score = 0;
+    bool tt_blocked = false;
     if (tt_hit) {
         tt_move = tt_entry.best_move;
         tt_score = TranspositionTable::score_from_tt(tt_entry.score, ply);
-        if (!is_pv && tt_entry.depth >= depth) {
+        if (tb_swindle_mode_) {
+            bool is_our_tb_loss = ((ply & 1) == 0) ? (tt_score <= -(tb::SCORE_TB_WIN - 512)) : (tt_score >= (tb::SCORE_TB_WIN - 512));
+            if (is_our_tb_loss) tt_blocked = true;
+        }
+        if (tb_fighting_draw_mode_ && tt_score == 0 && tt_entry.best_move.is_null()) {
+            tt_blocked = true;
+        }
+        if (!is_pv && !tt_blocked && tt_entry.depth >= depth) {
             if (tt_entry.flag == TT_EXACT) return tt_score;
             if (tt_entry.flag == TT_LOWER && tt_score >= beta) return tt_score;
             if (tt_entry.flag == TT_UPPER && tt_score <= alpha) return tt_score;
@@ -591,7 +650,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     }
 
     int eval = static_ev;
-    if (!in_chk && tt_hit && std::abs(tt_score) < SCORE_MATE_IN_MAX) {
+    if (!in_chk && tt_hit && !tt_blocked && std::abs(tt_score) < SCORE_MATE_IN_MAX) {
         if (tt_entry.flag == TT_EXACT ||
             (tt_entry.flag == TT_LOWER && tt_score > eval) ||
             (tt_entry.flag == TT_UPPER && tt_score < eval)) {
@@ -1073,7 +1132,12 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                     if (tt_capture) r += params::LMRTtCapture;
                     if (is_killer_move) r -= LMR_SCALE;
                     if (w.cutoff_cnt[ply + 1] > 4) r += 512;
-                    if (moved_pt >= KNIGHT && moved_pt <= QUEEN) {
+                    if (moved_pt == PAWN) {
+                        int to_r = rank_of(m.to());
+                        if ((us == WHITE && to_r >= 5) || (us == BLACK && to_r <= 2)) {
+                            r -= LMR_SCALE;
+                        }
+                    } else if (moved_pt >= KNIGHT && moved_pt <= QUEEN) {
                         Bitboard lt = lesser_threats(moved_pt);
                         bool from_att = (lt & sq_bb(m.from())) != 0;
                         bool to_att   = (lt & sq_bb(m.to())) != 0;
@@ -1473,8 +1537,11 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
                     if (best_frac < 0.40) {
                         factor *= 1.30;
                     }
+                    if (low_time_no_inc_ && factor > 1.0) {
+                        factor = 1.0;
+                    }
                     dyn_soft = std::clamp(static_cast<int64_t>(soft_limit_ms_ * factor),
-                                          int64_t{10}, hard_limit_ms_);
+                                          int64_t{1}, hard_limit_ms_);
                 }
                 if (elapsed_ms() >= dyn_soft) break;
             }
@@ -1564,6 +1631,7 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
 
     time_managed_ = false;
     fixed_movetime_ = false;
+    low_time_no_inc_ = false;
     hard_limit_ms_ = 0;
     soft_limit_ms_ = 0;
     if (!limits.infinite) {
@@ -1579,10 +1647,14 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
                 time_managed_ = true;
                 int64_t avail = std::max<int64_t>(1, my_time - move_overhead_ms_);
                 int game_ply = std::max(0, (board.fullmove_number() - 1) * 2 + (board.side() == BLACK ? 1 : 0));
-                int mtg = limits.movestogo > 0 ? limits.movestogo : std::clamp(32 - game_ply / 10, 20, 32);
+                int mtg = limits.movestogo > 0
+                              ? limits.movestogo
+                              : (my_inc == 0 ? std::clamp(44 - game_ply / 12, 28, 44)
+                                             : std::clamp(32 - game_ply / 10, 20, 32));
+                low_time_no_inc_ = (my_inc == 0 && avail < 4000);
                 int64_t base = avail / mtg + (my_inc * 3) / 4;
-                soft_limit_ms_ = std::clamp(base, int64_t{1}, std::max<int64_t>(1, avail / 3));
-                hard_limit_ms_ = std::clamp(base * 2, soft_limit_ms_, std::max<int64_t>(1, (avail * 3) / 4));
+                soft_limit_ms_ = std::clamp(base, int64_t{1}, std::max<int64_t>(1, avail / 4));
+                hard_limit_ms_ = std::clamp(base * 2, soft_limit_ms_, std::max<int64_t>(1, avail / 2));
             }
         }
     }

@@ -984,12 +984,20 @@ void test_tb() {
         lim.max_depth = 5;
         lim.silent = true;
 
+        // Pre-populate TT from a 4-piece position that transitions into KPK (testing TT pollution resistance)
+        Board pre;
+        pre.set_fen("4k3/8/4K3/4P3/8/8/8/8 w - - 0 1");
+        searcher.set_multipv(2);
+        searcher.search(pre, lim);
+        searcher.set_multipv(1);
+
         Board kpk_loss;
         kpk_loss.set_fen("4k3/8/4K3/4P3/8/8/8/8 b - - 0 1");
+        // Do NOT clear_tt() here: Swindle Mode must ignore any stale TB-loss TT entries
         SearchResult r_loss = searcher.search(kpk_loss, lim);
         check(!r_loss.best_move.is_null() && r_loss.depth >= 5 && r_loss.nodes > 1 &&
               r_loss.score > -tb::SCORE_TB_WIN + 500,
-              "TB: Swindle Mode searches losing TB position to full depth (" +
+              "TB: Swindle Mode searches losing TB position to full depth without TT pollution (" +
                   std::to_string(r_loss.depth) + " ply, score " + std::to_string(r_loss.score) + ")");
     }
 
@@ -1006,6 +1014,30 @@ void test_tb() {
         check(!r_draw.best_move.is_null() && r_draw.depth >= 5 && r_draw.nodes > 1,
               "TB: Fighting Draw Mode searches drawn TB position with 2+ optimal moves (" +
                   r_draw.best_move.to_uci() + ", depth " + std::to_string(r_draw.depth) + ")");
+
+        // Insufficient mating material dampening (KB vs KP: White has 0 pawns and 1 bishop, cannot win)
+        Board kb_kp;
+        kb_kp.set_fen("4k3/8/8/4p3/8/8/4B3/4K3 w - - 0 1");
+        searcher.clear_tt();
+        SearchResult r_kb = searcher.search(kb_kp, lim);
+        check(r_kb.score < 120,
+              "Endgame: Insufficient mating material dampens KB vs KP positive eval (" +
+                  std::to_string(r_kb.score) + " cp)");
+
+        // Root DTZ 3-fold repetition guard: winning KPK demotes a repeating move below non-repeating win
+        Board rep_kpk;
+        rep_kpk.set_fen("4k3/8/4K3/4P3/8/8/8/8 w - - 0 1");
+        UndoState u1, u2, u3, u4;
+        rep_kpk.make_move(Move(E6, D6, QUIET), u1);
+        rep_kpk.make_move(Move(E8, D8, QUIET), u2);
+        rep_kpk.make_move(Move(D6, E6, QUIET), u3);
+        rep_kpk.make_move(Move(D8, E8, QUIET), u4);
+        std::vector<tb::RootMove> ranked_rep;
+        bool has_dtz_rep = false;
+        bool rep_ok = tb::rank_root_moves(rep_kpk, ranked_rep, has_dtz_rep) &&
+                      !ranked_rep.empty() && ranked_rep[0].move.to_uci() != "e6d6";
+        check(rep_ok, "TB: Root DTZ repetition guard avoids repeating winning move (picked " +
+                  (ranked_rep.empty() ? std::string("none") : ranked_rep[0].move.to_uci()) + ")");
 
         // Explicit searchmoves restriction must only pick from allowed list
         Board sp;

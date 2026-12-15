@@ -238,7 +238,7 @@ void UCIEngine::handle_setoption(const std::string& args) {
         searcher_.set_fifty_move_rule(en);
         tb::set_rule50(en);
         searcher_.clear_tt();
-    } else if (name == "MoveOverhead" && !value.empty()) {
+    } else if ((name == "Move Overhead" || name == "MoveOverhead") && !value.empty()) {
         searcher_.set_move_overhead(std::clamp(std::stoi(value), 0, 5000));
 #ifdef AEGIS_TUNE
     } else if (!value.empty() && params::set_tunable(name, std::stoi(value))) {
@@ -339,7 +339,7 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name SyzygyProbeDepth type spin default 1 min 1 max 64\n"
                   << "option name SyzygyProbeLimit type spin default 7 min 0 max 7\n"
                   << "option name FiftyMoveRule type check default true\n"
-                  << "option name MoveOverhead type spin default 25 min 0 max 5000\n";
+                  << "option name Move Overhead type spin default 25 min 0 max 5000\n";
 #ifdef AEGIS_TUNE
         for (const auto& p : params::all_tunables()) {
             std::cout << "option name " << p.name << " type spin default " << p.default_val

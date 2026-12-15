@@ -158,6 +158,7 @@ private:
     int64_t soft_limit_ms_ = 0;
     bool time_managed_ = false;
     bool fixed_movetime_ = false;
+    bool low_time_no_inc_ = false;
 
     uint64_t total_nodes() const;
     uint64_t total_tb_hits() const;
