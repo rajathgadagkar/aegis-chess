@@ -477,12 +477,19 @@ def export_nnue(model, out_path: str, num_kb: int, hidden_sz: int, arch: str):
 
 
 def train_gpu(args):
+    from concurrent.futures import ThreadPoolExecutor
+    from collections import deque
     import torch
     import torch.nn as nn
 
     hidden_sz = args.hidden
     device = torch.device("cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu"))
-    print(f"=== AegisChess GPU NNUE Trainer | Device: {device} | kb={args.kb} | hidden={hidden_sz} | arch={args.arch} ===", flush=True)
+    print(
+        f"=== AegisChess GPU NNUE Trainer | Device: {device} | kb={args.kb} | hidden={hidden_sz} "
+        f"| arch={args.arch} | loss_p={args.loss_power} | sched={args.lr_schedule} "
+        f"| swa={args.swa_epochs} | workers={args.workers} ===",
+        flush=True,
+    )
 
     data = MultiMemmapDataset(args.data)
     n_total = len(data)
@@ -560,14 +567,32 @@ def train_gpu(args):
         {"params": [model.ft_res.weight], "lr": args.lr * 0.5, "weight_decay": 1e-3},
     ])
 
+    start_epoch = 1
+    best_val = float("inf")
+    best_state = None
+    swa_sum = None
+    swa_count = 0
+
+    if args.resume_pt and os.path.exists(args.resume_pt):
+        ckpt = torch.load(args.resume_pt, map_location=device, weights_only=False)
+        model.load_state_dict(ckpt["model"])
+        if "optimizer" in ckpt:
+            optimizer.load_state_dict(ckpt["optimizer"])
+        start_epoch = int(ckpt.get("epoch", 0)) + 1
+        best_val = float(ckpt.get("best_val", float("inf")))
+        best_state = ckpt.get("best_state", None)
+        swa_sum = ckpt.get("swa_sum", None)
+        swa_count = int(ckpt.get("swa_count", 0))
+        print(f"Resumed checkpoint {args.resume_pt} at epoch {start_epoch} (best_val_mse={best_val:.6f})", flush=True)
+
     pad_base = BASE_IN_SZ
     pad_kb = args.kb * BASE_IN_SZ
+    pin_mem = (device.type == "cuda")
 
-    def prepare_batch(indices: np.ndarray):
+    def prepare_batch_cpu(indices: np.ndarray):
         batch = data[indices]
         wf = batch["feats"].astype(np.int32)  # (B, 32), 65535 = pad
         valid = wf < 768
-        # Extract king squares from White king (320..383) and Black king (704..767)
         wk_mask = (wf >= 320) & (wf < 384)
         bk_mask = (wf >= 704) & (wf < 768)
         wk_sq = np.where(wk_mask, wf - 320, 0).max(axis=1)
@@ -600,92 +625,183 @@ def train_gpu(args):
         eff_wdl = np.where(has_wdl, args.wdl, 0.0)
         target = (1.0 - eff_wdl) / (1.0 + np.exp(-score_stm / K_SCALE)) + eff_wdl * wdl_stm
 
-        return (
-            torch.from_numpy(us_base).to(device, non_blocking=True),
-            torch.from_numpy(us_kb).to(device, non_blocking=True),
-            torch.from_numpy(th_base).to(device, non_blocking=True),
-            torch.from_numpy(th_kb).to(device, non_blocking=True),
-            torch.from_numpy(buckets).to(device, non_blocking=True),
-            torch.from_numpy(target.astype(np.float32)).to(device, non_blocking=True),
+        tensors = (
+            torch.from_numpy(us_base),
+            torch.from_numpy(us_kb),
+            torch.from_numpy(th_base),
+            torch.from_numpy(th_kb),
+            torch.from_numpy(buckets),
+            torch.from_numpy(target.astype(np.float32)),
         )
+        if pin_mem:
+            tensors = tuple(t.pin_memory() for t in tensors)
+        return len(indices), tensors
 
-    def eval_val():
+    def iter_batches(pool, all_indices: np.ndarray, batch_size: int):
+        n = len(all_indices)
+        if pool is None:
+            for i in range(0, n, batch_size):
+                bs, tensors = prepare_batch_cpu(all_indices[i:i + batch_size])
+                yield bs, tuple(t.to(device, non_blocking=True) for t in tensors)
+            return
+        max_inflight = max(2, args.workers * 2)
+        q = deque()
+        pos = 0
+        while pos < n and len(q) < max_inflight:
+            q.append(pool.submit(prepare_batch_cpu, all_indices[pos:pos + batch_size]))
+            pos += batch_size
+        while q:
+            bs, tensors = q.popleft().result()
+            if pos < n:
+                q.append(pool.submit(prepare_batch_cpu, all_indices[pos:pos + batch_size]))
+                pos += batch_size
+            yield bs, tuple(t.to(device, non_blocking=True) for t in tensors)
+
+    loss_power = float(args.loss_power)
+
+    def compute_loss(pred, tgt):
+        diff = torch.abs(pred - tgt)
+        if loss_power == 2.0:
+            return (diff * diff).mean()
+        return (diff.clamp_min(1e-7) ** loss_power).mean()
+
+    def lr_at_step(step: int, total_steps: int, warmup_steps: int) -> float:
+        if warmup_steps > 0 and step < warmup_steps:
+            return args.lr * float(step + 1) / float(warmup_steps)
+        rem_steps = max(1, total_steps - warmup_steps)
+        prog = min(1.0, max(0.0, float(step - warmup_steps) / float(rem_steps)))
+        min_frac = 0.03
+        if args.lr_schedule == "wsd":
+            stable_frac = 0.65
+            if prog < stable_frac:
+                return args.lr
+            decay_prog = (prog - stable_frac) / max(1e-6, 1.0 - stable_frac)
+            return args.lr * (min_frac + (1.0 - min_frac) * 0.5 * (1.0 + math.cos(math.pi * decay_prog)))
+        return args.lr * (min_frac + (1.0 - min_frac) * 0.5 * (1.0 + math.cos(math.pi * prog)))
+
+    def eval_val(pool):
         model.eval()
-        tot_loss = 0.0
+        tot_mse = 0.0
+        tot_p = 0.0
         tot_n = 0
         with torch.no_grad():
-            for i in range(0, len(val_idx), args.batch):
-                idx = val_idx[i:i + args.batch]
-                ub, uk, tb, tk, bkt, tgt = prepare_batch(idx)
+            for bs, (ub, uk, tb, tk, bkt, tgt) in iter_batches(pool, val_idx, args.batch):
                 out = model(ub, uk, tb, tk, bkt)
                 pred = torch.sigmoid(out * (SCALE / K_SCALE))
-                tot_loss += ((pred - tgt) ** 2).sum().item()
-                tot_n += len(idx)
-        return tot_loss / max(1, tot_n)
+                diff = torch.abs(pred - tgt)
+                tot_mse += (diff * diff).sum().item()
+                tot_p += (diff.clamp_min(1e-7) ** loss_power).sum().item()
+                tot_n += bs
+        denom = max(1, tot_n)
+        return tot_mse / denom, tot_p / denom
 
     rng = np.random.default_rng(args.seed)
-    best_val = float("inf")
-    best_state = None
     use_amp = (device.type == "cuda")
     amp_dtype = torch.bfloat16 if (use_amp and torch.cuda.is_bf16_supported()) else torch.float16
     scaler = torch.amp.GradScaler("cuda", enabled=(use_amp and amp_dtype == torch.float16))
 
-    for ep in range(1, args.epochs + 1):
-        t_ep = time.time()
-        progress = (ep - 1) / max(1, args.epochs - 1)
-        cur_lr = args.lr * (0.05 + 0.95 * 0.5 * (1.0 + math.cos(math.pi * progress)))
-        optimizer.param_groups[0]["lr"] = cur_lr
-        optimizer.param_groups[1]["lr"] = cur_lr * 0.5
+    steps_per_epoch = (len(train_idx) + args.batch - 1) // args.batch
+    total_steps = max(1, args.epochs * steps_per_epoch)
+    warmup_steps = int(round(args.warmup_epochs * steps_per_epoch))
+    global_step = (start_epoch - 1) * steps_per_epoch
+    swa_start_epoch = args.epochs - args.swa_epochs + 1 if args.swa_epochs > 0 else (args.epochs + 1)
 
-        perm = rng.permutation(train_idx)
-        model.train()
-        tr_loss = 0.0
-        tr_n = 0
+    pool = ThreadPoolExecutor(max_workers=args.workers) if args.workers > 0 else None
+    try:
+        for ep in range(start_epoch, args.epochs + 1):
+            t_ep = time.time()
+            perm = rng.permutation(train_idx)
+            model.train()
+            tr_loss = 0.0
+            tr_n = 0
+            cur_lr = args.lr
 
-        for i in range(0, len(perm), args.batch):
-            idx = perm[i:i + args.batch]
-            ub, uk, tb, tk, bkt, tgt = prepare_batch(idx)
-            optimizer.zero_grad(set_to_none=True)
-            with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
-                out = model(ub, uk, tb, tk, bkt)
-                pred = torch.sigmoid(out * (SCALE / K_SCALE))
-                loss = ((pred - tgt) ** 2).mean()
-            if scaler.is_enabled():
-                scaler.scale(loss).backward()
-                scaler.step(optimizer)
-                scaler.update()
-            else:
-                loss.backward()
-                optimizer.step()
+            for bs, (ub, uk, tb, tk, bkt, tgt) in iter_batches(pool, perm, args.batch):
+                cur_lr = lr_at_step(global_step, total_steps, warmup_steps)
+                optimizer.param_groups[0]["lr"] = cur_lr
+                optimizer.param_groups[1]["lr"] = cur_lr * 0.5
+                global_step += 1
 
-            with torch.no_grad():
-                model.ft_shared.weight[:BASE_IN_SZ].clamp_(-1.98, 1.98)
-                model.ft_res.weight[:pad_kb].clamp_(-1.25, 1.25)
-                model.ft_b.clamp_(-1.98, 1.98)
-                if args.arch == "pairwise_l1":
-                    model.l1_w.clamp_(-1.98, 1.98)
-                    model.l1_b.clamp_(-3.98, 3.98)
-                    model.l2_w.clamp_(-7.98, 7.98)
-                    model.skip_w.clamp_(-7.98, 7.98)
+                optimizer.zero_grad(set_to_none=True)
+                with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
+                    out = model(ub, uk, tb, tk, bkt)
+                    pred = torch.sigmoid(out * (SCALE / K_SCALE))
+                    loss = compute_loss(pred, tgt)
+                if scaler.is_enabled():
+                    scaler.scale(loss).backward()
+                    scaler.step(optimizer)
+                    scaler.update()
                 else:
-                    model.out_w.clamp_(-1.98, 1.98)
-                model.out_b.clamp_(-3.98, 3.98)
+                    loss.backward()
+                    optimizer.step()
 
-            tr_loss += loss.item() * len(idx)
-            tr_n += len(idx)
+                with torch.no_grad():
+                    model.ft_shared.weight[:BASE_IN_SZ].clamp_(-1.98, 1.98)
+                    model.ft_res.weight[:pad_kb].clamp_(-1.25, 1.25)
+                    model.ft_b.clamp_(-1.98, 1.98)
+                    if args.arch == "pairwise_l1":
+                        model.l1_w.clamp_(-1.98, 1.98)
+                        model.l1_b.clamp_(-3.98, 3.98)
+                        model.l2_w.clamp_(-7.98, 7.98)
+                        model.skip_w.clamp_(-7.98, 7.98)
+                    else:
+                        model.out_w.clamp_(-1.98, 1.98)
+                    model.out_b.clamp_(-3.98, 3.98)
 
-        val_mse = eval_val()
-        improved = val_mse < best_val
-        if improved:
-            best_val = val_mse
-            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                tr_loss += loss.item() * bs
+                tr_n += bs
+
+            val_mse, val_p = eval_val(pool)
+            improved = val_mse < best_val
+            if improved:
+                best_val = val_mse
+                best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                export_nnue(model, args.out, args.kb, hidden_sz, args.arch)
+
+            if ep >= swa_start_epoch:
+                if swa_sum is None:
+                    swa_sum = {k: v.detach().cpu().float().clone() for k, v in model.state_dict().items()}
+                else:
+                    for k, v in model.state_dict().items():
+                        swa_sum[k].add_(v.detach().cpu().float())
+                swa_count += 1
+
+            if args.save_pt:
+                torch.save({
+                    "epoch": ep,
+                    "model": model.state_dict(),
+                    "optimizer": optimizer.state_dict(),
+                    "best_val": best_val,
+                    "best_state": best_state,
+                    "swa_sum": swa_sum,
+                    "swa_count": swa_count,
+                }, args.save_pt)
+
+            dt = time.time() - t_ep
+            pos_s = tr_n / max(1e-3, dt)
+            print(
+                f"Epoch {ep:3d}/{args.epochs} | lr={cur_lr:.6f} | train_p={tr_loss / max(1, tr_n):.6f} "
+                f"| val_mse={val_mse:.6f} | val_p={val_p:.6f}{' *' if improved else ''}"
+                f"{' [SWA]' if ep >= swa_start_epoch else ''} | {dt:.1f}s ({pos_s / 1e6:.2f}M pos/s)",
+                flush=True,
+            )
+
+        if swa_sum is not None and swa_count >= 2:
+            swa_state = {k: (v / float(swa_count)).to(dtype=model.state_dict()[k].dtype) for k, v in swa_sum.items()}
+            model.load_state_dict(swa_state)
+            swa_mse, swa_p = eval_val(pool)
+            print(f"SWA ({swa_count} epochs) | val_mse={swa_mse:.6f} | val_p={swa_p:.6f} (best single={best_val:.6f})", flush=True)
+            if swa_mse <= best_val:
+                best_val = swa_mse
+                best_state = swa_state
+                print("SWA beat best single epoch -> exporting SWA weights!", flush=True)
+
+        if best_state is not None:
+            model.load_state_dict(best_state)
             export_nnue(model, args.out, args.kb, hidden_sz, args.arch)
-        print(f"Epoch {ep:3d}/{args.epochs} | lr={cur_lr:.6f} | train_mse={tr_loss / tr_n:.6f} "
-              f"| val_mse={val_mse:.6f}{' *' if improved else ''} | {time.time() - t_ep:.1f}s", flush=True)
-
-    if best_state is not None:
-        model.load_state_dict(best_state)
-        export_nnue(model, args.out, args.kb, hidden_sz, args.arch)
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=True)
 
 
 def main():
@@ -708,15 +824,22 @@ def main():
 
     t = sub.add_parser("train", help="Train NNUE on GPU and export .nnue")
     t.add_argument("--data", nargs="+", required=True, help="One or more .bin files")
-    t.add_argument("--kb", type=int, choices=[4, 8, 16], default=8)
-    t.add_argument("--hidden", type=int, choices=[128, 256, 512], default=128)
-    t.add_argument("--arch", choices=["screlu", "pairwise", "pairwise_l1"], default="pairwise_l1")
-    t.add_argument("--epochs", type=int, default=15)
+    t.add_argument("--kb", type=int, choices=[4, 8, 16], default=16)
+    t.add_argument("--hidden", type=int, choices=[128, 256, 512], default=512)
+    t.add_argument("--arch", choices=["screlu", "pairwise", "pairwise_l1"], default="pairwise")
+    t.add_argument("--epochs", type=int, default=20)
     t.add_argument("--batch", type=int, default=16384)
     t.add_argument("--lr", type=float, default=0.0012)
+    t.add_argument("--lr-schedule", choices=["wsd", "cosine"], default="wsd")
+    t.add_argument("--warmup-epochs", type=float, default=1.0)
+    t.add_argument("--loss-power", type=float, default=2.5, help="WDL error exponent (2.5 standard for NNUE)")
+    t.add_argument("--swa-epochs", type=int, default=4, help="Average weights over final N epochs (0 to disable)")
+    t.add_argument("--workers", type=int, default=4, help="Background CPU prefetch threads for batch prep")
     t.add_argument("--wdl", type=float, default=0.10)
     t.add_argument("--seed", type=int, default=2026)
-    t.add_argument("--out", default="aegis-v10-128pw.nnue")
+    t.add_argument("--save-pt", default="", help="Optional PyTorch checkpoint path for resume")
+    t.add_argument("--resume-pt", default="", help="Resume training from a saved .pt checkpoint")
+    t.add_argument("--out", default="aegis-v11.nnue")
 
     args = p.parse_args()
     if args.cmd == "convert":

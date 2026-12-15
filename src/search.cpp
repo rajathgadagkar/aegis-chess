@@ -416,6 +416,9 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
         }
         ++legal_moves;
 
+        w.prev_move[ply] = m;
+        w.prev_piece[ply] = moved_piece;
+
         bool child_chk = board.in_check();
         int score = -quiescence(w, board, -beta, -alpha, ply + 1, child_chk);
         board.unmake_move(m, undo);
@@ -518,7 +521,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     w.cutoff_cnt[ply + 1] = 0;
 
     // Internal Iterative Reductions (IIR)
-    if (depth >= 4 && tt_move.is_null() && excluded.is_null() && !in_chk) {
+    if (((cut_node && depth >= 3) || depth >= 4) && tt_move.is_null() && excluded.is_null() && !in_chk) {
         --depth;
     }
 
@@ -652,6 +655,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                     Move cm = caps[i];
                     if (!board.see_ge(cm, prob_beta - static_ev)) continue;
 
+                    Piece pc_moved = board.piece_on(cm.from());
                     UndoState undo;
                     if (w.use_nnue) w.nnue_stack.push_move(board, cm, ply);
                     board.make_move(cm, undo);
@@ -660,6 +664,10 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                         board.unmake_move(cm, undo);
                         continue;
                     }
+
+                    w.prev_move[ply] = cm;
+                    w.prev_piece[ply] = pc_moved;
+                    if (ply + 1 < MAX_PLY) w.prior_reduction[ply + 1] = 0;
 
                     bool pc_chk = board.in_check();
                     int score = -quiescence(w, board, -prob_beta, -prob_beta + 1, ply + 1, pc_chk);
@@ -986,7 +994,9 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             } else if (s_beta >= beta) {
                 return s_beta;
             } else if (tt_score >= beta) {
-                extension = -1;
+                extension = -2;
+            } else if (cut_node) {
+                extension = -2;
             }
         }
 
@@ -1008,11 +1018,18 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         bool gives_check = board.in_check();
 
         if (!is_root && !is_pv && !in_chk && !mate_threat && excluded.is_null() &&
-            best_score > -SCORE_MATE_IN_MAX && legal_moves > 1 && is_quiet && !gives_check &&
-            lmr_d <= 6 && std::abs(alpha) < SCORE_MATE_IN_MAX &&
-            eval + 110 + params::FPMargin * lmr_d <= alpha) {
-            board.unmake_move(m, undo);
-            continue;
+            best_score > -SCORE_MATE_IN_MAX && legal_moves > 1 && !gives_check &&
+            std::abs(alpha) < SCORE_MATE_IN_MAX) {
+            if (is_quiet && lmr_d <= 6 &&
+                eval + 110 + params::FPMargin * lmr_d <= alpha) {
+                board.unmake_move(m, undo);
+                continue;
+            }
+            if (m.is_capture() && !m.is_promotion() && cap_victim < PIECE_TYPE_NB &&
+                lmr_d <= 4 && eval + Q_PIECE_VAL[cap_victim] + 180 + 120 * lmr_d <= alpha) {
+                board.unmake_move(m, undo);
+                continue;
+            }
         }
 
         w.prev_move[ply] = m;
