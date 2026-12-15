@@ -326,7 +326,7 @@
 
   let worker = null;
   function spawnWorker() {
-    const w = new Worker("./engine-worker.js?v=4.11.0");
+    const w = new Worker("./engine-worker.js?v=4.11.1");
     w.onmessage = handleWorkerMessage;
     return w;
   }
@@ -1481,13 +1481,13 @@
     if (msg.type === "ready") {
       if (engineBadge) {
         if (msg.backend === "wasm" && msg.nnue) {
-          engineBadge.textContent = `v${msg.version} WASM · NNUE v10`;
+          engineBadge.textContent = `v${msg.version} WASM · NNUE v11`;
           engineBadge.title = `AegisChess v${msg.version} C++17 WebAssembly + ${msg.network}`;
         } else if (msg.backend === "wasm") {
           engineBadge.textContent = `v${msg.version} WASM`;
           engineBadge.title = `AegisChess v${msg.version} C++17 WebAssembly`;
         } else {
-          engineBadge.textContent = "v4.11.0 Studio (JS)";
+          engineBadge.textContent = "v4.11.1 Studio (JS)";
           engineBadge.title = "JavaScript fallback engine";
         }
       }

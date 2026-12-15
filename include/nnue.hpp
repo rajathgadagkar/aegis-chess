@@ -101,6 +101,9 @@ struct alignas(64) Network {
     int32_t out_bias[OUTPUT_BUCKETS]{};
     // 2-layer AEGISNN5 head: (H pairwise activations) -> L1_SIZE (16) SCReLU -> 1 + direct skip
     alignas(64) int8_t  l1_weights[OUTPUT_BUCKETS][L1_SIZE][HIDDEN_SIZE]{};
+    // Pre-transposed L1 weights in contiguous 16-byte strips for single-pass NEON matmul:
+    // l1_weights_t[bucket][strip][j * 16 + k] == l1_weights[bucket][j][strip * 16 + k]
+    alignas(64) int8_t  l1_weights_t[OUTPUT_BUCKETS][HIDDEN_SIZE / 16][L1_SIZE * 16]{};
     alignas(64) int32_t l1_biases[OUTPUT_BUCKETS][L1_SIZE]{};
     alignas(64) int16_t l2_weights[OUTPUT_BUCKETS][L1_SIZE]{};
     alignas(64) int16_t skip_weights[OUTPUT_BUCKETS][HIDDEN_SIZE]{};
@@ -112,6 +115,9 @@ struct alignas(64) Network {
     bool fast_screlu_safe = false;   // true when max |out_weights| <= 127 (exact int16->int32 NEON fast path)
     bool loaded = false;
 };
+
+// Pre-transpose AEGISNN5 L1 weights into 4-byte chunks for sparse matmul inference.
+void prepare_l1_weights(Network& net);
 
 // Global active network and UCI toggle state.
 bool load_network(const std::string& path, bool compact = true);

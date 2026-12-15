@@ -499,6 +499,7 @@ void test_nnue() {
             }
             l1.out_bias[b] = static_cast<int32_t>(next_i16(2000));
         }
+        nnue::prepare_l1_weights(l1);
 
         // 7a. Incremental + Finny table equivalence on all legal moves
         bool inc_ok_l1 = true;
