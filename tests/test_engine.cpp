@@ -975,6 +975,50 @@ void test_tb() {
               "TB: Search SyzygyProbeLimit (0 vs 7), tbhits tracking (" +
                   std::to_string(r_on.tb_hits) + "), and MultiPV root filtering");
     }
+
+    // 10. Losing-TB Swindle Mode: search normally instead of returning an instant blind DTZ loss
+    {
+        Searcher searcher(8);
+        SearchLimits lim;
+        lim.max_depth = 5;
+        lim.silent = true;
+
+        Board kpk_loss;
+        kpk_loss.set_fen("4k3/8/4K3/4P3/8/8/8/8 b - - 0 1");
+        SearchResult r_loss = searcher.search(kpk_loss, lim);
+        check(!r_loss.best_move.is_null() && r_loss.depth >= 5 && r_loss.nodes > 1 &&
+              r_loss.score > -tb::SCORE_TB_WIN + 500,
+              "TB: Swindle Mode searches losing TB position to full depth (" +
+                  std::to_string(r_loss.depth) + " ply, score " + std::to_string(r_loss.score) + ")");
+    }
+
+    // 11. Fighting Draw Mode & searchmoves: searches among TB-verified drawing moves when 2+ exist
+    {
+        Searcher searcher(8);
+        SearchLimits lim;
+        lim.max_depth = 5;
+        lim.silent = true;
+
+        Board kpk_draw;
+        kpk_draw.set_fen("7k/8/8/8/8/8/7P/7K w - - 0 1");
+        SearchResult r_draw = searcher.search(kpk_draw, lim);
+        check(!r_draw.best_move.is_null() && r_draw.depth >= 5 && r_draw.nodes > 1,
+              "TB: Fighting Draw Mode searches drawn TB position with 2+ optimal moves (" +
+                  r_draw.best_move.to_uci() + ", depth " + std::to_string(r_draw.depth) + ")");
+
+        // Explicit searchmoves restriction must only pick from allowed list
+        Board sp;
+        sp.set_fen(Board::STARTPOS_FEN);
+        SearchLimits sm_lim;
+        sm_lim.max_depth = 4;
+        sm_lim.silent = true;
+        sm_lim.searchmoves.push_back(Move(A2, A3, QUIET));
+        sm_lim.searchmoves.push_back(Move(H2, H3, QUIET));
+        SearchResult r_sm = searcher.search(sp, sm_lim);
+        std::string sm_uci = r_sm.best_move.to_uci();
+        check(sm_uci == "a2a3" || sm_uci == "h2h3",
+              "UCI: searchmoves restricts root search strictly to allowed moves (" + sm_uci + ")");
+    }
 }
 
 void test_pseudo_legal() {

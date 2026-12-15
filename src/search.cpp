@@ -293,8 +293,12 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
     if (tb_probe_limit_ > 0 && popcount(board.all_occ()) <= std::min(tb_probe_limit_, 4)) {
         int tb_sc = tb::probe_builtin_score(board, ply);
         if (tb_sc != SCORE_NONE) {
-            ++w.local_tb_hits;
-            return tb_sc;
+            bool skip_tb = (tb_swindle_mode_ && (((ply & 1) == 0) ? (tb_sc < 0) : (tb_sc > 0))) ||
+                           (tb_fighting_draw_mode_ && tb_sc == 0);
+            if (!skip_tb) {
+                ++w.local_tb_hits;
+                return tb_sc;
+            }
         }
     }
 
@@ -488,9 +492,13 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         if (tb_limit > 0 && depth >= tb_probe_depth_ && board.castling() == NO_CASTLING && popcount(board.all_occ()) <= tb_limit) {
             int tb_sc = tb::probe_score(board, ply);
             if (tb_sc != SCORE_NONE) {
-                ++w.local_tb_hits;
-                tt_.store(board.hash(), depth, tb_sc, TT_EXACT, Move{}, ply);
-                return tb_sc;
+                bool skip_tb = (tb_swindle_mode_ && (((ply & 1) == 0) ? (tb_sc < 0) : (tb_sc > 0))) ||
+                               (tb_fighting_draw_mode_ && tb_sc == 0);
+                if (!skip_tb) {
+                    ++w.local_tb_hits;
+                    tt_.store(board.hash(), depth, tb_sc, TT_EXACT, Move{}, ply);
+                    return tb_sc;
+                }
             }
         }
         alpha = std::max(alpha, -SCORE_MATE + ply);
@@ -1487,41 +1495,70 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
     max_nodes_ = limits.max_nodes;
     start_time_ = std::chrono::steady_clock::now();
     tb_root_filter_.clear();
+    tb_swindle_mode_ = false;
+    tb_fighting_draw_mode_ = false;
 
-    // Root tablebase probing: instant DTZ move for single-PV timed search,
-    // or WDL-optimal root move filtering for MultiPV, infinite analysis, and WDL-only sets.
+    // Root tablebase probing:
+    // - Pure win (WDL_WIN) or forced single drawing move: instant optimal DTZ move for single-PV timed search.
+    // - Draw / Cursed Win / Blessed Loss with 2+ optimal moves: Fighting Draw Mode (restrict root moves to
+    //   only TB-verified drawing moves and search with NNUE skipping flat 0 TB cutoffs to maximize pressure).
+    // - Pure loss (WDL_LOSS): Swindle Mode (search all moves with NNUE skipping losing TB cutoffs to fight).
     int tb_limit = std::min(tb_probe_limit_, tb::max_pieces());
     if (tb_limit > 0 && board.castling() == NO_CASTLING && popcount(board.all_occ()) <= tb_limit) {
         std::vector<tb::RootMove> ranked;
         bool has_dtz = false;
         if (tb::rank_root_moves(board, ranked, has_dtz) && !ranked.empty()) {
-            if (!limits.infinite && multipv_ == 1 && has_dtz) {
-                SearchResult tb_res;
-                tb_res.best_move = ranked[0].move;
-                tb_res.score = ranked[0].score;
-                tb_res.depth = 1;
-                tb_res.nodes = 1;
-                tb_res.tb_hits = 1;
-                tb_res.elapsed_ms = 0;
-                tb_res.pv.push_back(ranked[0].move);
-                tb_res.multipv_lines.push_back({ranked[0].move, ranked[0].score, tb_res.pv});
-                if (!limits.silent) {
-                    std::lock_guard<std::mutex> io_lock(uci_io_mutex());
-                    std::cout << "info depth 1 score cp " << tb_res.score
-                              << " nodes 1 nps 1000 hashfull " << tt_.hashfull_permille()
-                              << " tbhits 1 time 0 pv " << tb_res.best_move.to_uci() << std::endl;
-                }
-                return tb_res;
-            }
-            // Filter root moves to the optimal WDL class whenever enough optimal moves exist for MultiPV
             tb::WDL best_wdl = ranked[0].wdl;
-            std::vector<Move> optimal;
-            for (const auto& rm : ranked) {
-                if (rm.wdl == best_wdl) optimal.push_back(rm.move);
+            if (best_wdl == tb::WDL_LOSS) {
+                tb_swindle_mode_ = true;
+            } else {
+                std::vector<Move> optimal;
+                for (const auto& rm : ranked) {
+                    if (rm.wdl == best_wdl) optimal.push_back(rm.move);
+                }
+                bool is_draw_class = (best_wdl == tb::WDL_DRAW ||
+                                      best_wdl == tb::WDL_CURSED_WIN ||
+                                      best_wdl == tb::WDL_BLESSED_LOSS);
+                bool use_fighting_draw = is_draw_class && optimal.size() >= 2;
+                if (use_fighting_draw) {
+                    tb_fighting_draw_mode_ = true;
+                }
+                if (!use_fighting_draw && limits.searchmoves.empty() && !limits.infinite && multipv_ == 1 && has_dtz) {
+                    SearchResult tb_res;
+                    tb_res.best_move = ranked[0].move;
+                    tb_res.score = ranked[0].score;
+                    tb_res.depth = 1;
+                    tb_res.nodes = 1;
+                    tb_res.tb_hits = 1;
+                    tb_res.elapsed_ms = 0;
+                    tb_res.pv.push_back(ranked[0].move);
+                    tb_res.multipv_lines.push_back({ranked[0].move, ranked[0].score, tb_res.pv});
+                    if (!limits.silent) {
+                        std::lock_guard<std::mutex> io_lock(uci_io_mutex());
+                        std::cout << "info depth 1 score cp " << tb_res.score
+                                  << " nodes 1 nps 1000 hashfull " << tt_.hashfull_permille()
+                                  << " tbhits 1 time 0 pv " << tb_res.best_move.to_uci() << std::endl;
+                    }
+                    return tb_res;
+                }
+                if (static_cast<int>(optimal.size()) >= multipv_) {
+                    tb_root_filter_ = std::move(optimal);
+                }
             }
-            if (static_cast<int>(optimal.size()) >= multipv_) {
-                tb_root_filter_ = std::move(optimal);
+        }
+    }
+
+    if (!limits.searchmoves.empty()) {
+        if (tb_root_filter_.empty()) {
+            tb_root_filter_ = limits.searchmoves;
+        } else {
+            std::vector<Move> inter;
+            for (Move sm : limits.searchmoves) {
+                for (Move tm : tb_root_filter_) {
+                    if (sm == tm) { inter.push_back(sm); break; }
+                }
             }
+            tb_root_filter_ = inter.empty() ? limits.searchmoves : std::move(inter);
         }
     }
 

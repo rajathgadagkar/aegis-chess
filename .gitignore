@@ -3,6 +3,7 @@ aegis-tune
 aegis-tests
 aegis-tuner
 aegis-nnue-trainer
+aegis-datagen
 build/
 tools/bin/
 books/

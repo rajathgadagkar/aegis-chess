@@ -26,6 +26,7 @@ TUNE_BIN     := aegis-tune
 TEST_BIN     := aegis-tests
 TUNER_BIN    := aegis-tuner
 TRAINER_BIN  := aegis-nnue-trainer
+DATAGEN_BIN  := aegis-datagen
 
 CORE_SRCS := \
 	src/bitboard.cpp \
@@ -54,7 +55,7 @@ WASM_FLAGS := -std=c++17 -O3 -msimd128 -Wall -Wextra -Wpedantic -Iinclude \
 	-sENVIRONMENT=web,worker,node \
 	-sEXPORTED_RUNTIME_METHODS=ccall,cwrap,FS,UTF8ToString \
 	-sNO_EXIT_RUNTIME=1
-NNUE_NET ?= networks/aegis-v10.nnue
+NNUE_NET ?= networks/aegis-v11.nnue
 
 wasm: $(CORE_SRCS) $(HEADERS) src/wasm_entry.cpp $(NNUE_NET)
 	@if [ ! -x "$(EMXX)" ] && ! command -v "$(EMXX)" >/dev/null 2>&1; then \
@@ -63,8 +64,8 @@ wasm: $(CORE_SRCS) $(HEADERS) src/wasm_entry.cpp $(NNUE_NET)
 	fi
 	@if [ -f "$(EMSDK_ENV)" ]; then . "$(EMSDK_ENV)" >/dev/null 2>&1; fi; \
 	PATH="/opt/homebrew/bin:$$PATH" $(EMXX) $(WASM_FLAGS) -o docs/aegis-wasm.js $(CORE_SRCS) src/wasm_entry.cpp
-	cp $(NNUE_NET) docs/aegis-v10.nnue
-	@ls -lh docs/aegis-wasm.js docs/aegis-wasm.wasm docs/aegis-v10.nnue
+	cp $(NNUE_NET) docs/aegis-v11.nnue
+	@ls -lh docs/aegis-wasm.js docs/aegis-wasm.wasm docs/aegis-v11.nnue
 
 $(TARGET): $(CORE_SRCS) $(HEADERS) src/main.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $(CORE_SRCS) src/main.cpp
@@ -97,6 +98,9 @@ $(TUNER_BIN): $(CORE_SRCS) $(HEADERS) tools/texel_tuner.cpp
 $(TRAINER_BIN): $(CORE_SRCS) $(HEADERS) tools/nnue_trainer.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $(CORE_SRCS) tools/nnue_trainer.cpp
 
+$(DATAGEN_BIN): $(CORE_SRCS) $(HEADERS) tools/datagen.cpp
+	$(CXX) $(CXXFLAGS) -o $@ $(CORE_SRCS) tools/datagen.cpp
+
 test: $(TEST_BIN)
 	./$(TEST_BIN)
 
@@ -107,5 +111,7 @@ tuner: $(TUNER_BIN)
 
 nnue-trainer: $(TRAINER_BIN)
 
+datagen: $(DATAGEN_BIN)
+
 clean:
-	rm -f $(TARGET) $(TUNE_BIN) $(TEST_BIN) $(TUNER_BIN) $(TRAINER_BIN) aegis.profraw aegis.profdata *.gcda *.gcno
+	rm -f $(TARGET) $(TUNE_BIN) $(TEST_BIN) $(TUNER_BIN) $(TRAINER_BIN) $(DATAGEN_BIN) aegis.profraw aegis.profdata *.gcda *.gcno

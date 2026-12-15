@@ -19,7 +19,8 @@ UCIEngine::UCIEngine() {
     tb::init();
     board_.set_fen(Board::STARTPOS_FEN);
     book_.init();
-    if (nnue::load_network("networks/aegis-v10.nnue") ||
+    if (nnue::load_network("networks/aegis-v11.nnue") ||
+        nnue::load_network("networks/aegis-v10.nnue") ||
         nnue::load_network("networks/aegis-v9.nnue") ||
         nnue::load_network("networks/aegis-v8.nnue") ||
         nnue::load_network("networks/aegis-v7.nnue") ||
@@ -125,10 +126,22 @@ void UCIEngine::handle_go(const std::string& args) {
             iss >> limits.max_nodes;
         } else if (token == "infinite") {
             limits.infinite = true;
+        } else if (token == "searchmoves") {
+            MoveList legal;
+            generate_legal(board_, legal, false);
+            std::string mv_str;
+            while (iss >> mv_str) {
+                for (int i = 0; i < legal.size(); ++i) {
+                    if (legal[i].to_uci() == mv_str) {
+                        limits.searchmoves.push_back(legal[i]);
+                        break;
+                    }
+                }
+            }
         }
     }
 
-    if (own_book_ && !depth_specified && limits.max_nodes == 0 && !limits.infinite) {
+    if (own_book_ && !depth_specified && limits.max_nodes == 0 && !limits.infinite && limits.searchmoves.empty()) {
         Move bm = book_.probe(board_, book_best_move_);
         if (!bm.is_null()) {
             std::cout << "info string book move\n"
@@ -318,7 +331,7 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name Threads type spin default 1 min 1 max 64\n"
                   << "option name MultiPV type spin default 1 min 1 max 256\n"
                   << "option name UseNNUE type check default true\n"
-                  << "option name EvalFile type string default networks/aegis-v10.nnue\n"
+                  << "option name EvalFile type string default networks/aegis-v11.nnue\n"
                   << "option name OwnBook type check default true\n"
                   << "option name BookBestMove type check default false\n"
                   << "option name BookFile type string default <empty>\n"

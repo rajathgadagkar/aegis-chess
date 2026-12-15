@@ -36,6 +36,7 @@ struct SearchLimits {
     uint64_t max_nodes = 0;
     bool infinite = false;
     bool silent = false;
+    std::vector<Move> searchmoves;
 };
 
 struct PvLine {
@@ -133,6 +134,8 @@ private:
     int64_t move_overhead_ms_ = 25;
     std::vector<std::unique_ptr<Worker>> workers_;
     std::vector<Move> tb_root_filter_;
+    bool tb_swindle_mode_ = false;
+    bool tb_fighting_draw_mode_ = false;
 #if !defined(__EMSCRIPTEN__)
     void start_pool();
     void stop_pool();
