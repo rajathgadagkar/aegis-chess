@@ -42,10 +42,13 @@ inline void add_side(int16_t* dst, const int16_t* w, int ah) {
         vst1q_s16(dst + i + 24, vaddq_s16(a3, vld1q_s16(w + i + 24)));
     }
 #elif defined(AEGIS_USE_AVX2)
-    for (int i = 0; i < ah; i += 16) {
-        __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(dst + i));
-        __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w + i));
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i), _mm256_add_epi16(a, v));
+    for (int i = 0; i < ah; i += 32) {
+        __m256i a0 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(dst + i));
+        __m256i a1 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(dst + i + 16));
+        __m256i v0 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w + i));
+        __m256i v1 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w + i + 16));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i),      _mm256_add_epi16(a0, v0));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i + 16), _mm256_add_epi16(a1, v1));
     }
 #else
     for (int i = 0; i < ah; ++i) {
@@ -67,10 +70,13 @@ inline void sub_side(int16_t* dst, const int16_t* w, int ah) {
         vst1q_s16(dst + i + 24, vsubq_s16(a3, vld1q_s16(w + i + 24)));
     }
 #elif defined(AEGIS_USE_AVX2)
-    for (int i = 0; i < ah; i += 16) {
-        __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(dst + i));
-        __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w + i));
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i), _mm256_sub_epi16(a, v));
+    for (int i = 0; i < ah; i += 32) {
+        __m256i a0 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(dst + i));
+        __m256i a1 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(dst + i + 16));
+        __m256i v0 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w + i));
+        __m256i v1 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w + i + 16));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i),      _mm256_sub_epi16(a0, v0));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i + 16), _mm256_sub_epi16(a1, v1));
     }
 #else
     for (int i = 0; i < ah; ++i) {
@@ -79,7 +85,8 @@ inline void sub_side(int16_t* dst, const int16_t* w, int ah) {
 #endif
 }
 
-inline void move_side(const int16_t* src, int16_t* dst, const int16_t* w_sub, const int16_t* w_add, int ah) {
+inline void move_side(const int16_t* __restrict src, int16_t* __restrict dst,
+                      const int16_t* __restrict w_sub, const int16_t* __restrict w_add, int ah) {
 #if defined(AEGIS_USE_NEON)
     for (int i = 0; i < ah; i += 32) {
         int16x8_t s0 = vld1q_s16(src + i);
@@ -96,12 +103,17 @@ inline void move_side(const int16_t* src, int16_t* dst, const int16_t* w_sub, co
         vst1q_s16(dst + i + 24, s3);
     }
 #elif defined(AEGIS_USE_AVX2)
-    for (int i = 0; i < ah; i += 16) {
-        __m256i s = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src + i));
-        s = _mm256_add_epi16(
-            _mm256_sub_epi16(s, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_sub + i))),
+    for (int i = 0; i < ah; i += 32) {
+        __m256i s0 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src + i));
+        __m256i s1 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src + i + 16));
+        s0 = _mm256_add_epi16(
+            _mm256_sub_epi16(s0, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_sub + i))),
             _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_add + i)));
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i), s);
+        s1 = _mm256_add_epi16(
+            _mm256_sub_epi16(s1, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_sub + i + 16))),
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_add + i + 16)));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i),      s0);
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i + 16), s1);
     }
 #else
     for (int i = 0; i < ah; ++i) {
@@ -110,8 +122,9 @@ inline void move_side(const int16_t* src, int16_t* dst, const int16_t* w_sub, co
 #endif
 }
 
-inline void capture_side(const int16_t* src, int16_t* dst,
-                         const int16_t* w_s1, const int16_t* w_s2, const int16_t* w_ad, int ah) {
+inline void capture_side(const int16_t* __restrict src, int16_t* __restrict dst,
+                         const int16_t* __restrict w_s1, const int16_t* __restrict w_s2,
+                         const int16_t* __restrict w_ad, int ah) {
 #if defined(AEGIS_USE_NEON)
     for (int i = 0; i < ah; i += 32) {
         int16x8_t s0 = vld1q_s16(src + i);
@@ -128,13 +141,19 @@ inline void capture_side(const int16_t* src, int16_t* dst,
         vst1q_s16(dst + i + 24, s3);
     }
 #elif defined(AEGIS_USE_AVX2)
-    for (int i = 0; i < ah; i += 16) {
-        __m256i s = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src + i));
-        s = _mm256_add_epi16(
-            _mm256_sub_epi16(_mm256_sub_epi16(s, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_s1 + i))),
+    for (int i = 0; i < ah; i += 32) {
+        __m256i s0 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src + i));
+        __m256i s1 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src + i + 16));
+        s0 = _mm256_add_epi16(
+            _mm256_sub_epi16(_mm256_sub_epi16(s0, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_s1 + i))),
                              _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_s2 + i))),
             _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_ad + i)));
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i), s);
+        s1 = _mm256_add_epi16(
+            _mm256_sub_epi16(_mm256_sub_epi16(s1, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_s1 + i + 16))),
+                             _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_s2 + i + 16))),
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_ad + i + 16)));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i),      s0);
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i + 16), s1);
     }
 #else
     for (int i = 0; i < ah; ++i) {
@@ -785,7 +804,7 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
         int32x4_t acc32_c = vdupq_n_s32(0);
         int32x4_t acc32_d = vdupq_n_s32(0);
         if (net.fast_screlu_safe) {
-            auto pair_exact = [&](const int16_t* a, const int16_t* w) {
+            auto pair_exact = [&](const int16_t* __restrict a, const int16_t* __restrict w) {
                 for (int i = 0; i < HALF_L1; i += 32) {
                     int16x8_t u0_0 = vminq_s16(vmaxq_s16(vld1q_s16(a + i),           vzero), vqa);
                     int16x8_t u1_0 = vminq_s16(vmaxq_s16(vld1q_s16(a + HALF_L1 + i), vzero), vqa);
@@ -842,18 +861,23 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
         if (net.fast_screlu_safe) {
             const __m256i vzero = _mm256_setzero_si256();
             const __m256i vqa   = _mm256_set1_epi16(QA);
-            __m256i acc32 = _mm256_setzero_si256();
-            auto pair_avx2 = [&](const int16_t* a, const int16_t* w) {
-                for (int i = 0; i < HALF_L1; i += 16) {
-                    __m256i u0 = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + i)), vzero), vqa);
-                    __m256i u1 = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + HALF_L1 + i)), vzero), vqa);
-                    __m256i vw = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w + i));
-                    __m256i p  = _mm256_mullo_epi16(u0, vw);
-                    acc32      = _mm256_add_epi32(acc32, _mm256_madd_epi16(p, u1));
+            __m256i acc32_0 = _mm256_setzero_si256();
+            __m256i acc32_1 = _mm256_setzero_si256();
+            auto pair_avx2 = [&](const int16_t* __restrict a, const int16_t* __restrict w) {
+                for (int i = 0; i < HALF_L1; i += 32) {
+                    __m256i u0_0 = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + i)), vzero), vqa);
+                    __m256i u1_0 = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + HALF_L1 + i)), vzero), vqa);
+                    __m256i u0_1 = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + i + 16)), vzero), vqa);
+                    __m256i u1_1 = _mm256_min_epi16(_mm256_max_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + HALF_L1 + i + 16)), vzero), vqa);
+                    __m256i vw0  = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w + i));
+                    __m256i vw1  = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w + i + 16));
+                    acc32_0 = _mm256_add_epi32(acc32_0, _mm256_madd_epi16(_mm256_mullo_epi16(u0_0, vw0), u1_0));
+                    acc32_1 = _mm256_add_epi32(acc32_1, _mm256_madd_epi16(_mm256_mullo_epi16(u0_1, vw1), u1_1));
                 }
             };
             pair_avx2(us, w_us);
             pair_avx2(them, w_them);
+            __m256i acc32 = _mm256_add_epi32(acc32_0, acc32_1);
             alignas(32) int32_t lanes[8];
             _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), acc32);
             sum = static_cast<int64_t>(lanes[0]) + lanes[1] + lanes[2] + lanes[3]

@@ -133,63 +133,55 @@ void generate_pseudo_legal(const Board& board, MoveList& list, bool captures_onl
         }
     }
 
-    Bitboard target_mask = captures_only ? them_occ : ~us_occ;
+    // 2-6. Knights, Bishops, Rooks, Queens, King
+    auto emit_pieces = [&](bool caps_only) {
+        Bitboard target_mask = caps_only ? them_occ : ~us_occ;
+        auto push_targets = [&](int from, Bitboard att) {
+            if (caps_only) {
+                while (att) {
+                    list.push(Move(from, pop_lsb(att), CAPTURE));
+                }
+            } else {
+                while (att) {
+                    int to = pop_lsb(att);
+                    bool cap = (sq_bb(to) & them_occ) != 0;
+                    list.push(Move(from, to, cap ? CAPTURE : QUIET));
+                }
+            }
+        };
 
-    // 2. Knights
-    Bitboard knights = board.piece_bb(us, KNIGHT);
-    while (knights) {
-        int from = pop_lsb(knights);
-        Bitboard att = attacks::KNIGHT_ATTACKS[from] & target_mask;
-        while (att) {
-            int to = pop_lsb(att);
-            bool cap = (sq_bb(to) & them_occ) != 0;
-            list.push(Move(from, to, cap ? CAPTURE : QUIET));
+        Bitboard knights = board.piece_bb(us, KNIGHT);
+        while (knights) {
+            int from = pop_lsb(knights);
+            push_targets(from, attacks::KNIGHT_ATTACKS[from] & target_mask);
         }
-    }
 
-    // 3. Bishops
-    Bitboard bishops = board.piece_bb(us, BISHOP);
-    while (bishops) {
-        int from = pop_lsb(bishops);
-        Bitboard att = attacks::bishop_attacks(from, all_occ) & target_mask;
-        while (att) {
-            int to = pop_lsb(att);
-            bool cap = (sq_bb(to) & them_occ) != 0;
-            list.push(Move(from, to, cap ? CAPTURE : QUIET));
+        Bitboard bishops = board.piece_bb(us, BISHOP);
+        while (bishops) {
+            int from = pop_lsb(bishops);
+            push_targets(from, attacks::bishop_attacks(from, all_occ) & target_mask);
         }
-    }
 
-    // 4. Rooks
-    Bitboard rooks = board.piece_bb(us, ROOK);
-    while (rooks) {
-        int from = pop_lsb(rooks);
-        Bitboard att = attacks::rook_attacks(from, all_occ) & target_mask;
-        while (att) {
-            int to = pop_lsb(att);
-            bool cap = (sq_bb(to) & them_occ) != 0;
-            list.push(Move(from, to, cap ? CAPTURE : QUIET));
+        Bitboard rooks = board.piece_bb(us, ROOK);
+        while (rooks) {
+            int from = pop_lsb(rooks);
+            push_targets(from, attacks::rook_attacks(from, all_occ) & target_mask);
         }
-    }
 
-    // 5. Queens
-    Bitboard queens = board.piece_bb(us, QUEEN);
-    while (queens) {
-        int from = pop_lsb(queens);
-        Bitboard att = attacks::queen_attacks(from, all_occ) & target_mask;
-        while (att) {
-            int to = pop_lsb(att);
-            bool cap = (sq_bb(to) & them_occ) != 0;
-            list.push(Move(from, to, cap ? CAPTURE : QUIET));
+        Bitboard queens = board.piece_bb(us, QUEEN);
+        while (queens) {
+            int from = pop_lsb(queens);
+            push_targets(from, attacks::queen_attacks(from, all_occ) & target_mask);
         }
-    }
 
-    // 6. King
-    int ksq = board.king_sq(us);
-    Bitboard king_att = attacks::KING_ATTACKS[ksq] & target_mask;
-    while (king_att) {
-        int to = pop_lsb(king_att);
-        bool cap = (sq_bb(to) & them_occ) != 0;
-        list.push(Move(ksq, to, cap ? CAPTURE : QUIET));
+        int ksq = board.king_sq(us);
+        push_targets(ksq, attacks::KING_ATTACKS[ksq] & target_mask);
+    };
+
+    if (captures_only) {
+        emit_pieces(true);
+    } else {
+        emit_pieces(false);
     }
 
     // 7. Castling

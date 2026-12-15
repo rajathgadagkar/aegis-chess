@@ -703,7 +703,7 @@ int pawn_file(int* pos, int p0) {
 }
 
 uint64_t encode_piece(const int* pos_in, const EncInfo& ei, int n, int enc_type) {
-    int p[MAX_PIECES];
+    int p[MAX_PIECES]{};
     for (int i = 0; i < n; ++i) p[i] = pos_in[i];
 
     if (p[0] & 0x04) {
@@ -781,7 +781,7 @@ uint64_t encode_piece(const int* pos_in, const EncInfo& ei, int n, int enc_type)
 }
 
 uint64_t encode_pawn(const int* pos_in, const EncInfo& ei, int n, int p0, int p1) {
-    int p[MAX_PIECES];
+    int p[MAX_PIECES]{};
     for (int i = 0; i < n; ++i) p[i] = pos_in[i];
 
     if (p[0] & 0x04) {

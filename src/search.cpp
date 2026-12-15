@@ -277,7 +277,7 @@ void Searcher::pick_best_move(Move* moves, int* scores, int count, int idx) cons
 
 int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, bool in_chk) {
     uint64_t ln = ++w.local_nodes;
-    if ((ln & 1023) == 0) {
+    if ((ln & 2047) == 0) {
         w.nodes.store(ln, std::memory_order_relaxed);
         w.tb_hits.store(w.local_tb_hits, std::memory_order_relaxed);
         check_time(w);
@@ -351,7 +351,7 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
         if (best_score > alpha) alpha = best_score;
 
         if (stand_pat + 1050 < alpha && board.has_non_pawn_material(side)) {
-            return alpha;
+            return stand_pat + 1050;
         }
     }
 
@@ -360,6 +360,12 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
         generate_evasions(board, list);
     } else {
         generate_pseudo_legal(board, list, true);
+    }
+    if (list.empty()) {
+        if (in_chk) return -SCORE_MATE + ply;
+        TTFlag flag = (best_score >= beta) ? TT_LOWER : (best_score > orig_alpha ? TT_EXACT : TT_UPPER);
+        tt_.store(board.hash(), 0, best_score, flag, Move{}, ply, false, raw_unscaled);
+        return best_score;
     }
 
     int scores[256];
@@ -448,7 +454,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     w.pv_length[ply] = ply;
 
     uint64_t ln = ++w.local_nodes;
-    if ((ln & 1023) == 0) {
+    if ((ln & 2047) == 0) {
         w.nodes.store(ln, std::memory_order_relaxed);
         w.tb_hits.store(w.local_tb_hits, std::memory_order_relaxed);
         check_time(w);
@@ -608,7 +614,8 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
         // Null-move pruning with high-depth verification against zugzwang
         if (allow_null && !is_pv && !in_chk && depth >= 3 &&
-            eval >= beta && board.has_non_pawn_material(board.side())) {
+            eval >= beta && board.has_non_pawn_material(board.side()) &&
+            !(tt_hit && tt_entry.flag == TT_UPPER && tt_score < beta)) {
             int R = 3 + depth / 3 + std::min((eval - beta) / params::NMPEvalDiv, 3);
             UndoState undo;
             w.prev_move[ply] = Move{};
@@ -623,11 +630,12 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             if (score <= -SCORE_MATE_IN_MAX) {
                 mate_threat = true;
             }
-            if (score >= beta && score < SCORE_MATE_IN_MAX) {
-                if (depth < 12) return beta;
+            if (score >= beta) {
+                if (score >= SCORE_MATE_IN_MAX) score = beta;
+                if (depth < 12) return score;
                 int ver = negamax(w, board, depth - 1 - R, beta - 1, beta, ply, false, cut_node, false);
                 if (stop_.load(std::memory_order_relaxed)) return 0;
-                if (ver >= beta) return beta;
+                if (ver >= beta) return score;
             }
         }
 
@@ -1172,23 +1180,23 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             (flag == TT_EXACT ||
              (flag == TT_LOWER && best_score > static_ev) ||
              (flag == TT_UPPER && best_score < static_ev))) {
-            auto update_corr = [&](int16_t& entry, int err, int weight) {
+            auto update_corr = [&](int16_t& entry, int bonus) {
                 int cur = entry;
-                int next = (cur * (256 - weight) + err * weight) / 256;
-                entry = static_cast<int16_t>(std::clamp(next, -16384, 16384));
+                cur += bonus - (cur * std::abs(bonus)) / 16384;
+                entry = static_cast<int16_t>(std::clamp(cur, -16384, 16384));
             };
-            int err = std::clamp(best_score - static_ev, -256, 256) * Worker::CORR_GRAIN;
-            int weight = std::min(depth + 1, 16);
-            update_corr(w.pawn_corr[us][board.pawn_hash() & (Worker::CORR_SIZE - 1)], err, weight);
-            update_corr(w.non_pawn_corr[us][WHITE][board.non_pawn_hash(WHITE) & (Worker::NP_CORR_SIZE - 1)], err, weight);
-            update_corr(w.non_pawn_corr[us][BLACK][board.non_pawn_hash(BLACK) & (Worker::NP_CORR_SIZE - 1)], err, weight);
-            update_corr(w.minor_corr[us][board.minor_hash() & (Worker::NP_CORR_SIZE - 1)], err, weight);
-            update_corr(w.major_corr[us][board.major_hash() & (Worker::NP_CORR_SIZE - 1)], err, weight);
+            int weight = std::min(depth * depth + 2 * depth + 1, 128);
+            int bonus = std::clamp(((best_score - static_ev) * weight * Worker::CORR_GRAIN) / 512, -4096, 4096);
+            update_corr(w.pawn_corr[us][board.pawn_hash() & (Worker::CORR_SIZE - 1)], bonus);
+            update_corr(w.non_pawn_corr[us][WHITE][board.non_pawn_hash(WHITE) & (Worker::NP_CORR_SIZE - 1)], bonus);
+            update_corr(w.non_pawn_corr[us][BLACK][board.non_pawn_hash(BLACK) & (Worker::NP_CORR_SIZE - 1)], bonus);
+            update_corr(w.minor_corr[us][board.minor_hash() & (Worker::NP_CORR_SIZE - 1)], bonus);
+            update_corr(w.major_corr[us][board.major_hash() & (Worker::NP_CORR_SIZE - 1)], bonus);
             if (ply >= 1 && w.prev_piece[ply - 1] != NO_PIECE && !w.prev_move[ply - 1].is_null()) {
-                update_corr(w.cont_corr[us][w.prev_piece[ply - 1]][w.prev_move[ply - 1].to()], err, weight);
+                update_corr(w.cont_corr[us][w.prev_piece[ply - 1]][w.prev_move[ply - 1].to()], bonus);
             }
             if (ply >= 2 && w.prev_piece[ply - 2] != NO_PIECE && !w.prev_move[ply - 2].is_null()) {
-                update_corr(w.cont_corr2[us][w.prev_piece[ply - 2]][w.prev_move[ply - 2].to()], err, weight);
+                update_corr(w.cont_corr2[us][w.prev_piece[ply - 2]][w.prev_move[ply - 2].to()], bonus);
             }
         }
     }

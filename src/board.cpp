@@ -1,5 +1,6 @@
 #include "board.hpp"
 #include "zobrist.hpp"
+#include <algorithm>
 #include <cctype>
 #include <sstream>
 
@@ -65,7 +66,7 @@ void Board::clear() {
     non_pawn_hash_[BLACK] = 0;
     minor_hash_ = 0;
     major_hash_ = 0;
-    history_.clear();
+    history_len_ = 0;
 }
 
 void Board::put_piece(Piece p, int sq) {
@@ -185,8 +186,8 @@ bool Board::set_fen(const std::string& fen) {
     if (!(iss >> fullmove_number_)) fullmove_number_ = 1;
 
     hash_ = compute_hash();
-    history_.reserve(256);
-    history_.push_back(hash_);
+    history_[0] = hash_;
+    history_len_ = 1;
     return true;
 }
 
@@ -314,11 +315,12 @@ void Board::make_move(Move m, UndoState& undo) {
     hash_ ^= zobrist::SIDE_KEY;
     if (us == BLACK) ++fullmove_number_;
 
-    history_.push_back(hash_);
+    if (history_len_ < MAX_HISTORY) history_[history_len_] = hash_;
+    ++history_len_;
 }
 
 void Board::unmake_move(Move m, const UndoState& undo) {
-    history_.pop_back();
+    --history_len_;
 
     side_ = ~side_;
     Color us = side_;
@@ -376,11 +378,12 @@ void Board::make_null_move(UndoState& undo) {
     side_ = ~side_;
     hash_ ^= zobrist::SIDE_KEY;
     ++halfmove_clock_;
-    history_.push_back(hash_);
+    if (history_len_ < MAX_HISTORY) history_[history_len_] = hash_;
+    ++history_len_;
 }
 
 void Board::unmake_null_move(const UndoState& undo) {
-    history_.pop_back();
+    --history_len_;
     side_ = ~side_;
     castling_ = undo.castling;
     ep_square_ = undo.ep_square;
@@ -436,7 +439,7 @@ Bitboard Board::pinned_pieces(Color us) const {
             Bitboard pinners = (attacks::bishop_attacks(ksq, occ ^ b_blockers) ^ b_att) & diag_enemies;
             while (pinners) {
                 int psq = pop_lsb(pinners);
-                pinned |= attacks::bishop_attacks(psq, occ) & b_blockers;
+                pinned |= attacks::BETWEEN_BB[ksq][psq] & b_blockers;
             }
         }
     }
@@ -449,7 +452,7 @@ Bitboard Board::pinned_pieces(Color us) const {
             Bitboard pinners = (attacks::rook_attacks(ksq, occ ^ r_blockers) ^ r_att) & orth_enemies;
             while (pinners) {
                 int psq = pop_lsb(pinners);
-                pinned |= attacks::rook_attacks(psq, occ) & r_blockers;
+                pinned |= attacks::BETWEEN_BB[ksq][psq] & r_blockers;
             }
         }
     }
@@ -562,7 +565,7 @@ bool Board::in_check(Color c) const {
 }
 
 bool Board::is_repetition() const {
-    int n = static_cast<int>(history_.size());
+    int n = std::min(history_len_, MAX_HISTORY);
     int limit = n - 1 - halfmove_clock_;
     if (limit < 0) limit = 0;
     for (int i = n - 3; i >= limit; i -= 2) {

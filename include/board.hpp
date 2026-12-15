@@ -4,7 +4,6 @@
 #include "types.hpp"
 #include <array>
 #include <string>
-#include <vector>
 
 namespace chess {
 
@@ -87,7 +86,9 @@ private:
     Key minor_hash_ = 0;
     Key major_hash_ = 0;
 
-    std::vector<Key> history_;
+    static constexpr int MAX_HISTORY = 1024;
+    std::array<Key, MAX_HISTORY> history_{};
+    int history_len_ = 0;
 
     void clear();
     void put_piece(Piece p, int sq);
