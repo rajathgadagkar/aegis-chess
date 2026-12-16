@@ -597,7 +597,9 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     w.cutoff_cnt[ply + 1] = 0;
 
     // Internal Iterative Reductions (IIR)
-    if (((cut_node && depth >= 3) || depth >= 4) && tt_move.is_null() && excluded.is_null() && !in_chk) {
+    if (((cut_node && depth >= 3) || depth >= 4) &&
+        (tt_move.is_null() || (tt_hit && tt_entry.depth + 4 < depth)) &&
+        excluded.is_null() && !in_chk) {
         --depth;
     }
 
@@ -1069,7 +1071,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         // Verify legality before Singular Extension so an illegal hash-collision TT move cannot trigger Multi-Cut.
         int extension = 0;
         if (!is_root && m == tt_move && excluded.is_null() &&
-            depth >= 8 && tt_hit &&
+            depth >= 6 && tt_hit &&
             tt_entry.depth >= depth - 3 &&
             tt_entry.flag != TT_UPPER &&
             std::abs(tt_score) < SCORE_MATE_IN_MAX) {
@@ -1111,6 +1113,8 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                 extension = -2;
             } else if (cut_node) {
                 extension = -2;
+            } else if (tt_score <= alpha) {
+                extension = -1;
             }
         }
 
