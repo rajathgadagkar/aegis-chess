@@ -46,6 +46,54 @@ struct LMRTable {
 LMRTable LMR;
 constexpr int HISTORY_MAX = 16384;
 
+struct QuietHistCtx {
+    const int16_t (*hist)[SQUARE_NB][2][2];
+    const int16_t (*piece_hist)[SQUARE_NB];
+    const int16_t (*pawn_hist)[SQUARE_NB];
+    const int16_t (*ch1)[SQUARE_NB];
+    const int16_t (*ch2)[SQUARE_NB];
+    const int16_t (*ch4)[SQUARE_NB];
+    const int16_t (*ch6)[SQUARE_NB];
+    Bitboard opp_threats;
+
+    template <typename WorkerT>
+    QuietHistCtx(const WorkerT& w, const Board& board, int ply, Bitboard threats)
+        : hist(w.history[board.side()]),
+          piece_hist(w.piece_history),
+          pawn_hist(w.pawn_history[board.pawn_hash() & (WorkerT::PAWN_HIST_SIZE - 1)]),
+          ch1((ply >= 1 && w.prev_piece[ply - 1] != NO_PIECE && !w.prev_move[ply - 1].is_null())
+                  ? w.conthist[w.prev_piece[ply - 1]][w.prev_move[ply - 1].to()]
+                  : nullptr),
+          ch2((ply >= 2 && w.prev_piece[ply - 2] != NO_PIECE && !w.prev_move[ply - 2].is_null())
+                  ? w.conthist[w.prev_piece[ply - 2]][w.prev_move[ply - 2].to()]
+                  : nullptr),
+          ch4((ply >= 4 && w.prev_piece[ply - 4] != NO_PIECE && !w.prev_move[ply - 4].is_null())
+                  ? w.conthist[w.prev_piece[ply - 4]][w.prev_move[ply - 4].to()]
+                  : nullptr),
+          ch6((ply >= 6 && w.prev_piece[ply - 6] != NO_PIECE && !w.prev_move[ply - 6].is_null())
+                  ? w.conthist[w.prev_piece[ply - 6]][w.prev_move[ply - 6].to()]
+                  : nullptr),
+          opp_threats(threats) {}
+
+    inline int get(const Board& board, Move m) const {
+        int from = m.from();
+        int to = m.to();
+        int f_att = (opp_threats & sq_bb(from)) ? 1 : 0;
+        int t_att = (opp_threats & sq_bb(to)) ? 1 : 0;
+        int h = hist[from][to][f_att][t_att];
+        Piece moved = board.piece_on(from);
+        if (moved != NO_PIECE) {
+            h += piece_hist[moved][to] / 2;
+            h += pawn_hist[moved][to] / 2;
+            if (ch1) h += ch1[moved][to];
+            if (ch2) h += ch2[moved][to];
+            if (ch4) h += ch4[moved][to] / 2;
+            if (ch6) h += ch6[moved][to] / 4;
+        }
+        return h;
+    }
+};
+
 } // namespace
 
 void rebuild_lmr_table() {
@@ -417,20 +465,38 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
     }
 
     int scores[256];
-    for (int i = 0; i < list.size(); ++i) {
-        Move lm = list[i];
-        if (lm == tt_move) {
-            scores[i] = 2000000;
-        } else if (lm.is_capture() || lm.is_promotion()) {
-            Piece moved = board.piece_on(lm.from());
-            PieceType attacker = type_of(moved);
-            PieceType victim = lm.is_ep() ? PAWN : (lm.is_capture() ? type_of(board.piece_on(lm.to())) : PAWN);
-            int cap_h = (lm.is_capture() && moved != NO_PIECE && victim < PIECE_TYPE_NB)
-                            ? w.cap_history[moved][lm.to()][victim] / 4
-                            : 0;
-            scores[i] = 100000 + MVV_LVA[attacker][victim] * 100 + (lm.is_promotion() ? 9000 : 0) + cap_h;
-        } else {
-            scores[i] = get_quiet_history(w, board, lm, ply, 0ULL);
+    if (in_chk) {
+        QuietHistCtx qh_ctx(w, board, ply, 0ULL);
+        for (int i = 0; i < list.size(); ++i) {
+            Move lm = list[i];
+            if (lm == tt_move) {
+                scores[i] = 2000000;
+            } else if (lm.is_capture() || lm.is_promotion()) {
+                Piece moved = board.piece_on(lm.from());
+                PieceType attacker = type_of(moved);
+                PieceType victim = lm.is_ep() ? PAWN : (lm.is_capture() ? type_of(board.piece_on(lm.to())) : PAWN);
+                int cap_h = (lm.is_capture() && moved != NO_PIECE && victim < PIECE_TYPE_NB)
+                                ? w.cap_history[moved][lm.to()][victim] / 4
+                                : 0;
+                scores[i] = 100000 + MVV_LVA[attacker][victim] * 100 + (lm.is_promotion() ? 9000 : 0) + cap_h;
+            } else {
+                scores[i] = qh_ctx.get(board, lm);
+            }
+        }
+    } else {
+        for (int i = 0; i < list.size(); ++i) {
+            Move lm = list[i];
+            if (lm == tt_move) {
+                scores[i] = 2000000;
+            } else {
+                Piece moved = board.piece_on(lm.from());
+                PieceType attacker = type_of(moved);
+                PieceType victim = lm.is_ep() ? PAWN : (lm.is_capture() ? type_of(board.piece_on(lm.to())) : PAWN);
+                int cap_h = (lm.is_capture() && moved != NO_PIECE && victim < PIECE_TYPE_NB)
+                                ? w.cap_history[moved][lm.to()][victim] / 4
+                                : 0;
+                scores[i] = 100000 + MVV_LVA[attacker][victim] * 100 + (lm.is_promotion() ? 9000 : 0) + cap_h;
+            }
         }
     }
 
@@ -688,7 +754,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         if (allow_null && !is_pv && !in_chk && depth >= 3 &&
             eval >= beta && board.has_non_pawn_material(board.side()) &&
             !(tt_hit && tt_entry.flag == TT_UPPER && tt_score < beta)) {
-            int R = 3 + depth / 3 + std::min((eval - beta) / params::NMPEvalDiv, 3);
+            int R = 3 + depth / 3 + std::min((eval - beta) / params::NMPEvalDiv, 3) + (!improving && depth >= 4 ? 1 : 0);
             UndoState undo;
             w.prev_move[ply] = Move{};
             w.prev_piece[ply] = NO_PIECE;
@@ -954,6 +1020,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                 }
                 generate_quiets(board, quiets);
                 ensure_threats();
+                QuietHistCtx qh_ctx(w, board, ply, opp_all_att);
                 constexpr int THREAT_BONUS[PIECE_TYPE_NB] = { 0, 2000, 2000, 3500, 5000, 0 };
                 quiet_len = 0;
                 for (int k = 0; k < quiets.size(); ++k) {
@@ -969,7 +1036,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                         quiet_hists[quiet_len] = 0;
                         quiet_scores[quiet_len] = 500000 + static_cast<int>(qm.promo_piece()) * 100;
                     } else {
-                        int qh = get_quiet_history(w, board, qm, ply, opp_all_att);
+                        int qh = qh_ctx.get(board, qm);
                         quiet_hists[quiet_len] = qh;
                         int qs = qh;
                         PieceType pt = type_of(board.piece_on(qm.from()));
@@ -1134,7 +1201,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             best_score > -SCORE_MATE_IN_MAX && legal_moves > 1 && !gives_check &&
             std::abs(alpha) < SCORE_MATE_IN_MAX) {
             if (is_quiet && lmr_d <= 6 &&
-                eval + 110 + params::FPMargin * lmr_d <= alpha) {
+                eval + 110 + params::FPMargin * lmr_d + move_hist / 64 <= alpha) {
                 board.unmake_move(m, undo);
                 continue;
             }
@@ -1157,11 +1224,13 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             score = -negamax(w, board, new_depth, -beta, -alpha, ply + 1, true, is_pv ? false : !cut_node, gives_check);
         } else {
             int reduction = 0;
-            if (depth >= 2 && legal_moves >= (is_pv ? 3 : 2) && !in_chk && !gives_check) {
+            if (depth >= 2 && legal_moves >= (is_pv ? 3 : 2) && !in_chk &&
+                (!gives_check || stage == STAGE_BAD_CAPS || (is_quiet && depth >= 4 && move_hist < -1024))) {
                 int d_idx = std::min(depth, 63);
                 int m_idx = std::min(legal_moves, 63);
                 if (is_quiet) {
                     int r = LMR.table[d_idx][m_idx];
+                    if (gives_check) r -= 2 * LMR_SCALE;
                     if (tt_pv) r -= LMR_SCALE;
                     if (cut_node) r += LMR_SCALE;
                     if (!improving) r += params::LMRNonImproving;
@@ -1187,6 +1256,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                 } else if (m.is_capture() && !m.is_promotion() && !is_pv && moved_piece != NO_PIECE && cap_victim < PIECE_TYPE_NB) {
                     int cap_h = w.cap_history[moved_piece][m.to()][cap_victim];
                     int r = LMR.table[d_idx][m_idx] / 2;
+                    if (gives_check) r -= LMR_SCALE;
                     if (tt_pv) r -= LMR_SCALE;
                     if (cut_node) r += LMR_SCALE;
                     if (stage == STAGE_BAD_CAPS) r += LMR_SCALE;
