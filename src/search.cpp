@@ -725,13 +725,14 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             int prob_depth = depth - 4;
             if (prob_beta - static_ev <= 900 &&
                 !(tt_hit && tt_entry.depth >= prob_depth && tt_score < prob_beta)) {
-                MoveList caps;
+                auto& pc_sc = w.scratch[static_cast<size_t>(ply)];
+                MoveList& caps = pc_sc.caps;
                 generate_pseudo_legal(board, caps, true);
-                int cap_scores[256];
+                int* cap_scores = pc_sc.cap_scores;
                 for (int i = 0; i < caps.size(); ++i) {
                     Piece mp = board.piece_on(caps[i].from());
                     PieceType att = type_of(mp);
-                    PieceType vic = caps[i].is_ep() ? PAWN : type_of(board.piece_on(caps[i].to()));
+                    PieceType vic = caps[i].is_ep() ? PAWN : (caps[i].is_capture() ? type_of(board.piece_on(caps[i].to())) : PAWN);
                     int ch = (caps[i].is_capture() && mp != NO_PIECE && vic < PIECE_TYPE_NB)
                                  ? w.cap_history[mp][caps[i].to()][vic] / 4
                                  : 0;
@@ -797,9 +798,10 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     int best_score = -SCORE_INF;
     int legal_moves = 0;
 
-    Move quiet_tried[256];
+    auto& sc = w.scratch[static_cast<size_t>(ply + (excluded.is_null() ? 0 : MAX_PLY))];
+    Move* quiet_tried = sc.quiet_tried;
     int quiet_count = 0;
-    Move cap_tried[256];
+    Move* cap_tried = sc.cap_tried;
     int cap_count = 0;
 
     int lmp_limit = (params::LMPBase + depth * depth) / (improving ? 1 : 2);
@@ -819,11 +821,11 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
     Stage stage = STAGE_TT;
     Move tried_tt_move{};
-    MoveList caps;
-    int cap_scores[256];
+    MoveList& caps = sc.caps;
+    int* cap_scores = sc.cap_scores;
     int cap_idx = 0;
 
-    Move bad_caps[256];
+    Move* bad_caps = sc.bad_caps;
     int bad_cap_count = 0;
     int bad_cap_idx = 0;
 
@@ -833,10 +835,10 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     Move tried_killers[3]{};
     int tried_killer_count = 0;
 
-    MoveList quiets;
-    Move quiet_moves[256];
-    int quiet_scores[256];
-    int quiet_hists[256];
+    MoveList& quiets = sc.quiets;
+    Move* quiet_moves = sc.quiet_moves;
+    int* quiet_scores = sc.quiet_scores;
+    int* quiet_hists = sc.quiet_hists;
     int quiet_len = 0;
     int quiet_idx = 0;
 

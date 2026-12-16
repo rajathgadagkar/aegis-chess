@@ -1,10 +1,12 @@
 #pragma once
 
 #include "board.hpp"
+#include "movegen.hpp"
 #include "nnue.hpp"
 #include "search_params.hpp"
 #include "tt.hpp"
 #include "types.hpp"
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -122,6 +124,18 @@ private:
         std::vector<Move> root_excluded;
         std::vector<Move> root_allowed;
         nnue::AccumulatorStack nnue_stack;
+        struct PlyScratch {
+            Move quiet_tried[256];
+            Move cap_tried[256];
+            MoveList caps;
+            int cap_scores[256];
+            Move bad_caps[256];
+            MoveList quiets;
+            Move quiet_moves[256];
+            int quiet_scores[256];
+            int quiet_hists[256];
+        };
+        std::array<PlyScratch, MAX_PLY * 2> scratch{};
     };
 
     TranspositionTable tt_;
