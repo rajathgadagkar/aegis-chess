@@ -1193,6 +1193,14 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                     r -= std::clamp((cap_h * LMR_SCALE) / params::LMRHistDiv, -LMR_SCALE, LMR_SCALE);
                     reduction = std::clamp(r / LMR_SCALE, 0, new_depth - 1);
                 }
+            } else if (depth >= 3 && legal_moves >= 3 && in_chk && is_quiet && !gives_check) {
+                int d_idx = std::min(depth, 63);
+                int m_idx = std::min(legal_moves, 63);
+                int r = LMR.table[d_idx][m_idx] / 2;
+                if (tt_pv) r -= LMR_SCALE / 2;
+                if (cut_node) r += LMR_SCALE / 2;
+                r -= std::clamp((move_hist * LMR_SCALE) / params::LMRHistDiv, -LMR_SCALE, LMR_SCALE);
+                reduction = std::clamp(r / LMR_SCALE, 0, new_depth - 1);
             }
 
             if (ply + 1 < MAX_PLY) w.prior_reduction[ply + 1] = reduction;
@@ -1203,6 +1211,18 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                 bool do_shallower = (score < best_score + new_depth);
                 int re_depth = new_depth + (do_deeper ? 1 : 0) - (do_shallower ? 1 : 0);
                 score = -negamax(w, board, re_depth, -alpha - 1, -alpha, ply + 1, true, !cut_node, gives_check);
+                if (is_quiet && moved_piece != NO_PIECE && (score <= alpha || score >= beta)) {
+                    int ch_bonus = std::clamp(140 * depth - 90, 24, 1600) * (score >= beta ? 1 : -1);
+                    if (ply >= 1 && w.prev_piece[ply - 1] != NO_PIECE && !w.prev_move[ply - 1].is_null()) {
+                        update_stat(w.conthist[w.prev_piece[ply - 1]][w.prev_move[ply - 1].to()][moved_piece][m.to()], ch_bonus);
+                    }
+                    if (ply >= 2 && w.prev_piece[ply - 2] != NO_PIECE && !w.prev_move[ply - 2].is_null()) {
+                        update_stat(w.conthist[w.prev_piece[ply - 2]][w.prev_move[ply - 2].to()][moved_piece][m.to()], ch_bonus);
+                    }
+                    if (ply >= 4 && w.prev_piece[ply - 4] != NO_PIECE && !w.prev_move[ply - 4].is_null()) {
+                        update_stat(w.conthist[w.prev_piece[ply - 4]][w.prev_move[ply - 4].to()][moved_piece][m.to()], ch_bonus / 2);
+                    }
+                }
             }
             if (score > alpha && score < beta) {
                 if (ply + 1 < MAX_PLY) w.prior_reduction[ply + 1] = 0;
@@ -1563,19 +1583,11 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
                     uint64_t total_w = w.local_nodes;
                     uint64_t best_w = w.root_nodes[result.best_move.from()][result.best_move.to()];
                     double best_frac = total_w > 0 ? static_cast<double>(best_w) / static_cast<double>(total_w) : 0.5;
-                    double factor = 1.0;
-                    if (score_drop >= 15) {
-                        factor *= std::min(1.50, 1.10 + (score_drop - 15) * 0.01);
-                    } else if (best_stability == 0) {
-                        factor *= 1.25;
-                    } else if (best_frac >= 0.78 && best_stability >= 3) {
-                        factor *= 0.60;
-                    } else if (best_stability >= 5) {
-                        factor *= 0.75;
-                    }
-                    if (best_frac < 0.40) {
-                        factor *= 1.30;
-                    }
+                    double node_tm = std::clamp((1.52 - best_frac) * 1.35, 0.55, 1.85);
+                    static constexpr double STAB_SCALE[7] = { 1.35, 1.15, 1.00, 0.92, 0.85, 0.80, 0.75 };
+                    double stab_tm = STAB_SCALE[std::min(best_stability, 6)];
+                    double eval_tm = (score_drop >= 12) ? std::min(1.65, 1.08 + (score_drop - 12) * 0.012) : 1.0;
+                    double factor = std::clamp(node_tm * stab_tm * eval_tm, 0.45, 2.20);
                     if (low_time_no_inc_ && factor > 1.0) {
                         factor = 1.0;
                     }

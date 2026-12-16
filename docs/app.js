@@ -326,7 +326,7 @@
 
   let worker = null;
   function spawnWorker() {
-    const w = new Worker("./engine-worker.js?v=4.15.0");
+    const w = new Worker("./engine-worker.js?v=4.16.0");
     w.onmessage = handleWorkerMessage;
     return w;
   }
@@ -1269,6 +1269,7 @@
     dragFrom = -1;
     didDrag = false;
     dragWasPremoveSel = false;
+    rightDownSq = -1;
     if (dragGhost) { dragGhost.remove(); dragGhost = null; }
   }
 
@@ -1483,12 +1484,15 @@
         if (msg.backend === "wasm" && msg.nnue) {
           engineBadge.textContent = `v${msg.version} WASM · NNUE v11`;
           engineBadge.title = `AegisChess v${msg.version} C++17 WebAssembly + ${msg.network}`;
+          engineBadge.classList.add("badge-ready");
         } else if (msg.backend === "wasm") {
           engineBadge.textContent = `v${msg.version} WASM`;
           engineBadge.title = `AegisChess v${msg.version} C++17 WebAssembly`;
+          engineBadge.classList.add("badge-ready");
         } else {
-          engineBadge.textContent = "v4.15.0 Studio (JS)";
+          engineBadge.textContent = "v4.16.0 Studio (JS)";
           engineBadge.title = "JavaScript fallback engine";
+          engineBadge.classList.remove("badge-ready");
         }
       }
       return;
@@ -1563,6 +1567,13 @@
           mTime.textContent = "0.00s";
           mTime.classList.remove("tb-pill");
         } else {
+          if (msg.depth) mDepth.textContent = msg.depth;
+          if (msg.nodes && msg.ms > 0) {
+            const npsVal = Math.round((msg.nodes * 1000) / msg.ms);
+            mNps.textContent = npsVal >= 1000000
+              ? (npsVal / 1000000).toFixed(2) + "M"
+              : (npsVal >= 1000 ? (npsVal / 1000).toFixed(1) + "k" : npsVal);
+          }
           mTime.textContent = msg.tb ? `TB:${msg.tb}` : `${(msg.ms / 1000).toFixed(2)}s`;
           mTime.classList.toggle("tb-pill", Boolean(msg.tb));
         }
@@ -1809,21 +1820,27 @@
   }
 
   function importPGN(raw) {
+    const fenMatch = raw.match(/\[FEN\s+"([^"]+)"\]/i);
+    const startState = fenMatch ? parseFEN(fenMatch[1]) : parseFEN(START_FEN);
+    if (!startState) { statusText.textContent = "Invalid FEN header in PGN"; return false; }
+
     const cleaned = raw
       .replace(/\[[^\]]*\]/g, " ")
       .replace(/\{[^}]*\}/g, " ")
+      .replace(/;[^\r\n]*/g, " ")
       .replace(/\([^)]*\)/g, " ")
+      .replace(/\$\d+/g, " ")
       .replace(/\d+\.(\.\.)?/g, " ")
       .replace(/\b(1-0|0-1|1\/2-1\/2|\*)\b/g, " ")
       .trim();
     if (!cleaned) { statusText.textContent = "Empty PGN"; return false; }
 
     const tokens = cleaned.split(/\s+/);
-    const nextTimeline = [{ state: parseFEN(START_FEN), lastMove: null, san: null, evalCp: 20 }];
+    const nextTimeline = [{ state: startState, lastMove: null, san: null, evalCp: 20 }];
     let cur = nextTimeline[0].state;
 
     for (const tok of tokens) {
-      const target = tok.replace(/[!?+#]+$/g, "");
+      const target = tok.replace(/[!?+#]+$/g, "").replace(/^0-0-0$/i, "O-O-O").replace(/^0-0$/i, "O-O");
       if (!target) continue;
       const legal = generateMoves(cur);
       const match = legal.find(m => moveToSAN(cur, m, legal).replace(/[+#]+$/g, "") === target);
@@ -1838,7 +1855,9 @@
 
     if (reviewActive) stopGameReview(false);
     cancelSearch();
+    clearPremove();
     stopClock();
+    stopAutoPlay();
     timeoutWinner = null;
     resignedWinner = null;
     drawClaimedReason = null;
@@ -1851,6 +1870,8 @@
     arrowMove = null;
     userArrows = [];
     userMarks.clear();
+    pvLinesState.clear();
+    renderPvLines();
     syncVisibility();
     render();
     if (!gameOver) startEngineSearch("analyze");
@@ -2004,6 +2025,8 @@
 
   document.getElementById("undoBtn").addEventListener("click", () => {
     if (viewPly === 0) return;
+    if (reviewActive) stopGameReview(false);
+    stopAutoPlay();
     cancelSearch();
     clearPremove();
     timeoutWinner = null;
@@ -2017,8 +2040,19 @@
     selected = -1;
     legalForSel = [];
     arrowMove = null;
+    userArrows = [];
+    userMarks.clear();
+    pvLinesState.clear();
+    renderPvLines();
     render();
-    if (activeTab === "analysis" && !gameOver) startEngineSearch("analyze");
+    if (evalVisible() && timeline[viewPly].evalCp != null) {
+      updateEvalUI(timeline[viewPly].evalCp);
+    }
+    if (activeTab === "analysis" && !gameOver) {
+      startEngineSearch("analyze");
+    } else if (activeTab === "play" && !gameOver && (playMode === "ai" || curState().turn !== playMode)) {
+      startEngineSearch("play");
+    }
   });
 
   document.getElementById("navStartBtn").addEventListener("click", () => jumpToPly(0));
@@ -2135,26 +2169,41 @@
     const wName = playMode === "w" ? "You" : "AegisChess";
     const bName = playMode === "b" ? "You" : "AegisChess";
     const tcTag = clockBaseSec > 0 ? `${clockBaseSec}+${clockIncSec}` : "-";
+    const startFen = toFEN(timeline[0].state);
     let resultTag = "*";
     if (timeoutWinner === "White" || resignedWinner === "White") resultTag = "1-0";
     else if (timeoutWinner === "Black" || resignedWinner === "Black") resultTag = "0-1";
     else if (drawClaimedReason) resultTag = "1/2-1/2";
+    else {
+      const lastSt = timeline[timeline.length - 1].state;
+      const legal = generateMoves(lastSt);
+      const inChk = isAttacked(lastSt.board, kingSq(lastSt.board, lastSt.turn), lastSt.turn === "w" ? "b" : "w");
+      if (legal.length === 0) {
+        resultTag = inChk ? (lastSt.turn === "w" ? "0-1" : "1-0") : "1/2-1/2";
+      } else if (countRepetitions(timeline.length - 1) >= 5 || lastSt.halfmove >= 150 || isInsufficientMaterial(lastSt)) {
+        resultTag = "1/2-1/2";
+      }
+    }
     let moves = "";
     for (let i = 1; i < timeline.length; i += 2) {
       const n = ((i - 1) >> 1) + 1;
       moves += `${n}. ${timeline[i].san}${timeline[i + 1] ? " " + timeline[i + 1].san : ""} `;
     }
-    return [
+    const headers = [
       `[Event "AegisChess Studio"]`,
       `[Site "GitHub Pages"]`,
       `[Date "${today}"]`,
       `[White "${wName}"]`,
       `[Black "${bName}"]`,
       `[TimeControl "${tcTag}"]`,
-      `[Result "${resultTag}"]`,
-      "",
-      `${moves.trim()} ${resultTag}`.trim()
-    ].join("\n");
+      `[Result "${resultTag}"]`
+    ];
+    if (startFen !== START_FEN) {
+      headers.push(`[SetUp "1"]`);
+      headers.push(`[FEN "${startFen}"]`);
+    }
+    headers.push("", `${moves.trim()} ${resultTag}`.trim());
+    return headers.join("\n");
   }
 
   document.getElementById("pgnBtn").addEventListener("click", () => {
