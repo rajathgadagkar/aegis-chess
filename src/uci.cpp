@@ -19,7 +19,9 @@ UCIEngine::UCIEngine() {
     tb::init();
     board_.set_fen(Board::STARTPOS_FEN);
     book_.init();
-    book_.load_file("books/aegis-book.bin");
+    if (!book_.load_file("books/Cerebellum3Merge.bin")) {
+        book_.load_file("books/aegis-book.bin");
+    }
     if (nnue::load_network("networks/aegis-v11.nnue") ||
         nnue::load_network("networks/aegis-v10.nnue") ||
         nnue::load_network("networks/aegis-v9.nnue") ||

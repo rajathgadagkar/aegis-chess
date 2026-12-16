@@ -34,9 +34,13 @@ public:
     // Returns true on success; when loaded, probe() checks the external book first.
     bool load_file(const std::string& path);
     void clear_external();
-    bool has_external() const { return !ext_records_.empty() || !ext_entries_.empty(); }
+    bool has_external() const {
+        return ext_disk_polyglot_ || !ext_records_.empty() || !ext_entries_.empty();
+    }
     bool is_external_polyglot() const { return ext_is_polyglot_; }
+    bool is_external_disk() const { return ext_disk_polyglot_; }
     size_t external_entry_count() const {
+        if (ext_disk_polyglot_) return ext_disk_count_;
         return !ext_records_.empty() ? ext_records_.size() : ext_entries_.size();
     }
 
@@ -60,6 +64,8 @@ public:
 private:
     bool initialized_ = false;
     bool ext_is_polyglot_ = false;
+    bool ext_disk_polyglot_ = false;
+    size_t ext_disk_count_ = 0;
     std::unordered_map<Key, std::vector<BookEntry>> entries_;
     std::unordered_map<uint64_t, std::vector<BookEntry>> poly_entries_;
     std::unordered_map<Key, std::vector<BookEntry>> ext_entries_;

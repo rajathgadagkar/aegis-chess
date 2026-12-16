@@ -374,6 +374,8 @@ void OpeningBook::clear_external() {
     ext_entries_.clear();
     ext_path_.clear();
     ext_is_polyglot_ = false;
+    ext_disk_polyglot_ = false;
+    ext_disk_count_ = 0;
 }
 
 bool OpeningBook::load_file(const std::string& path) {
@@ -410,6 +412,8 @@ bool OpeningBook::load_file(const std::string& path) {
             ext_entries_.clear();
             ext_path_ = path;
             ext_is_polyglot_ = false;
+            ext_disk_polyglot_ = false;
+            ext_disk_count_ = 0;
             return true;
         }
         in.seekg(0, std::ios::beg);
@@ -418,37 +422,84 @@ bool OpeningBook::load_file(const std::string& path) {
     // 2. Check standard Polyglot .bin format (headerless, 16-byte big-endian sorted records)
     if (file_size >= 16 && (file_size % 16) == 0) {
         size_t n_recs = static_cast<size_t>(file_size / 16);
-        std::vector<BinaryBookRecord> recs;
-        recs.reserve(n_recs);
-        uint8_t buf[16];
-        bool looks_polyglot = true;
-        uint64_t prev_key = 0;
-        bool has_nonzero_weight = false;
-        while (in.read(reinterpret_cast<char*>(buf), 16)) {
-            BinaryBookRecord r;
-            r.key       = read_be64(buf);
-            r.move_bits = read_be16(buf + 8);
-            r.weight    = read_be16(buf + 10);
-            r.learn     = read_be32(buf + 12);
-            if (!recs.empty() && r.key < prev_key) {
-                looks_polyglot = false;
-                break;
+        constexpr std::streamsize DISK_THRESHOLD_BYTES = 4 * 1024 * 1024; // 4 MB
+
+        if (file_size > DISK_THRESHOLD_BYTES) {
+            // Large Polyglot .bin (e.g., Cerebellum3Merge.bin): validate sampled records and
+            // keep on disk for O(log N) seekg binary search (0 MB RAM, <1 ms load).
+            uint8_t buf[16];
+            bool looks_polyglot = true;
+            uint64_t prev_key = 0;
+            bool has_nonzero_weight = false;
+            constexpr size_t SAMPLES = 64;
+            for (size_t s = 0; s < SAMPLES; ++s) {
+                size_t idx = (s * (n_recs - 1)) / (SAMPLES - 1);
+                in.seekg(static_cast<std::streamoff>(idx) * 16, std::ios::beg);
+                if (!in.read(reinterpret_cast<char*>(buf), 16)) {
+                    looks_polyglot = false;
+                    break;
+                }
+                uint64_t k = read_be64(buf);
+                uint16_t mb = read_be16(buf + 8);
+                uint16_t wt = read_be16(buf + 10);
+                if (s > 0 && k < prev_key) {
+                    looks_polyglot = false;
+                    break;
+                }
+                int promo = (mb >> 12) & 7;
+                if ((mb >> 15) != 0 || promo > 4) {
+                    looks_polyglot = false;
+                    break;
+                }
+                if (wt > 0) has_nonzero_weight = true;
+                prev_key = k;
             }
-            int promo = (r.move_bits >> 12) & 7;
-            if ((r.move_bits >> 15) != 0 || promo > 4) {
-                looks_polyglot = false;
-                break;
+            if (looks_polyglot && has_nonzero_weight) {
+                ext_records_.clear();
+                ext_entries_.clear();
+                ext_path_ = path;
+                ext_is_polyglot_ = true;
+                ext_disk_polyglot_ = true;
+                ext_disk_count_ = n_recs;
+                return true;
             }
-            if (r.weight > 0) has_nonzero_weight = true;
-            prev_key = r.key;
-            recs.push_back(r);
-        }
-        if (looks_polyglot && !recs.empty() && has_nonzero_weight) {
-            ext_records_ = std::move(recs);
-            ext_entries_.clear();
-            ext_path_ = path;
-            ext_is_polyglot_ = true;
-            return true;
+            in.clear();
+            in.seekg(0, std::ios::beg);
+        } else {
+            std::vector<BinaryBookRecord> recs;
+            recs.reserve(n_recs);
+            uint8_t buf[16];
+            bool looks_polyglot = true;
+            uint64_t prev_key = 0;
+            bool has_nonzero_weight = false;
+            while (in.read(reinterpret_cast<char*>(buf), 16)) {
+                BinaryBookRecord r;
+                r.key       = read_be64(buf);
+                r.move_bits = read_be16(buf + 8);
+                r.weight    = read_be16(buf + 10);
+                r.learn     = read_be32(buf + 12);
+                if (!recs.empty() && r.key < prev_key) {
+                    looks_polyglot = false;
+                    break;
+                }
+                int promo = (r.move_bits >> 12) & 7;
+                if ((r.move_bits >> 15) != 0 || promo > 4) {
+                    looks_polyglot = false;
+                    break;
+                }
+                if (r.weight > 0) has_nonzero_weight = true;
+                prev_key = r.key;
+                recs.push_back(r);
+            }
+            if (looks_polyglot && !recs.empty() && has_nonzero_weight) {
+                ext_records_ = std::move(recs);
+                ext_entries_.clear();
+                ext_path_ = path;
+                ext_is_polyglot_ = true;
+                ext_disk_polyglot_ = false;
+                ext_disk_count_ = 0;
+                return true;
+            }
         }
     }
 
@@ -482,6 +533,8 @@ bool OpeningBook::load_file(const std::string& path) {
     ext_records_.clear();
     ext_path_ = path;
     ext_is_polyglot_ = false;
+    ext_disk_polyglot_ = false;
+    ext_disk_count_ = 0;
     return true;
 }
 
@@ -612,7 +665,45 @@ Move OpeningBook::select_from_candidates(const Board& board, const std::vector<B
 }
 
 Move OpeningBook::probe(const Board& board, bool best_only) const {
-    // 1. Probe external sorted binary book via O(log N) lower_bound
+    // 1a. Probe large external Polyglot .bin book on disk via O(log N) binary search (0 MB RAM)
+    if (ext_disk_polyglot_ && ext_disk_count_ > 0) {
+        std::ifstream in(ext_path_, std::ios::binary);
+        if (in) {
+            uint64_t key = polyglot_hash(board);
+            size_t lo = 0;
+            size_t hi = ext_disk_count_;
+            uint8_t buf[16];
+            while (lo < hi) {
+                size_t mid = lo + (hi - lo) / 2;
+                in.seekg(static_cast<std::streamoff>(mid) * 16, std::ios::beg);
+                if (!in.read(reinterpret_cast<char*>(buf), 16)) break;
+                uint64_t mid_key = read_be64(buf);
+                if (mid_key < key) lo = mid + 1;
+                else hi = mid;
+            }
+            if (lo < ext_disk_count_) {
+                in.clear();
+                in.seekg(static_cast<std::streamoff>(lo) * 16, std::ios::beg);
+                std::vector<BookEntry> cands;
+                for (size_t idx = lo; idx < ext_disk_count_ && cands.size() < 256; ++idx) {
+                    if (!in.read(reinterpret_cast<char*>(buf), 16)) break;
+                    uint64_t rk = read_be64(buf);
+                    if (rk != key) break;
+                    uint16_t mb = read_be16(buf + 8);
+                    uint16_t wt = read_be16(buf + 10);
+                    Move m = decode_polyglot_move(board, mb);
+                    if (!m.is_null() && wt > 0) {
+                        cands.push_back({m, wt});
+                    }
+                }
+                if (!cands.empty()) {
+                    return select_from_candidates(board, cands, best_only);
+                }
+            }
+        }
+    }
+
+    // 1b. Probe in-RAM external sorted binary book via O(log N) lower_bound
     if (!ext_records_.empty()) {
         uint64_t key = ext_is_polyglot_ ? polyglot_hash(board) : board.hash();
         auto it = std::lower_bound(ext_records_.begin(), ext_records_.end(), key,
