@@ -113,5 +113,13 @@ nnue-trainer: $(TRAINER_BIN)
 
 datagen: $(DATAGEN_BIN)
 
+cerebellum:
+	@mkdir -p books
+	@echo "Downloading Cerebellum3Merge.bin (170 MB, 11.1M entries)..."
+	@curl -fSL -o books/Cerebellum3Merge.bin.7z "https://gitlab.com/oivas000/Cerebellum3merge.bin/-/raw/MEGA/Cerebellum3Merge.bin.7z"
+	@7z x -y -obooks books/Cerebellum3Merge.bin.7z
+	@rm -f books/Cerebellum3Merge.bin.7z
+	@ls -lh books/Cerebellum3Merge.bin
+
 clean:
 	rm -f $(TARGET) $(TUNE_BIN) $(TEST_BIN) $(TUNER_BIN) $(TRAINER_BIN) $(DATAGEN_BIN) aegis.profraw aegis.profdata *.gcda *.gcno
