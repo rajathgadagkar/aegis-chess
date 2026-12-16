@@ -1,22 +1,40 @@
 <div align="center">
 
-# AegisChess
+# ♟️ AegisChess
 
-**A high-performance, zero-dependency C++17 UCI chess engine &amp; WebAssembly Play/Analysis Studio**
+### A strong, from-scratch C++17 chess engine &amp; in-browser Play/Analysis Studio
 
-`v4.16.0` &middot; `~3310+ Elo` &middot; `C++17 Zero-Dep` &middot; `83/83 Tests Passing` &middot; `GPLv3`
+`v4.16.0` &middot; `~3310+ Elo (Super-GM)` &middot; `Pure C++17` &middot; `WebAssembly Studio` &middot; `GPLv3`
 
-**[Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** &middot; **[Highlights](#highlights-v4160)** &middot; **[Quick Start](#quick-start)** &middot; **[Architecture](#engine-architecture)** &middot; **[UCI Options](#uci-options)** &middot; **[Progression](#development-progression)**
+<br>
+
+**[▶ Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** &nbsp;&middot;&nbsp; **[Overview](#what-is-aegischess)** &nbsp;&middot;&nbsp; **[Highlights](#highlights-v4160)** &nbsp;&middot;&nbsp; **[Quick Start](#quick-start)** &nbsp;&middot;&nbsp; **[Architecture](#engine-architecture)** &nbsp;&middot;&nbsp; **[UCI Options](#uci-options)** &nbsp;&middot;&nbsp; **[Progression](#development-progression)**
 
 </div>
 
 ---
 
-## About AegisChess
+## What is AegisChess?
 
-**AegisChess** is an independent, from-scratch UCI chess engine written in modern C++17 and paired with a browser-based **Play & Analysis Studio** hosted on GitHub Pages. Designed around clean systems engineering and strict empirical validation, every search heuristic, evaluation term, and neural network generation is verified head-to-head against its immediate predecessor before merging.
+**AegisChess** is an independent, open-source chess engine written completely from scratch in modern **C++17** &mdash; with zero external libraries or third-party engine code. Playing at **~3310+ Elo** (well above human Grandmaster strength), it is designed to be fast, self-contained, and easy for anyone to try, study, or build on.
 
-Under the hood, AegisChess pairs a lockless 6-way cache-line-packed transposition table and Lazy SMP thread pool with a SIMD-accelerated (**ARM NEON / x86 AVX2**) 2-layer Pairwise NNUE evaluation (`AEGISNN5`), full 3&ndash;7-piece memory-mapped Syzygy endgame tablebases, and a zero-RAM on-disk Polyglot opening book engine. Both the core engine and its C++17 training/tuning tools (`aegis-tuner`, `aegis-nnue-trainer`, `aegis-datagen`) compile with zero external dependencies and zero warnings under `-Wall -Wextra -Wpedantic`.
+Whether you are new to chess engines or an experienced developer, there are two easy ways to use it:
+
+- **Play or analyze right in your browser:** Open the **[AegisChess Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** to play against the real C++ engine (compiled to WebAssembly), explore top variations with Multi-PV arrows, or run a one-click Full-Game Review &mdash; no download required.
+- **Connect it to any chess app or bot:** Build the native binary and load it into **En Croissant**, **Arena**, **CuteChess**, **BanksiaGUI**, or a **Lichess** bot via the standard **UCI** (Universal Chess Interface) protocol.
+
+### How it plays so strongly
+
+Every modern chess engine has two halves &mdash; **Search** (looking ahead) and **Evaluation** (judging a position):
+
+1. **Deep, selective search:** AegisChess examines **3.38+ million positions per second** on a single CPU core and scales across multiple cores, using modern pruning, extensions, and history heuristics to focus deeply on critical lines while ignoring hopeless moves.
+2. **Custom neural network evaluation (NNUE):** Rather than relying only on hand-written chess rules, AegisChess evaluates positions with a compact, SIMD-accelerated neural network (`aegis-v11.nnue`, `3.0 MB`) trained on **137.8M positions** using its own built-in C++17 training pipeline &mdash; with an automatic handcrafted fallback if no network file is present.
+3. **Opening books &amp; perfect endgames:** Out of the box, it supports standard **Polyglot `.bin`** opening books (including the 11.1M-entry Cerebellum book with zero RAM overhead) and full **3&ndash;7-piece Syzygy endgame tablebases** for mathematically perfect endgame play.
+
+Every new idea &mdash; from search tweaks to neural network generations &mdash; is tested head-to-head in hundreds of games against the previous version before merging, and backed by an automated suite of **83 unit, move-generation, tactical, and search tests** across Linux, macOS, and Windows.
+
+> [!TIP]
+> **New here?** Click **[Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** to play or analyze a game instantly in your browser, or jump to **[Quick Start](#quick-start)** to build the native binary in one command.
 
 ---
 
@@ -29,7 +47,7 @@ Under the hood, AegisChess pairs a lockless 6-way cache-line-packed transpositio
 | **Evaluation** | **2-Layer Pairwise NNUE** (`AEGISNN5`, `(8x768 -> 256)x2 -> 16 -> 8`, `3.0 MB`, SWA trained on `137.8M` positions, Finny tables, backward-compatible `AEGISNN4`&ndash;`AEGISNN1` loader) with automatic Texel-tuned tapered HCE fallback |
 | **Search** | Lazy SMP with score+depth thread voting, 6-way 10-byte cache-line-packed TT, TT-first deferred movegen, dedicated check-evasion generator, Check-Evasion LMR, Singular Extensions / Multi-Cut, ProbCut, LMR-depth pruning, 6-ply continuation history (+ LMR re-search `conthist` feedback), 7-table gravity correction history, and continuous NodeTM + eval-drop time management |
 | **Books &amp; Tablebases** | **Zero-RAM on-disk Polyglot `.bin`** (`books/Cerebellum3Merge.bin`, `170 MB`, `11,123,374` entries via `make cerebellum`; falls back to bundled `books/aegis-book.bin` with `21,315` positions and `1,653`-pos built-in repertoire, `BookDepth=40`) + **full 3..7-piece Syzygy WDL/DTZ** memory-mapped probing with **TB Swindle** &amp; **TB Fighting Draw** modes, `go ... searchmoves`, and exact retrograde KPK bitbase |
-| **Zero Dependencies** | Pure C++17 engine, C++17 NNUE/Texel trainers + `aegis-datagen`, vanilla JS/WASM Web Studio (`docs/`), and Python testing scripts (`83/83` unit tests passing) |
+| **Zero Dependencies** | Pure C++17 engine, C++17 NNUE/Texel trainers (`aegis-tuner`, `aegis-nnue-trainer`, `aegis-datagen`), vanilla JS/WASM Web Studio (`docs/`), and Python testing scripts &mdash; compiles with zero warnings under `-Wall -Wextra -Wpedantic` (`83/83` automated tests passing) |
 
 ---
 
@@ -59,41 +77,42 @@ make nnue-trainer  # Build C++17 NNUE trainer & datagen (./aegis-nnue-trainer)
 make tune          # Run internal SPSA search tuning
 ```
 
-AegisChess works out of the box with **En Croissant**, **CuteChess**, **BanksiaGUI**, **Arena**, and Lichess bot bridges. Interactive debugging commands `d` (ASCII board, FEN, static eval), `go perft <depth>`, and `bench` are also supported on stdin.
+> [!NOTE]
+> AegisChess works out of the box with **En Croissant**, **CuteChess**, **BanksiaGUI**, **Arena**, and Lichess bot bridges. Interactive debugging commands `d` (ASCII board, FEN, static eval), `go perft <depth>`, and `bench` are also supported directly on `stdin`.
 
 ---
 
 ## Engine Architecture
 
 ### Board Representation &amp; Move Generation
-- **64-bit Bitboards + Mailbox**: Fast bitboard operations paired with a redundant mailbox array for `O(1)` piece-on-square queries.
-- **Plain Magic Bitboards**: `O(1)` sliding piece attack generation initialized deterministically at startup via Carry-Rippler subset enumeration, plus precomputed `BETWEEN_BB` ray tables.
-- **Legality &amp; Evasions**: Dedicated check-evasion generator (`generate_evasions`), pin-aware fast legality checking, empty-bitboard slider attack guards, and zero-hash `Board::unmake_move`.
-- **Incremental Zobrist Hashing**: SplitMix64 keys for full position (`hash`), pawn structure (`pawn_hash`), per-color non-pawn material (`non_pawn_hash[2]`), and minor/major pieces (`minor_hash`, `major_hash`).
-- **FIDE Draw Detection**: Threefold repetition, 50-move clock, and insufficient material (including same-colored vs opposite-colored bishop checks).
+- **64-bit Bitboards + Mailbox:** Fast bitboard operations paired with a redundant mailbox array for `O(1)` piece-on-square queries.
+- **Plain Magic Bitboards:** `O(1)` sliding piece attack generation initialized deterministically at startup via Carry-Rippler subset enumeration, plus precomputed `BETWEEN_BB` ray tables.
+- **Legality &amp; Evasions:** Dedicated check-evasion generator (`generate_evasions`), pin-aware fast legality checking, empty-bitboard slider attack guards, and zero-hash `Board::unmake_move`.
+- **Incremental Zobrist Hashing:** SplitMix64 keys for full position (`hash`), pawn structure (`pawn_hash`), per-color non-pawn material (`non_pawn_hash[2]`), and minor/major pieces (`minor_hash`, `major_hash`).
+- **FIDE Draw Detection:** Threefold repetition, 50-move clock, and insufficient material (including same-colored vs opposite-colored bishop checks).
 
 ### Search
-- **Iterative Deepening &amp; Time Management**: Smooth Aspiration Windows (`±16 cp` initial, `delta += delta/2 + 5`, fail-low beta narrowing, fail-high depth reduction) paired with **Continuous NodeTM** (`best_nodes / total_nodes`), **7-step best-move stability**, **eval-drop time scaling**, forced-move fast exit, and configurable `Move Overhead`.
-- **Lazy SMP &amp; Transposition Table**: Persistent worker thread pool with score+depth thread voting over a **6-way, 10-byte, 64-byte cache-line-packed** lockless `std::atomic` TT (`+50%` capacity per MB) with 8-bit generation aging, cached raw static eval, hardware prefetching, TT-first deferred move generation (`Board::is_pseudo_legal`), and non-atomic per-worker node counting.
-- **Extensions, Reductions &amp; Pruning**:
-  - **Singular Extensions**: Depth `>= 6`, Double Singular Extensions (`+2` ply), Singular Multi-Cut, and Negative Singular Extensions (`-1` ply, `-2` at cut-nodes).
-  - **ProbCut**: `depth >= 5` non-PV nodes with SEE-filtered shallow capture verification and `cap_history` ordering.
-  - **Quiescence Search**: TT probing, TT-score stand-pat refinement, 1/2-ply continuation correction history, in-check evasions, per-capture delta pruning, and SEE filtering.
-  - **LMR-Depth &amp; Leaf Pruning**: Extended futility (`lmr_d <= 6`), history leaf pruning (`lmr_d <= 3`), `lmr_d`-scaled quiet SEE (`depth <= 8`), Capture Futility Pruning (`lmr_d <= 4`), Reverse Futility Pruning (`depth <= 7`), Razoring, Late Move Pruning (`depth <= 6` with `skip_quiets`), and Capture History Pruning.
-  - **Null-Move &amp; IIR**: Adaptive Null-Move Pruning with mate-threat detection and verification search (`depth >= 12`), Internal Iterative Reductions (cut-node `depth >= 3` and prior-depth `tt_depth + 4 < depth`), Hindsight Extensions/Reductions, and 50-Move Rule Eval Dampening.
-  - **1024-Scaled Fractional LMR**: Starting at `depth >= 2`, including Check-Evasion LMR (`in_chk && depth >= 3 && legal_moves >= 3`), modulated by TT-PV, TT-Capture, Capture/Bad-Capture LMR (`+1` ply), Cut-Node LMR, Cutoff-Count LMR, Pawn/Piece Threats, Deeper/Shallow Re-Search, and 1/2/4/6-ply Continuation History (with LMR re-search `conthist` feedback).
-- **5-Stage MovePicker &amp; History**: TT move &rarr; Winning/Equal Captures (SEE + MVV-LVA + Capture History) &rarr; Promotions &rarr; Killers &rarr; Countermove &rarr; Single-pass cached Quiet History (From-To + Piece-To + Pawn-Structure + Threat-Indexed + 1/2/4/6-Ply Continuation History Gravity with capture-cutoff malus) &rarr; Losing Captures, plus 7-table gravity-updated Correction History.
+- **Iterative Deepening &amp; Time Management:** Smooth Aspiration Windows (`±16 cp` initial, `delta += delta/2 + 5`, fail-low beta narrowing, fail-high depth reduction) paired with **Continuous NodeTM** (`best_nodes / total_nodes`), **7-step best-move stability**, **eval-drop time scaling**, forced-move fast exit, and configurable `Move Overhead`.
+- **Lazy SMP &amp; Transposition Table:** Persistent worker thread pool with score+depth thread voting over a **6-way, 10-byte, 64-byte cache-line-packed** lockless `std::atomic` TT (`+50%` capacity per MB) with 8-bit generation aging, cached raw static eval, hardware prefetching, TT-first deferred move generation (`Board::is_pseudo_legal`), and non-atomic per-worker node counting.
+- **Extensions, Reductions &amp; Pruning:**
+  - **Singular Extensions:** Depth `>= 6`, Double Singular Extensions (`+2` ply), Singular Multi-Cut, and Negative Singular Extensions (`-1` ply, `-2` at cut-nodes).
+  - **ProbCut:** `depth >= 5` non-PV nodes with SEE-filtered shallow capture verification and `cap_history` ordering.
+  - **Quiescence Search:** TT probing, TT-score stand-pat refinement, 1/2-ply continuation correction history, in-check evasions, per-capture delta pruning, and SEE filtering.
+  - **LMR-Depth &amp; Leaf Pruning:** Extended futility (`lmr_d <= 6`), history leaf pruning (`lmr_d <= 3`), `lmr_d`-scaled quiet SEE (`depth <= 8`), Capture Futility Pruning (`lmr_d <= 4`), Reverse Futility Pruning (`depth <= 7`), Razoring, Late Move Pruning (`depth <= 6` with `skip_quiets`), and Capture History Pruning.
+  - **Null-Move &amp; IIR:** Adaptive Null-Move Pruning with mate-threat detection and verification search (`depth >= 12`), Internal Iterative Reductions (cut-node `depth >= 3` and prior-depth `tt_depth + 4 < depth`), Hindsight Extensions/Reductions, and 50-Move Rule Eval Dampening.
+  - **1024-Scaled Fractional LMR:** Starting at `depth >= 2`, including Check-Evasion LMR (`in_chk && depth >= 3 && legal_moves >= 3`), modulated by TT-PV, TT-Capture, Capture/Bad-Capture LMR (`+1` ply), Cut-Node LMR, Cutoff-Count LMR, Pawn/Piece Threats, Deeper/Shallow Re-Search, and 1/2/4/6-ply Continuation History (with LMR re-search `conthist` feedback).
+- **5-Stage MovePicker &amp; History:** TT move &rarr; Winning/Equal Captures (SEE + MVV-LVA + Capture History) &rarr; Promotions &rarr; Killers &rarr; Countermove &rarr; Single-pass cached Quiet History (From-To + Piece-To + Pawn-Structure + Threat-Indexed + 1/2/4/6-Ply Continuation History Gravity with capture-cutoff malus) &rarr; Losing Captures, plus 7-table gravity-updated Correction History.
 
 ### Evaluation
-- **SIMD King-Bucketed NNUE (Default when `networks/aegis-v11.nnue` is present)**:
+- **SIMD King-Bucketed NNUE (Default when `networks/aegis-v11.nnue` is present):**
   - Horizontally-mirrored **2-layer `(8x768 -> 256)x2 -> 16 -> 8` Pairwise (`u0 * u1`)** quantized `int16`/`int32` (`QA=255, QB=64`) dual-perspective architecture (`AEGISNN5`, `3.0 MB`, SWA trained on `137.8M` positions) with 8 material-phase output buckets and backward-compatible loading of `AEGISNN4`, `AEGISNN3`, `AEGISNN2`, and `AEGISNN1`.
-  - **Single-Pass Fused Inference**: Pre-transposed cache-line L1 weights, register-resident ARM64 NEON / x86 AVX2 SIMD kernels, lossless dead-neuron compaction &amp; L2-resident bucket layouts, per-worker Finny tables, and `O(1)` lazy dirty-flag accumulator stack.
-  - **Training Pipeline**: Built-in multi-threaded factorized C++17 trainer (`tools/nnue_trainer.cpp`), C++17 self-play datagen (`aegis-datagen`), compact `AEGISDS1` shards, and Stockfish teacher relabeling (`tools/relabel_sf.py`).
-- **Handcrafted Evaluation (Automatic Fallback)**: Tapered middlegame/endgame evaluation across 24 game-phase units with PeSTO material/PST anchors, Texel-tuned structural weights, thread-local Pawn Hash Table, concave safe-mobility tables, quadratic king-zone safety, unblocked passed pawns, rook batteries, and endgame mop-up / opposite-colored bishop scaling.
+  - **Single-Pass Fused Inference:** Pre-transposed cache-line L1 weights, register-resident ARM64 NEON / x86 AVX2 SIMD kernels, lossless dead-neuron compaction &amp; L2-resident bucket layouts, per-worker Finny tables, and `O(1)` lazy dirty-flag accumulator stack.
+  - **Training Pipeline:** Built-in multi-threaded factorized C++17 trainer (`tools/nnue_trainer.cpp`), C++17 self-play datagen (`aegis-datagen`), compact `AEGISDS1` shards, and Stockfish teacher relabeling (`tools/relabel_sf.py`).
+- **Handcrafted Evaluation (Automatic Fallback):** Tapered middlegame/endgame evaluation across 24 game-phase units with PeSTO material/PST anchors, Texel-tuned structural weights, thread-local Pawn Hash Table, concave safe-mobility tables, quadratic king-zone safety, unblocked passed pawns, rook batteries, and endgame mop-up / opposite-colored bishop scaling.
 
 ### Opening Books &amp; Endgame Tablebases
-- **Opening Books**: Full standard **Polyglot `.bin`** support (`include/polyglot_keys.hpp`) with **zero-RAM `O(log N)` on-disk binary search** for large books (`> 4 MB`). Auto-loads **`books/Cerebellum3Merge.bin`** (`170 MB`, `11,123,374` entries via `make cerebellum` or GitHub Releases), falling back to bundled `books/aegis-book.bin` (`446 KB`, `21,315` unique positions / `28,512` moves) and a `1,653`-position built-in GM/anti-gambit repertoire, with quality-filtered temperature sampling (`max_w / 4` cutoff, `w^1.5` weighting) and `BookDepth=40`.
-- **Tablebases**: Zero-dependency C++17 **full 3..7-piece Syzygy `.rtbw` / `.rtbz`** reader with cross-platform memory-mapped I/O (`mmap`+`MADV_RANDOM` / Win32 `MapViewOfFile`), lock-free per-table lazy loading, `enc_type` 0 &amp; 2 indexing, 8-bit &amp; 16-bit wide DTZ maps, **TB Swindle Mode** &amp; **TB Fighting Draw Mode**, `SyzygyProbeLimit`, UCI `tbhits`, and WDL-optimal root filtering for Multi-PV &amp; infinite analysis &mdash; plus a built-in retrograde-analyzed exact **KPK bitbase** (`196,608` states) and **KBPK / 4-piece theoretical draws**.
+- **Opening Books:** Full standard **Polyglot `.bin`** support (`include/polyglot_keys.hpp`) with **zero-RAM `O(log N)` on-disk binary search** for large books (`> 4 MB`). Auto-loads **`books/Cerebellum3Merge.bin`** (`170 MB`, `11,123,374` entries via `make cerebellum` or GitHub Releases), falling back to bundled `books/aegis-book.bin` (`446 KB`, `21,315` unique positions / `28,512` moves) and a `1,653`-position built-in GM/anti-gambit repertoire, with quality-filtered temperature sampling (`max_w / 4` cutoff, `w^1.5` weighting) and `BookDepth=40`.
+- **Tablebases:** Zero-dependency C++17 **full 3..7-piece Syzygy `.rtbw` / `.rtbz`** reader with cross-platform memory-mapped I/O (`mmap`+`MADV_RANDOM` / Win32 `MapViewOfFile`), lock-free per-table lazy loading, `enc_type` 0 &amp; 2 indexing, 8-bit &amp; 16-bit wide DTZ maps, **TB Swindle Mode** &amp; **TB Fighting Draw Mode**, `SyzygyProbeLimit`, UCI `tbhits`, and WDL-optimal root filtering for Multi-PV &amp; infinite analysis &mdash; plus a built-in retrograde-analyzed exact **KPK bitbase** (`196,608` states) and **KBPK / 4-piece theoretical draws**.
 
 ---
 
@@ -121,7 +140,7 @@ AegisChess works out of the box with **En Croissant**, **CuteChess**, **BanksiaG
 ## Verification, Testing &amp; Training
 
 ### Perft Suite
-Move generation is verified against standard Chess Programming Wiki perft counts on every CI run (Ubuntu, macOS &amp; Windows):
+Move generation is verified against standard Chess Programming Wiki perft counts on every CI run (Ubuntu, macOS &amp; Windows) alongside `83/83` automated unit, tactical, and search tests:
 
 | Position | Depth | Nodes | Status |
 | :--- | :---: | ---: | :---: |
@@ -161,10 +180,12 @@ make tuner
 
 The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[rajathgadagkar.github.io/aegis-chess](https://rajathgadagkar.github.io/aegis-chess/)**, powered directly by the real C++17 **AegisChess `v4.16.0` + `aegis-v11.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128`, ~1.5&ndash;2.0M nps in-browser, with automatic JS fallback):
 
-- **Real C++17 WASM + NNUE Engine**: Runs `docs/aegis-wasm.wasm` + `docs/aegis-v11.nnue` (`3.0 MB`) inside a dedicated Web Worker with 32 MB TT, real-time Multi-PV streaming, warm-worker analysis cancellation, 46-line opening book, and exact KPK/KBPK tablebases.
-- **Categorized &amp; Custom Time Controls**: UltraBullet (`0.5+0`), Bullet (`1+0`, `1+1`, `2+1`), Blitz (`3+0`, `3+2`, `5+0`, `5+3`), Rapid (`10+0`, `10+5`, `15+10`), Classical (`30+0`, `30+20`), persistent Custom Time Controls (`Minutes` + `Increment`), tenths-of-a-second precision under 10s, and Pause / Resume (`Space`).
-- **Live Accuracy, Multi-PV &amp; Full-Game Review**: One-click **Review Game** analyzes every ply in the background with WASM + NNUE v11, populating White / Black Accuracy %, move badges (`★`, `?!`, `?`, `??`), color-coded error markers on the clickable SVG eval graph, and **`< Err` / `Err >`** quick-jump navigation into **Multi-PV (`1` / `2` / `3` Lines)** with clickable ranked SAN variations and layered board arrows, plus continuous depth-64 Infinite Analysis with persistent TT, Auto-Replay, live `50-Move Rule` toggle, `.pgn` import/export, and Keyboard Shortcuts (`?`).
-- **Gameplay Ergonomics**: Chess.com-style click-or-drag Premoves, Resign, interactive 3-fold / 50-move Claim Draw banner, 4 persistent Board Themes, ECO Opening Detector, and right-click tactical arrows.
+| Feature | Details |
+| :--- | :--- |
+| **WASM + NNUE Engine** | Runs `docs/aegis-wasm.wasm` + `docs/aegis-v11.nnue` (`3.0 MB`) inside a dedicated Web Worker with 32 MB TT, real-time Multi-PV streaming, warm-worker analysis cancellation, 46-line opening book, and exact KPK/KBPK tablebases |
+| **Time Controls** | UltraBullet (`0.5+0`), Bullet (`1+0`, `1+1`, `2+1`), Blitz (`3+0`, `3+2`, `5+0`, `5+3`), Rapid (`10+0`, `10+5`, `15+10`), Classical (`30+0`, `30+20`), persistent Custom Time Controls (`Minutes` + `Increment`), tenths-of-a-second precision under 10s, and Pause / Resume (`Space`) |
+| **Full-Game Review &amp; Analysis** | One-click **Review Game** analyzes every ply in the background with WASM + NNUE v11, populating White / Black Accuracy %, move badges (`★`, `?!`, `?`, `??`), color-coded error markers on the clickable SVG eval graph, **`< Err` / `Err >`** quick-jump navigation into **Multi-PV (`1` / `2` / `3` Lines)** with clickable ranked SAN variations and layered board arrows, continuous depth-64 Infinite Analysis with persistent TT, Auto-Replay, live `50-Move Rule` toggle, `.pgn` import/export, and Keyboard Shortcuts (`?`) |
+| **Gameplay Ergonomics** | Chess.com-style click-or-drag Premoves, Resign, interactive 3-fold / 50-move Claim Draw banner, 4 persistent Board Themes, ECO Opening Detector, and right-click tactical arrows |
 
 ---
 
@@ -250,10 +271,10 @@ Every major search and evaluation milestone is tracked against its immediate pre
 
 ## Acknowledgments &amp; Credits
 
-- **Stockfish (GPLv3) &amp; Lichess Open Database (CC0)**: Starting with `aegis-v5.nnue` (`v3.3.0`), AegisChess's NNUE networks are trained using **Stockfish 19** as an external evaluation teacher (`tools/relabel_sf.py`) and quiet-filtered positions from the **Lichess CC0 Stockfish Evaluation Database** (`tools/train_nnue_gpu.py`), with Stockfish 19 used for Elo gauntlet calibration. AegisChess is an independent, from-scratch C++17 engine and contains no Stockfish source code.
-- **Chess Programming Wiki (CPW)**: Invaluable reference for bitboard techniques, search heuristics, and standard perft verification positions.
-- **Ronald de Man &amp; Ronald Friederich**: Syzygy endgame tablebase format (`.rtbw` / `.rtbz`) and PeSTO piece-square evaluation anchors used in the HCE fallback.
-- **`fastchess`**: Fast multi-threaded SPRT match testing harness supported by `scripts/sprt.sh`.
+- **Stockfish (GPLv3) &amp; Lichess Open Database (CC0):** Starting with `aegis-v5.nnue` (`v3.3.0`), AegisChess's NNUE networks are trained using **Stockfish 19** as an external evaluation teacher (`tools/relabel_sf.py`) and quiet-filtered positions from the **Lichess CC0 Stockfish Evaluation Database** (`tools/train_nnue_gpu.py`), with Stockfish 19 used for Elo gauntlet calibration. AegisChess is an independent, from-scratch C++17 engine and contains no Stockfish source code.
+- **Chess Programming Wiki (CPW):** Invaluable reference for bitboard techniques, search heuristics, and standard perft verification positions.
+- **Ronald de Man &amp; Ronald Friederich:** Syzygy endgame tablebase format (`.rtbw` / `.rtbz`) and PeSTO piece-square evaluation anchors used in the HCE fallback.
+- **`fastchess`:** Fast multi-threaded SPRT match testing harness supported by `scripts/sprt.sh`.
 
 ---
 
