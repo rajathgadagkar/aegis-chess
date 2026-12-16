@@ -27,18 +27,27 @@ public:
     bool is_initialized() const { return initialized_; }
     size_t position_count() const { return entries_.size(); }
 
-    // Load an external opening book (sorted 16-byte AEGISBK1 binary .bin or plain-text UCI lines).
+    // Load an external opening book:
+    //   1. Standard Polyglot .bin (16-byte big-endian sorted records, Polyglot Zobrist keys)
+    //   2. Aegis binary book (AEGISBK1 header + 16-byte big-endian sorted records)
+    //   3. Plain-text UCI repertoire file ("e2e4 e7e5 ... | weight")
     // Returns true on success; when loaded, probe() checks the external book first.
     bool load_file(const std::string& path);
     void clear_external();
     bool has_external() const { return !ext_records_.empty() || !ext_entries_.empty(); }
+    bool is_external_polyglot() const { return ext_is_polyglot_; }
     size_t external_entry_count() const {
         return !ext_records_.empty() ? ext_records_.size() : ext_entries_.size();
     }
 
-    // Export the active book (external if loaded, else built-in GM book) as a compact
-    // sorted 16-byte big-endian binary book (AEGISBK1).
+    // Export the active book as AEGISBK1 binary book.
     bool save_binary(const std::string& path) const;
+
+    // Export the active book as a standard Polyglot .bin book.
+    bool save_polyglot(const std::string& path) const;
+
+    // Standard Polyglot 64-bit Zobrist hash of a board position.
+    static uint64_t polyglot_hash(const Board& board);
 
     // Encode/decode Polyglot 15-bit move format (including castling & promotions).
     static uint16_t encode_polyglot_move(const Board& board, Move m);
@@ -50,13 +59,16 @@ public:
 
 private:
     bool initialized_ = false;
+    bool ext_is_polyglot_ = false;
     std::unordered_map<Key, std::vector<BookEntry>> entries_;
+    std::unordered_map<uint64_t, std::vector<BookEntry>> poly_entries_;
     std::unordered_map<Key, std::vector<BookEntry>> ext_entries_;
     std::vector<BinaryBookRecord> ext_records_;
     std::string ext_path_;
 
     static void add_line_to(std::unordered_map<Key, std::vector<BookEntry>>& map,
-                            const std::vector<std::string>& uci_moves, uint16_t weight);
+                            const std::vector<std::string>& uci_moves, uint16_t weight,
+                            std::unordered_map<uint64_t, std::vector<BookEntry>>* poly_map = nullptr);
     void add_line(const std::vector<std::string>& uci_moves, uint16_t weight);
     Move select_from_candidates(const Board& board, const std::vector<BookEntry>& vec,
                                 bool best_only) const;

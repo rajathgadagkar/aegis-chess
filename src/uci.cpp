@@ -19,6 +19,7 @@ UCIEngine::UCIEngine() {
     tb::init();
     board_.set_fen(Board::STARTPOS_FEN);
     book_.init();
+    book_.load_file("books/aegis-book.bin");
     if (nnue::load_network("networks/aegis-v11.nnue") ||
         nnue::load_network("networks/aegis-v10.nnue") ||
         nnue::load_network("networks/aegis-v9.nnue") ||
@@ -141,7 +142,8 @@ void UCIEngine::handle_go(const std::string& args) {
         }
     }
 
-    if (own_book_ && !depth_specified && limits.max_nodes == 0 && !limits.infinite && limits.searchmoves.empty()) {
+    if (own_book_ && !depth_specified && limits.max_nodes == 0 && !limits.infinite && limits.searchmoves.empty() &&
+        board_.fullmove_number() <= book_depth_) {
         Move bm = book_.probe(board_, book_best_move_);
         if (!bm.is_null()) {
             std::cout << "info string book move\n"
@@ -213,6 +215,10 @@ void UCIEngine::handle_setoption(const std::string& args) {
         own_book_ = (value == "true" || value == "True" || value == "1");
     } else if (name == "BookBestMove" && !value.empty()) {
         book_best_move_ = (value == "true" || value == "True" || value == "1");
+    } else if (name == "BookDepth" && !value.empty()) {
+        try {
+            book_depth_ = std::clamp(std::stoi(value), 1, 100);
+        } catch (...) {}
     } else if (name == "BookFile") {
         if (value.empty() || value == "<empty>") {
             book_.clear_external();
@@ -334,7 +340,8 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name EvalFile type string default networks/aegis-v11.nnue\n"
                   << "option name OwnBook type check default true\n"
                   << "option name BookBestMove type check default false\n"
-                  << "option name BookFile type string default <empty>\n"
+                  << "option name BookDepth type spin default 24 min 1 max 100\n"
+                  << "option name BookFile type string default books/aegis-book.bin\n"
                   << "option name SyzygyPath type string default <empty>\n"
                   << "option name SyzygyProbeDepth type spin default 1 min 1 max 64\n"
                   << "option name SyzygyProbeLimit type spin default 7 min 0 max 7\n"

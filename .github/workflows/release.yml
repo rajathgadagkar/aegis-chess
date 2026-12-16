@@ -94,6 +94,10 @@ jobs:
           if [ -n "$NET_FILE" ] && [ -f "$NET_FILE" ]; then
             cp "$NET_FILE" "dist/${PKG}/networks/"
           fi
+          if [ -f "books/aegis-book.bin" ]; then
+            mkdir -p "dist/${PKG}/books"
+            cp "books/aegis-book.bin" "dist/${PKG}/books/"
+          fi
           cp README.md LICENSE "dist/${PKG}/"
 
           mkdir -p artifacts

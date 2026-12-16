@@ -640,6 +640,46 @@ void test_book() {
         check(loaded && txt_book.has_external() && m1.to_uci() == "e2e4",
               "Book: Plain-text UCI repertoire file loads and probes e2e4");
     }
+
+    // Standard Polyglot Zobrist hash verification (official test vectors)
+    {
+        Board b;
+        b.set_fen(Board::STARTPOS_FEN);
+        uint64_t h0 = OpeningBook::polyglot_hash(b);
+        UndoState u1, u2, u3, u4, u5;
+        b.make_move(Move(E2, E4, DOUBLE_PAWN_PUSH), u1);
+        uint64_t h1 = OpeningBook::polyglot_hash(b);
+        b.make_move(Move(D7, D5, DOUBLE_PAWN_PUSH), u2);
+        uint64_t h2 = OpeningBook::polyglot_hash(b);
+        b.make_move(Move(E4, E5, QUIET), u3);
+        uint64_t h3 = OpeningBook::polyglot_hash(b);
+        b.make_move(Move(F7, F5, DOUBLE_PAWN_PUSH), u4);
+        uint64_t h4 = OpeningBook::polyglot_hash(b);
+        b.make_move(Move(E1, E2, QUIET), u5);
+        uint64_t h5 = OpeningBook::polyglot_hash(b);
+        bool pg_ok = (h0 == 0x463b96181691fc9cULL) &&
+                     (h1 == 0x823c9b50fd114196ULL) &&
+                     (h2 == 0x0756b94461c50fb0ULL) &&
+                     (h4 == 0x22a48b5a8e47ff78ULL) &&
+                     (h5 == 0x652a607ca3f242c1ULL);
+        (void)h3;
+        check(pg_ok, "Book: Standard Polyglot Zobrist hashes match all 5 official test vectors");
+    }
+
+    // Standard Polyglot .bin export & load round-trip
+    {
+        const std::string pg_path = temp_file("aegis_test_polyglot.bin");
+        bool saved = book.save_polyglot(pg_path);
+        OpeningBook pg_book;
+        bool loaded = saved && pg_book.load_file(pg_path);
+        Board pos;
+        pos.set_fen(Board::STARTPOS_FEN);
+        Move pg_bm = pg_book.probe(pos, true);
+        std::remove(pg_path.c_str());
+        check(loaded && pg_book.has_external() && pg_book.is_external_polyglot() &&
+              !pg_bm.is_null() && pg_bm == bm,
+              "Book: Standard Polyglot .bin save/load round-trip matches best move");
+    }
 }
 
 void test_tb() {
