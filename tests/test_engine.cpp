@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1228,6 +1229,54 @@ void test_smp_and_uci() {
     }
 }
 
+void test_regression_fixes() {
+    // 1. KB vs KB insufficient material (same-colored bishops = draw, opposite-colored = not dead)
+    {
+        Board same_light, same_dark, opp_color;
+        same_light.set_fen("4k3/8/8/3b4/8/8/4B3/4K3 w - - 0 1");  // d5 & e2 are both light squares
+        same_dark.set_fen("4k3/8/8/2b5/8/8/3B4/4K3 w - - 0 1");   // c5 & d2 are both dark squares
+        opp_color.set_fen("4k3/8/8/3b4/8/8/3B4/4K3 w - - 0 1");   // d5 (light) vs d2 (dark)
+        check(same_light.is_insufficient_material() && same_dark.is_insufficient_material() && !opp_color.is_insufficient_material(),
+              "Board: KB vs KB same-colored bishops is insufficient material, opposite-colored is not");
+    }
+
+    // 2. Long-game history (>1024 plies) repetition check safety
+    {
+        Board b;
+        b.set_fen("4k3/8/8/8/8/8/8/4K2R w K - 0 1");
+        std::vector<UndoState> undos(1200);
+        Move moves[4] = {Move(H1, G1, QUIET), Move(E8, D8, QUIET), Move(G1, H1, QUIET), Move(D8, E8, QUIET)};
+        bool rep_seen = false;
+        for (int i = 0; i < 1200; ++i) {
+            b.make_move(moves[i & 3], undos[i]);
+            if (i >= 4 && b.is_repetition()) rep_seen = true;
+        }
+        for (int i = 1199; i >= 0; --i) {
+            b.unmake_move(moves[i & 3], undos[i]);
+        }
+        check(rep_seen && !b.is_repetition(), "Board: is_repetition() handles >1024 ply history safely without overflow");
+    }
+
+    // 3. UCI info output includes seldepth
+    {
+        Searcher searcher(8);
+        Board b;
+        b.set_fen(Board::STARTPOS_FEN);
+        SearchLimits lim;
+        lim.max_depth = 4;
+        lim.silent = false;
+
+        std::ostringstream cap;
+        std::streambuf* old_buf = std::cout.rdbuf(cap.rdbuf());
+        searcher.search(b, lim);
+        std::cout.rdbuf(old_buf);
+
+        std::string out = cap.str();
+        check(out.find("info depth ") != std::string::npos && out.find(" seldepth ") != std::string::npos,
+              "UCI: info output emits seldepth alongside depth");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1245,6 +1294,7 @@ int main() {
     test_tb();
     test_tactics();
     test_smp_and_uci();
+    test_regression_fixes();
 
     std::cout << "\nSummary: " << g_passed << " passed, " << g_failed << " failed.\n";
     return g_failed == 0 ? 0 : 1;

@@ -565,11 +565,9 @@ bool Board::in_check(Color c) const {
 }
 
 bool Board::is_repetition() const {
-    int n = std::min(history_len_, MAX_HISTORY);
-    int limit = n - 1 - halfmove_clock_;
-    if (limit < 0) limit = 0;
-    for (int i = n - 3; i >= limit; i -= 2) {
-        if (history_[i] == hash_) return true;
+    int limit = std::max(0, history_len_ - 1 - halfmove_clock_);
+    for (int i = history_len_ - 3; i >= limit; i -= 2) {
+        if (i < MAX_HISTORY && history_[i] == hash_) return true;
     }
     return false;
 }
@@ -579,9 +577,18 @@ bool Board::is_insufficient_material() const {
     if (piece_bb(WHITE, ROOK) || piece_bb(BLACK, ROOK)) return false;
     if (piece_bb(WHITE, QUEEN) || piece_bb(BLACK, QUEEN)) return false;
 
-    int w_minors = popcount(piece_bb(WHITE, KNIGHT) | piece_bb(WHITE, BISHOP));
-    int b_minors = popcount(piece_bb(BLACK, KNIGHT) | piece_bb(BLACK, BISHOP));
-    return (w_minors + b_minors) <= 1;
+    Bitboard wb = piece_bb(WHITE, BISHOP);
+    Bitboard bb = piece_bb(BLACK, BISHOP);
+    int w_minors = popcount(piece_bb(WHITE, KNIGHT) | wb);
+    int b_minors = popcount(piece_bb(BLACK, KNIGHT) | bb);
+    if (w_minors + b_minors <= 1) return true;
+    if (w_minors == 1 && b_minors == 1 && wb && bb) {
+        constexpr Bitboard LIGHT_SQ = 0x55AA55AA55AA55AAULL;
+        bool w_light = (wb & LIGHT_SQ) != 0ULL;
+        bool b_light = (bb & LIGHT_SQ) != 0ULL;
+        if (w_light == b_light) return true;
+    }
+    return false;
 }
 
 bool Board::has_non_pawn_material(Color c) const {

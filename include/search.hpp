@@ -86,6 +86,7 @@ private:
     struct Worker {
         int id = 0;
         int root_depth = 0;
+        int seldepth = 0;
         bool use_nnue = false;
         uint64_t local_nodes = 0;
         std::atomic<uint64_t> nodes{0};

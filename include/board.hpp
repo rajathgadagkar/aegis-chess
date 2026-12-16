@@ -86,7 +86,7 @@ private:
     Key minor_hash_ = 0;
     Key major_hash_ = 0;
 
-    static constexpr int MAX_HISTORY = 1024;
+    static constexpr int MAX_HISTORY = 2048;
     std::array<Key, MAX_HISTORY> history_{};
     int history_len_ = 0;
 
