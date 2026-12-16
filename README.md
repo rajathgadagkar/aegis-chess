@@ -4,11 +4,11 @@
 
 ### A strong, from-scratch C++17 chess engine &amp; in-browser Play/Analysis Studio
 
-`v4.16.0` &middot; `~3310+ Elo (Super-GM)` &middot; `Pure C++17` &middot; `WebAssembly Studio` &middot; `GPLv3`
+`v4.17.0` &middot; `~3320+ Elo (Super-GM)` &middot; `Pure C++17` &middot; `WebAssembly Studio` &middot; `GPLv3`
 
 <br>
 
-**[▶ Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** &nbsp;&middot;&nbsp; **[Overview](#what-is-aegischess)** &nbsp;&middot;&nbsp; **[Highlights](#highlights-v4160)** &nbsp;&middot;&nbsp; **[Quick Start](#quick-start)** &nbsp;&middot;&nbsp; **[Architecture](#engine-architecture)** &nbsp;&middot;&nbsp; **[UCI Options](#uci-options)** &nbsp;&middot;&nbsp; **[Progression](#development-progression)**
+**[▶ Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** &nbsp;&middot;&nbsp; **[Overview](#what-is-aegischess)** &nbsp;&middot;&nbsp; **[Highlights](#highlights-v4170)** &nbsp;&middot;&nbsp; **[Quick Start](#quick-start)** &nbsp;&middot;&nbsp; **[Architecture](#engine-architecture)** &nbsp;&middot;&nbsp; **[UCI Options](#uci-options)** &nbsp;&middot;&nbsp; **[Progression](#development-progression)**
 
 </div>
 
@@ -16,7 +16,7 @@
 
 ## What is AegisChess?
 
-**AegisChess** is an independent, open-source chess engine written completely from scratch in modern **C++17** &mdash; with zero external libraries or third-party engine code. Playing at **~3310+ Elo** (well above human Grandmaster strength), it is designed to be fast, self-contained, and easy for anyone to try, study, or build on.
+**AegisChess** is an independent, open-source chess engine written completely from scratch in modern **C++17** &mdash; with zero external libraries or third-party engine code. Playing at **~3320+ Elo** (well above human Grandmaster strength), it is designed to be fast, self-contained, and easy for anyone to try, study, or build on.
 
 Whether you are new to chess engines or an experienced developer, there are two easy ways to use it:
 
@@ -27,7 +27,7 @@ Whether you are new to chess engines or an experienced developer, there are two 
 
 Every modern chess engine has two halves &mdash; **Search** (looking ahead) and **Evaluation** (judging a position):
 
-1. **Deep, selective search:** AegisChess examines **3.38+ million positions per second** on a single CPU core and scales across multiple cores, using modern pruning, extensions, and history heuristics to focus deeply on critical lines while ignoring hopeless moves.
+1. **Deep, selective search:** AegisChess examines **3.42+ million positions per second** on a single CPU core and scales across multiple cores, using modern pruning, extensions, and history heuristics to focus deeply on critical lines while ignoring hopeless moves.
 2. **Custom neural network evaluation (NNUE):** Rather than relying only on hand-written chess rules, AegisChess evaluates positions with a compact, SIMD-accelerated neural network (`aegis-v11.nnue`, `3.0 MB`) trained on **137.8M positions** using its own built-in C++17 training pipeline &mdash; with an automatic handcrafted fallback if no network file is present.
 3. **Opening books &amp; perfect endgames:** Out of the box, it supports standard **Polyglot `.bin`** opening books (including the 11.1M-entry Cerebellum book with zero RAM overhead) and full **3&ndash;7-piece Syzygy endgame tablebases** for mathematically perfect endgame play.
 
@@ -38,12 +38,12 @@ Every new idea &mdash; from search tweaks to neural network generations &mdash; 
 
 ---
 
-## Highlights (`v4.16.0`)
+## Highlights (`v4.17.0`)
 
 | Area | Specification &amp; Verified Metrics |
 | :--- | :--- |
-| **Calibrated Strength** | **~3310+ Elo** (`+13.9 ± 17.3 Elo` in `v4.16.0` over `v4.15.0` across `400` games, `94.2%` LOS; `v4.6.0` calibrated at **~3195 Elo** vs Stockfish 19 `UCI_Elo=3190`, followed by `+13.9`, `+27.9`, `+13.3`, `+19.1`, `+43.7`, `~+35`, and `+13.9` Elo across `v4.8.0`&ndash;`v4.16.0`) |
-| **Throughput** | **`3.38M+ nps`** single-threaded on Apple Silicon (`4,382,324` nodes on 40-pos depth-12 `bench`, `-2.1%` nodes vs `v4.15.0`) with ARM NEON / x86 AVX2 SIMD inference and Lazy SMP scaling |
+| **Calibrated Strength** | **~3320+ Elo** (`+7.8 ± 18.6 Elo` in `v4.17.0` over `v4.16.0` across `400` games, `79.6%` LOS; `v4.6.0` calibrated at **~3195 Elo** vs Stockfish 19 `UCI_Elo=3190`, followed by `+13.9`, `+27.9`, `+13.3`, `+19.1`, `+43.7`, `~+35`, `+13.9`, and `+7.8` Elo across `v4.8.0`&ndash;`v4.17.0`) |
+| **Throughput** | **`3.42M+ nps`** single-threaded on Apple Silicon (`3,961,169` nodes on 40-pos depth-12 `bench`, `-9.6%` nodes / `-10.0%` time to depth vs `v4.16.0`) with ARM NEON / x86 AVX2 SIMD inference and Lazy SMP scaling |
 | **Evaluation** | **2-Layer Pairwise NNUE** (`AEGISNN5`, `(8x768 -> 256)x2 -> 16 -> 8`, `3.0 MB`, SWA trained on `137.8M` positions, Finny tables, backward-compatible `AEGISNN4`&ndash;`AEGISNN1` loader) with automatic Texel-tuned tapered HCE fallback |
 | **Search** | Lazy SMP with score+depth thread voting, 6-way 10-byte cache-line-packed TT, TT-first deferred movegen, dedicated check-evasion generator, Check-Evasion LMR, Singular Extensions / Multi-Cut, ProbCut, LMR-depth pruning, 6-ply continuation history (+ LMR re-search `conthist` feedback), 7-table gravity correction history, and continuous NodeTM + eval-drop time management |
 | **Books &amp; Tablebases** | **Zero-RAM on-disk Polyglot `.bin`** (`books/Cerebellum3Merge.bin`, `170 MB`, `11,123,374` entries via `make cerebellum`; falls back to bundled `books/aegis-book.bin` with `21,315` positions and `1,653`-pos built-in repertoire, `BookDepth=40`) + **full 3..7-piece Syzygy WDL/DTZ** memory-mapped probing with **TB Swindle** &amp; **TB Fighting Draw** modes, `go ... searchmoves`, and exact retrograde KPK bitbase |
@@ -176,9 +176,9 @@ make tuner
 
 ---
 
-## Web Playground &amp; Analysis Studio (`v4.16.0`)
+## Web Playground &amp; Analysis Studio (`v4.17.0`)
 
-The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[rajathgadagkar.github.io/aegis-chess](https://rajathgadagkar.github.io/aegis-chess/)**, powered directly by the real C++17 **AegisChess `v4.16.0` + `aegis-v11.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128`, ~1.5&ndash;2.0M nps in-browser, with automatic JS fallback):
+The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[rajathgadagkar.github.io/aegis-chess](https://rajathgadagkar.github.io/aegis-chess/)**, powered directly by the real C++17 **AegisChess `v4.17.0` + `aegis-v11.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128`, ~1.5&ndash;2.0M nps in-browser, with automatic JS fallback):
 
 | Feature | Details |
 | :--- | :--- |
@@ -193,11 +193,12 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[ra
 
 Every major search and evaluation milestone is tracked against its immediate predecessor via fixed-position benchmarks and head-to-head matches:
 
-### `v4.0.0` &ndash; `v4.16.0` (NNUE Gen 7&ndash;11, 7-Piece Syzygy, Polyglot/Cerebellum &amp; Search Refinements)
+### `v4.0.0` &ndash; `v4.17.0` (NNUE Gen 7&ndash;11, 7-Piece Syzygy, Polyglot/Cerebellum &amp; Search Refinements)
 
 | Version | Key Additions | Bench | Measured Gain |
 | :--- | :--- | :---: | :---: |
-| **`v4.16.0`** | **Check-Evasion LMR, LMR Re-Search ContHist Feedback &amp; Continuous NodeTM**: Check-evasion LMR (`in_chk && d>=3`), 1/2/4-ply `conthist` bonus/malus on LMR re-searches, continuous NodeTM + 7-step best-move stability + eval-drop time scaling, refined Web Studio UI &amp; bugfixes (`83/83` tests) | `4,382,324` (40p d12, `3.38M nps`, `-2.1%` nodes) | **+13.9 ± 17.3 Elo** (`400g` `4+0.04` `OwnBook=false`: `+99 =218 -83`, `52.0%`, `94.2%` LOS) |
+| **`v4.17.0`** | **Quiet History Pointer Hoisting &amp; Search Pruning Refinements**: Loop-invariant `QuietHistCtx` hoisting in `STAGE_GEN_QUIETS` and `quiescence()`, NMP `!improving` bonus (`d>=4`), history-adjusted Futility Pruning (`move_hist / 64`), and LMR on losing/low-history checks (`83/83` tests) | `3,961,169` (40p d12, `3.43M nps`, `-9.6%` nodes) | **+7.8 ± 18.6 Elo** (`400g` `4+0.04` `OwnBook=false`: `+100 =209 -91`, `51.1%`, `79.6%` LOS) |
+| `v4.16.0` | **Check-Evasion LMR, LMR Re-Search ContHist Feedback &amp; Continuous NodeTM**: Check-evasion LMR (`in_chk && d>=3`), 1/2/4-ply `conthist` bonus/malus on LMR re-searches, continuous NodeTM + 7-step best-move stability + eval-drop time scaling, refined Web Studio UI &amp; bugfixes (`83/83` tests) | `4,382,324` (40p d12, `3.38M nps`, `-2.1%` nodes) | **+13.9 ± 17.3 Elo** (`400g` `4+0.04` `OwnBook=false`: `+99 =218 -83`, `52.0%`, `94.2%` LOS) |
 | `v4.15.0` | **Search Bugfixes, Memory-Safety Hardening, Prior-Depth IIR &amp; Deeper Singular Extensions**: 7 search/board bugfixes, UCI `seldepth`, worker `negamax` stack-overflow &amp; ProbCut OOB fixes (ASan+UBSan clean), Prior-Depth IIR (`tt_depth + 4 < depth`), deeper Singular Extensions (`d>=6`), fail-low `-1` negative extension (`83/83` tests) | `4,477,407` (40p d12, `3.40M nps`) | **~+35 Elo** combined (`+23.2 Elo` `300g` bugfixes + `+12.2 ± 22.5 Elo` `400g` IIR/SE) |
 | `v4.14.0` | **Cerebellum Opening Book Integration &amp; Zero-RAM On-Disk Polyglot Engine**: `O(log N)` on-disk `seekg` binary search (`> 4 MB`, `0 MB` RAM, `<1 ms` load), auto-load priority for **`books/Cerebellum3Merge.bin`** (`170 MB`, `11.1M` entries), `BookDepth=40`, `make cerebellum` (`80/80` tests) | `4,064,511` (40p d12, `3.22M nps`) | `11.1M`-entry Cerebellum book @ `0 MB` RAM |
 | `v4.13.0` | **Standard Polyglot `.bin` Opening Book Engine**: Full Polyglot Zobrist hashing (`include/polyglot_keys.hpp`), auto-detect Polyglot/`AEGISBK1`/text loader, bundled `books/aegis-book.bin` (`21,315` positions), `1,653`-pos built-in fallback, temperature sampling, `BookDepth` (`80/80` tests) | `4,064,511` (40p d12, `3.08M nps`) | Bit-exact `v4.12.0` search parity + `21,315`-pos Polyglot engine book |
@@ -263,7 +264,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 ## Roadmap
 
 - [x] `v1.0.0`&ndash;`v3.9.0`: Magic Bitboards, Lazy SMP, Syzygy WDL/DTZ, KPK Bitbase, Texel Tuner, SIMD NNUE Foundation &amp; King-Bucketed SCReLU, Singular Extensions, ProbCut, 6-Ply ContHist, 5-Stage MovePicker, 6-Way 10-Byte TT, Lossless Dead-Neuron Compaction, PGO
-- [x] `v4.0.0`&ndash;`v4.16.0`: Gen 7&ndash;11 NNUE (`AEGISNN5` 2-Layer Pairwise, `networks/aegis-v11.nnue`, `3.0 MB`, `137.8M` positions), Material-Phase Scaling, Multi-PV, Web Studio Full-Game Review &amp; UI Polish, **full 3..7-piece Syzygy WDL/DTZ** + **TB Swindle &amp; Fighting Draw Modes**, lockless atomic TT + non-blocking UCI, persistent Lazy SMP pool, SPSA-tuned search, Gravity CorrHist, **Zero-RAM On-Disk Polyglot Engine + Cerebellum (`11.1M` entries)**, Prior-Depth IIR + Deeper SE, Check-Evasion LMR + LMR Re-Search ContHist Feedback + Continuous NodeTM (`~3310+` Elo)
+- [x] `v4.0.0`&ndash;`v4.17.0`: Gen 7&ndash;11 NNUE (`AEGISNN5` 2-Layer Pairwise, `networks/aegis-v11.nnue`, `3.0 MB`, `137.8M` positions), Material-Phase Scaling, Multi-PV, Web Studio Full-Game Review &amp; UI Polish, **full 3..7-piece Syzygy WDL/DTZ** + **TB Swindle &amp; Fighting Draw Modes**, lockless atomic TT + non-blocking UCI, persistent Lazy SMP pool, SPSA-tuned search, Gravity CorrHist, **Zero-RAM On-Disk Polyglot Engine + Cerebellum (`11.1M` entries)**, Prior-Depth IIR + Deeper SE, Check-Evasion LMR + LMR Re-Search ContHist Feedback + Continuous NodeTM, `QuietHistCtx` + NMP/FP/Bad-Check LMR (`~3320+` Elo)
 - [x] Full Polyglot Zobrist book compatibility
 - [ ] Wider 2-layer Pairwise NNUE (`512` hidden / `16` king buckets on `200M+` self-play + quiet positions) &amp; deeper search refinements toward `3500+` Elo
 
