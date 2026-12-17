@@ -4,7 +4,7 @@
 
 ### A strong, from-scratch C++17 chess engine &amp; in-browser Play/Analysis Studio
 
-`v5.0.0` &middot; `~3390 Elo (Super-GM)` &middot; `Pure C++17` &middot; `WebAssembly Studio` &middot; `GPLv3`
+`v5.0.0` &middot; `~3390 Elo` &middot; `Pure C++17` &middot; `GPLv3`
 
 <br>
 
