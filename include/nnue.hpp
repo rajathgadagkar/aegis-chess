@@ -114,6 +114,7 @@ struct alignas(64) Network {
     bool deep_l1 = false;            // true for AEGISNN5 2-layer pairwise + L1(16) SCReLU + skip
     bool fast_screlu_safe = false;   // true when max |out_weights| <= 127 (exact int16->int32 NEON fast path)
     bool loaded = false;
+    uint64_t generation = 0;         // Monotonic counter incremented on load_network() to invalidate Finny caches
 };
 
 // Pre-transpose AEGISNN5 L1 weights into 4-byte chunks for sparse matmul inference.
@@ -205,6 +206,7 @@ private:
     mutable std::array<DirtyMove, MAX_PLY + 2> dirty_{};
     mutable FinnyEntry finny_[2][KING_BUCKETS * 2]{};
     mutable const Network* finny_net_ = nullptr;
+    mutable uint64_t finny_gen_ = 0;
 };
 
 } // namespace nnue

@@ -1275,6 +1275,98 @@ void test_regression_fixes() {
         check(out.find("info depth ") != std::string::npos && out.find(" seldepth ") != std::string::npos,
               "UCI: info output emits seldepth alongside depth");
     }
+
+    // 4. Malformed UCI integer options do not throw/crash
+    {
+        UCIEngine uci;
+        bool safe = true;
+        try {
+            uci.handle_command("setoption name Hash value not_a_number");
+            uci.handle_command("setoption name Threads value 999999999999999999");
+            uci.handle_command("setoption name MultiPV value abc");
+            uci.handle_command("setoption name SyzygyProbeDepth value xyz");
+            uci.handle_command("setoption name SyzygyProbeLimit value !!");
+            uci.handle_command("setoption name Move Overhead value oops");
+        } catch (...) {
+            safe = false;
+        }
+        check(safe, "UCI: Malformed integer setoption values are safely ignored without crashing");
+    }
+
+    // 5. Runtime NNUE reload invalidates Finny table cache
+    {
+        auto net_a = std::make_unique<nnue::Network>();
+        auto net_b = std::make_unique<nnue::Network>();
+        net_a->num_king_buckets = 8;
+        net_a->mirrored = true;
+        net_a->loaded = true;
+        net_b->num_king_buckets = 8;
+        net_b->mirrored = true;
+        net_b->loaded = true;
+        for (int i = 0; i < nnue::HIDDEN_SIZE; ++i) {
+            net_a->ft_biases[i] = 30;
+            net_b->ft_biases[i] = 90;
+        }
+        for (int b = 0; b < nnue::OUTPUT_BUCKETS; ++b) {
+            for (int i = 0; i < nnue::HIDDEN_SIZE; ++i) {
+                net_a->out_weights[b][i] = 4;
+                net_b->out_weights[b][i] = -6;
+            }
+        }
+        const std::string p_a = temp_file("aegis_reload_a.nnue");
+        const std::string p_b = temp_file("aegis_reload_b.nnue");
+        bool ok_io = nnue::save_network(p_a, *net_a) && nnue::save_network(p_b, *net_b);
+        auto st = std::make_unique<nnue::AccumulatorStack>();
+        Board sp;
+        sp.set_fen(Board::STARTPOS_FEN);
+        bool reload_ok = ok_io && nnue::load_network(p_a);
+        if (reload_ok) {
+            st->refresh(sp, 0);
+            int ev_a = st->evaluate(sp, 0);
+            reload_ok = (ev_a == nnue::evaluate_direct(sp)) && nnue::load_network(p_b);
+            if (reload_ok) {
+                st->refresh(sp, 0);
+                int ev_b = st->evaluate(sp, 0);
+                reload_ok = (ev_b == nnue::evaluate_direct(sp)) && (ev_b != ev_a);
+            }
+        }
+        std::remove(p_a.c_str());
+        std::remove(p_b.c_str());
+        check(reload_ok, "NNUE: Runtime load_network() invalidates Finny table cache across network reloads");
+    }
+
+    // 6. Multi-threaded MultiPV=3 preserves all 3 lines and consistent best_move
+    {
+        Searcher smp_mpv(16, 4);
+        smp_mpv.set_multipv(3);
+        Board b;
+        b.set_fen("6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1");
+        SearchLimits lim;
+        lim.max_depth = 5;
+        lim.silent = true;
+        SearchResult res = smp_mpv.search(b, lim);
+        bool ok = (res.multipv_lines.size() == 3) &&
+                  (res.best_move == res.multipv_lines[0].move) &&
+                  (res.multipv_lines[0].move.to_uci() == "e1e8");
+        check(ok, "SMP: Threads=4 with MultiPV=3 preserves all 3 lines and consistent bestmove");
+    }
+
+    // 7. TT TB-win ply normalization & same-key best_move backfill
+    {
+        int ply_sc = tb::SCORE_TB_WIN - 12;
+        int stored = TranspositionTable::score_to_tt(ply_sc, 12);
+        int restored = TranspositionTable::score_from_tt(stored, 5);
+        bool tb_norm_ok = (stored == tb::SCORE_TB_WIN) && (restored == tb::SCORE_TB_WIN - 5);
+
+        TranspositionTable tt(1);
+        Key k = 0xCAFEBABE12345678ULL;
+        tt.store(k, 10, 42, TT_UPPER, Move{}, 0);
+        tt.store(k, 8, 55, TT_LOWER, Move(E2, E4, DOUBLE_PAWN_PUSH), 0);
+        TTEntry e{};
+        bool bf_ok = tt.probe(k, e) && e.depth == 10 && e.score == 42 && e.flag == TT_UPPER &&
+                     e.best_move == Move(E2, E4, DOUBLE_PAWN_PUSH);
+        check(tb_norm_ok && bf_ok, "TT: TB score ply normalization and same-key best_move backfill work cleanly");
+    }
 }
 
 } // namespace

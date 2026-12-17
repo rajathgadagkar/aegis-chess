@@ -76,6 +76,9 @@ private:
     static inline uint16_t key_tag(Key key) {
         return static_cast<uint16_t>(key >> 48);
     }
+    static inline uint16_t fold_data(uint64_t d) {
+        return static_cast<uint16_t>(d ^ (d >> 16) ^ (d >> 32) ^ (d >> 48));
+    }
     static inline uint8_t pack_meta(uint8_t flag, uint8_t gen, bool pv) {
         return static_cast<uint8_t>((flag & 0x03U) | (pv ? 0x04U : 0U) | ((gen & 0x1FU) << 3));
     }

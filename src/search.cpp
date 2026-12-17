@@ -1880,7 +1880,7 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
 #endif
 
     int best_idx = 0;
-    if (num_threads_ > 1) {
+    if (num_threads_ > 1 && multipv_ == 1) {
         int min_score = SCORE_INF;
         int mate_idx = -1;
         for (int i = 0; i < num_threads_; ++i) {

@@ -29,6 +29,7 @@ constexpr char MAGIC_V4[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '4'};
 constexpr char MAGIC_V5[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '5'};
 
 Network g_net;
+uint64_t g_net_gen = 0;
 bool g_enabled = false;
 std::string g_path;
 
@@ -635,6 +636,7 @@ bool load_network(const std::string& path, bool compact) {
     }
     tmp.fast_screlu_safe = (max_abs_out <= 127);
     tmp.loaded = true;
+    tmp.generation = ++g_net_gen;
     g_net = tmp;
     g_path = path;
     return true;
@@ -1247,13 +1249,14 @@ int evaluate_direct(const Board& board) {
 }
 
 void AccumulatorStack::ensure_finny_net(const Network& net) const {
-    if (finny_net_ != &net) {
+    if (finny_net_ != &net || finny_gen_ != net.generation) {
         for (int c = 0; c < 2; ++c) {
             for (int ks = 0; ks < KING_BUCKETS * 2; ++ks) {
                 finny_[c][ks].valid = false;
             }
         }
         finny_net_ = &net;
+        finny_gen_ = net.generation;
     }
 }
 

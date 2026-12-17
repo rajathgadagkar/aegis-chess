@@ -13,6 +13,22 @@
 
 namespace chess {
 
+namespace {
+
+bool parse_int_safe(const std::string& s, int& out) {
+    try {
+        size_t pos = 0;
+        int v = std::stoi(s, &pos);
+        if (pos == 0) return false;
+        out = v;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+} // namespace
+
 UCIEngine::UCIEngine() {
     attacks::init();
     zobrist::init();
@@ -193,14 +209,15 @@ void UCIEngine::handle_setoption(const std::string& args) {
             value += token;
         }
     }
-    if (name == "Hash" && !value.empty()) {
-        size_t mb = static_cast<size_t>(std::clamp(std::stoi(value), 1, 1024));
+    int parsed = 0;
+    if (name == "Hash" && parse_int_safe(value, parsed)) {
+        size_t mb = static_cast<size_t>(std::clamp(parsed, 1, 1024));
         searcher_.resize_tt(mb);
-    } else if (name == "Threads" && !value.empty()) {
-        int t = std::clamp(std::stoi(value), 1, 64);
+    } else if (name == "Threads" && parse_int_safe(value, parsed)) {
+        int t = std::clamp(parsed, 1, 64);
         searcher_.set_threads(t);
-    } else if (name == "MultiPV" && !value.empty()) {
-        int mpv = std::clamp(std::stoi(value), 1, 256);
+    } else if (name == "MultiPV" && parse_int_safe(value, parsed)) {
+        int mpv = std::clamp(parsed, 1, 256);
         searcher_.set_multipv(mpv);
     } else if (name == "UseNNUE" && !value.empty()) {
         bool en = (value == "true" || value == "True" || value == "1");
@@ -217,10 +234,8 @@ void UCIEngine::handle_setoption(const std::string& args) {
         own_book_ = (value == "true" || value == "True" || value == "1");
     } else if (name == "BookBestMove" && !value.empty()) {
         book_best_move_ = (value == "true" || value == "True" || value == "1");
-    } else if (name == "BookDepth" && !value.empty()) {
-        try {
-            book_depth_ = std::clamp(std::stoi(value), 1, 100);
-        } catch (...) {}
+    } else if (name == "BookDepth" && parse_int_safe(value, parsed)) {
+        book_depth_ = std::clamp(parsed, 1, 100);
     } else if (name == "BookFile") {
         if (value.empty() || value == "<empty>") {
             book_.clear_external();
@@ -237,19 +252,19 @@ void UCIEngine::handle_setoption(const std::string& args) {
                       << " (" << tb::loaded_tables() << " external files, up to "
                       << tb::max_pieces() << "-piece + built-in KPK bitbase)" << std::endl;
         }
-    } else if (name == "SyzygyProbeDepth" && !value.empty()) {
-        searcher_.set_tb_probe_depth(std::clamp(std::stoi(value), 1, 64));
-    } else if (name == "SyzygyProbeLimit" && !value.empty()) {
-        searcher_.set_tb_probe_limit(std::clamp(std::stoi(value), 0, 7));
+    } else if (name == "SyzygyProbeDepth" && parse_int_safe(value, parsed)) {
+        searcher_.set_tb_probe_depth(std::clamp(parsed, 1, 64));
+    } else if (name == "SyzygyProbeLimit" && parse_int_safe(value, parsed)) {
+        searcher_.set_tb_probe_limit(std::clamp(parsed, 0, 7));
     } else if (name == "FiftyMoveRule" && !value.empty()) {
         bool en = (value == "true" || value == "True" || value == "1");
         searcher_.set_fifty_move_rule(en);
         tb::set_rule50(en);
         searcher_.clear_tt();
-    } else if ((name == "Move Overhead" || name == "MoveOverhead") && !value.empty()) {
-        searcher_.set_move_overhead(std::clamp(std::stoi(value), 0, 5000));
+    } else if ((name == "Move Overhead" || name == "MoveOverhead") && parse_int_safe(value, parsed)) {
+        searcher_.set_move_overhead(std::clamp(parsed, 0, 5000));
 #ifdef AEGIS_TUNE
-    } else if (!value.empty() && params::set_tunable(name, std::stoi(value))) {
+    } else if (parse_int_safe(value, parsed) && params::set_tunable(name, parsed)) {
         if (name == "LMRBase" || name == "LMRDiv") {
             rebuild_lmr_table();
         }

@@ -1,4 +1,5 @@
 #include "tt.hpp"
+#include "tb.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -24,9 +25,10 @@ void TranspositionTable::resize(size_t mb) {
 void TranspositionTable::clear() {
     gen_ = 0;
     const uint64_t empty_data = pack_data(0, 0, SCORE_NONE, 0, 0);
+    const uint16_t empty_key  = fold_data(empty_data);
     for (size_t i = 0; i < size_; ++i) {
         for (int w = 0; w < TTBucket::WAYS; ++w) {
-            buckets_[i].keys[w].store(0, std::memory_order_relaxed);
+            buckets_[i].keys[w].store(empty_key, std::memory_order_relaxed);
             buckets_[i].data[w].store(empty_data, std::memory_order_relaxed);
         }
     }
@@ -36,8 +38,9 @@ bool TranspositionTable::probe(Key key, TTEntry& out) const {
     const TTBucket& bucket = buckets_[key & mask_];
     const uint16_t tag = key_tag(key);
     for (int w = 0; w < TTBucket::WAYS; ++w) {
-        if (bucket.keys[w].load(std::memory_order_relaxed) != tag) continue;
+        uint16_t k = bucket.keys[w].load(std::memory_order_relaxed);
         uint64_t d = bucket.data[w].load(std::memory_order_relaxed);
+        if (static_cast<uint16_t>(k ^ fold_data(d)) != tag) continue;
         uint8_t meta = static_cast<uint8_t>(d >> 56);
         if ((meta & 0x03U) == TT_NONE) continue;
         out.key = key;
@@ -69,16 +72,23 @@ void TranspositionTable::store(Key key, int depth, int score, TTFlag flag, Move 
             replace_idx = w;
             break;
         }
-        uint16_t old_tag = bucket.keys[w].load(std::memory_order_relaxed);
+        uint16_t old_k = bucket.keys[w].load(std::memory_order_relaxed);
+        uint16_t old_tag = static_cast<uint16_t>(old_k ^ fold_data(old_d));
         int8_t old_dp = static_cast<int8_t>(static_cast<uint8_t>(old_d >> 48));
         uint8_t old_gen = static_cast<uint8_t>((old_meta >> 3) & 0x1FU);
 
         if (old_tag == tag) {
+            Move old_move(static_cast<uint16_t>(old_d));
             if (depth < old_dp && flag != TT_EXACT && old_gen == gen_) {
+                if (old_move.is_null() && !best_move.is_null()) {
+                    uint64_t patched_d = (old_d & ~0xFFFFULL) | static_cast<uint64_t>(best_move.data);
+                    bucket.data[w].store(patched_d, std::memory_order_relaxed);
+                    bucket.keys[w].store(static_cast<uint16_t>(tag ^ fold_data(patched_d)), std::memory_order_relaxed);
+                }
                 return;
             }
             if (best_move.is_null()) {
-                best_move = Move(static_cast<uint16_t>(old_d));
+                best_move = old_move;
             }
             if (static_eval == SCORE_NONE) {
                 static_eval = static_cast<int16_t>(static_cast<uint16_t>(old_d >> 32));
@@ -104,18 +114,20 @@ void TranspositionTable::store(Key key, int depth, int score, TTFlag flag, Move 
     uint64_t next_d = pack_data(best_move.data, next_sc, next_ev, next_dp, next_mt);
 
     bucket.data[replace_idx].store(next_d, std::memory_order_relaxed);
-    bucket.keys[replace_idx].store(tag, std::memory_order_relaxed);
+    bucket.keys[replace_idx].store(static_cast<uint16_t>(tag ^ fold_data(next_d)), std::memory_order_relaxed);
 }
 
 int TranspositionTable::score_to_tt(int score, int ply) {
-    if (score > SCORE_MATE_IN_MAX) return score + ply;
-    if (score < -SCORE_MATE_IN_MAX) return score - ply;
+    constexpr int SCORE_TB_WIN_IN_MAX = tb::SCORE_TB_WIN - MAX_PLY;
+    if (score >= SCORE_TB_WIN_IN_MAX) return score + ply;
+    if (score <= -SCORE_TB_WIN_IN_MAX) return score - ply;
     return score;
 }
 
 int TranspositionTable::score_from_tt(int score, int ply) {
-    if (score > SCORE_MATE_IN_MAX) return score - ply;
-    if (score < -SCORE_MATE_IN_MAX) return score + ply;
+    constexpr int SCORE_TB_WIN_IN_MAX = tb::SCORE_TB_WIN - MAX_PLY;
+    if (score >= SCORE_TB_WIN_IN_MAX) return score - ply;
+    if (score <= -SCORE_TB_WIN_IN_MAX) return score + ply;
     return score;
 }
 
