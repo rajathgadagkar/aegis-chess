@@ -246,13 +246,41 @@ int Searcher::scale_eval(const Board& board, int ev) const {
                  + 9 * popcount(wq | bq);
     ev = (ev * (768 + material * 5)) / 1024;
 
-    // Opposite-colored bishop pure endgame scaling (7/10).
-    if ((wq | bq | wr | br | wn | bn) == 0ULL && popcount(wb) == 1 && popcount(bb) == 1) {
+    // Opposite-colored bishop pure endgame scaling, aware of passed-pawn file span.
+    if (ev != 0 && (wq | bq | wr | br | wn | bn) == 0ULL && popcount(wb) == 1 && popcount(bb) == 1) {
         constexpr Bitboard LIGHT_SQ = 0x55AA55AA55AA55AAULL;
         bool w_light = (wb & LIGHT_SQ) != 0ULL;
         bool b_light = (bb & LIGHT_SQ) != 0ULL;
         if (w_light != b_light) {
-            ev = (ev * 7) / 10;
+            Color strong = (ev > 0) ? board.side() : ~board.side();
+            Bitboard sp = board.piece_bb(strong, PAWN);
+            Bitboard wp = board.piece_bb(~strong, PAWN);
+            int pass_cnt = 0;
+            int min_f = 8, max_f = -1;
+            Bitboard tmp = sp;
+            while (tmp) {
+                int sq = pop_lsb(tmp);
+                int f = file_of(sq);
+                int r = rank_of(sq);
+                Bitboard files = (FILE_A_BB << f);
+                if (f > 0) files |= (FILE_A_BB << (f - 1));
+                if (f < 7) files |= (FILE_A_BB << (f + 1));
+                Bitboard ahead = (strong == WHITE)
+                                     ? ((r < 7) ? (~0ULL << (8 * (r + 1))) : 0ULL)
+                                     : ((r > 0) ? ((1ULL << (8 * r)) - 1ULL) : 0ULL);
+                if ((wp & files & ahead) == 0ULL) {
+                    ++pass_cnt;
+                    if (f < min_f) min_f = f;
+                    if (f > max_f) max_f = f;
+                }
+            }
+            if (pass_cnt >= 2 && (max_f - min_f) >= 4) {
+                // Two widely separated passed pawns (e.g. b + h) are typically winning, not drawish.
+            } else if (pass_cnt <= 1) {
+                ev = (ev * 5) / 10;
+            } else {
+                ev = (ev * 7) / 10;
+            }
         }
     }
 
@@ -274,8 +302,10 @@ int Searcher::scale_eval(const Board& board, int ev) const {
 
     if (fifty_move_rule_) {
         int hmc = board.halfmove_clock();
-        if (hmc >= 14) {
-            ev = (ev * (200 - std::min(hmc, 100))) / 200;
+        if (hmc >= 50) {
+            ev = (ev * 3 * (100 - std::min(hmc, 100))) / 200;
+        } else if (hmc >= 14) {
+            ev = (ev * (200 - hmc)) / 200;
         }
     }
     return ev;
