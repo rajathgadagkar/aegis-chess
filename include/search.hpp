@@ -85,15 +85,15 @@ public:
     SearchResult search(Board& board, const SearchLimits& limits);
 
 private:
-    struct Worker {
+    struct alignas(64) Worker {
         int id = 0;
         int root_depth = 0;
         int seldepth = 0;
         bool use_nnue = false;
         uint64_t local_nodes = 0;
-        std::atomic<uint64_t> nodes{0};
         uint64_t local_tb_hits = 0;
-        std::atomic<uint64_t> tb_hits{0};
+        alignas(64) std::atomic<uint64_t> nodes{0};
+        alignas(64) std::atomic<uint64_t> tb_hits{0};
         Move killers[MAX_PLY][2]{};
         static constexpr size_t PAWN_HIST_SIZE = 256;
         int16_t history[COLOR_NB][SQUARE_NB][SQUARE_NB][2][2]{};

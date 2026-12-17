@@ -29,22 +29,14 @@ struct TTEntry {
     bool pv = false;
 };
 
-// Compact 10-byte atomic transposition table entry (6 ways per 64-byte cache line).
-struct PackedTTEntry {
-    std::atomic<uint16_t> key16{0};
-    std::atomic<uint16_t> move{0};
-    std::atomic<int16_t> score{0};
-    std::atomic<int16_t> eval{SCORE_NONE};
-    std::atomic<int8_t> depth{0};
-    std::atomic<uint8_t> meta{0}; // bits 0..1: flag, bit 2: pv, bits 3..7: gen
-};
-static_assert(sizeof(PackedTTEntry) == 10, "PackedTTEntry must be 10 bytes");
-
 // 6-way set-associative bucket aligned to a single 64-byte CPU cache line.
+// Split keys[6] (12 bytes) + 4-byte pad + 64-bit packed atomic payloads data[6] (48 bytes) = 64 bytes.
+// Allows fast tag scanning (1 load/way on miss) and single-instruction 64-bit atomic payload access.
 struct alignas(64) TTBucket {
     static constexpr int WAYS = 6;
-    PackedTTEntry entries[WAYS];
+    std::atomic<uint16_t> keys[WAYS]{};
     uint8_t pad[4]{};
+    std::atomic<uint64_t> data[WAYS]{};
 };
 static_assert(sizeof(TTBucket) == 64, "TTBucket must be 64 bytes");
 
@@ -86,6 +78,13 @@ private:
     }
     static inline uint8_t pack_meta(uint8_t flag, uint8_t gen, bool pv) {
         return static_cast<uint8_t>((flag & 0x03U) | (pv ? 0x04U : 0U) | ((gen & 0x1FU) << 3));
+    }
+    static inline uint64_t pack_data(uint16_t mv, int16_t sc, int16_t ev, int8_t dp, uint8_t meta) {
+        return static_cast<uint64_t>(mv)
+             | (static_cast<uint64_t>(static_cast<uint16_t>(sc)) << 16)
+             | (static_cast<uint64_t>(static_cast<uint16_t>(ev)) << 32)
+             | (static_cast<uint64_t>(static_cast<uint8_t>(dp)) << 48)
+             | (static_cast<uint64_t>(meta) << 56);
     }
 };
 

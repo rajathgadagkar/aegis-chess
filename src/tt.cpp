@@ -23,47 +23,32 @@ void TranspositionTable::resize(size_t mb) {
 
 void TranspositionTable::clear() {
     gen_ = 0;
+    const uint64_t empty_data = pack_data(0, 0, SCORE_NONE, 0, 0);
     for (size_t i = 0; i < size_; ++i) {
         for (int w = 0; w < TTBucket::WAYS; ++w) {
-            PackedTTEntry& e = buckets_[i].entries[w];
-            e.key16.store(0, std::memory_order_relaxed);
-            e.move.store(0, std::memory_order_relaxed);
-            e.score.store(0, std::memory_order_relaxed);
-            e.eval.store(SCORE_NONE, std::memory_order_relaxed);
-            e.depth.store(0, std::memory_order_relaxed);
-            e.meta.store(0, std::memory_order_relaxed);
+            buckets_[i].keys[w].store(0, std::memory_order_relaxed);
+            buckets_[i].data[w].store(empty_data, std::memory_order_relaxed);
         }
     }
-}
-
-static inline uint16_t entry_checksum(uint16_t mv, int16_t sc, int16_t ev, int8_t d, uint8_t m) {
-    return static_cast<uint16_t>(mv ^ static_cast<uint16_t>(sc) ^ static_cast<uint16_t>(ev) ^
-                                 (static_cast<uint16_t>(static_cast<uint8_t>(d)) << 8) ^ m);
 }
 
 bool TranspositionTable::probe(Key key, TTEntry& out) const {
     const TTBucket& bucket = buckets_[key & mask_];
     const uint16_t tag = key_tag(key);
     for (int w = 0; w < TTBucket::WAYS; ++w) {
-        const PackedTTEntry& e = bucket.entries[w];
-        uint8_t meta = e.meta.load(std::memory_order_relaxed);
+        if (bucket.keys[w].load(std::memory_order_relaxed) != tag) continue;
+        uint64_t d = bucket.data[w].load(std::memory_order_relaxed);
+        uint8_t meta = static_cast<uint8_t>(d >> 56);
         if ((meta & 0x03U) == TT_NONE) continue;
-        uint16_t k16 = e.key16.load(std::memory_order_relaxed);
-        uint16_t mv  = e.move.load(std::memory_order_relaxed);
-        int16_t  sc  = e.score.load(std::memory_order_relaxed);
-        int16_t  ev  = e.eval.load(std::memory_order_relaxed);
-        int8_t   dp  = e.depth.load(std::memory_order_relaxed);
-        if (static_cast<uint16_t>(k16 ^ entry_checksum(mv, sc, ev, dp, meta)) == tag) {
-            out.key = key;
-            out.best_move = Move(mv);
-            out.score = sc;
-            out.eval = ev;
-            out.depth = dp;
-            out.flag = meta & 0x03U;
-            out.pv = (meta & 0x04U) != 0;
-            out.gen = static_cast<uint8_t>((meta >> 3) & 0x1FU);
-            return true;
-        }
+        out.key = key;
+        out.best_move = Move(static_cast<uint16_t>(d));
+        out.score = static_cast<int16_t>(static_cast<uint16_t>(d >> 16));
+        out.eval = static_cast<int16_t>(static_cast<uint16_t>(d >> 32));
+        out.depth = static_cast<int8_t>(static_cast<uint8_t>(d >> 48));
+        out.flag = meta & 0x03U;
+        out.pv = (meta & 0x04U) != 0;
+        out.gen = static_cast<uint8_t>((meta >> 3) & 0x1FU);
+        return true;
     }
     return false;
 }
@@ -77,30 +62,26 @@ void TranspositionTable::store(Key key, int depth, int score, TTFlag flag, Move 
     int worst_quality = 1000000;
 
     for (int w = 0; w < TTBucket::WAYS; ++w) {
-        const PackedTTEntry& old = bucket.entries[w];
-        uint8_t old_meta = old.meta.load(std::memory_order_relaxed);
+        uint64_t old_d = bucket.data[w].load(std::memory_order_relaxed);
+        uint8_t old_meta = static_cast<uint8_t>(old_d >> 56);
         uint8_t old_flag = old_meta & 0x03U;
         if (old_flag == TT_NONE) {
             replace_idx = w;
             break;
         }
-        uint16_t old_k16 = old.key16.load(std::memory_order_relaxed);
-        uint16_t old_mv  = old.move.load(std::memory_order_relaxed);
-        int16_t  old_sc  = old.score.load(std::memory_order_relaxed);
-        int16_t  old_ev  = old.eval.load(std::memory_order_relaxed);
-        int8_t   old_dp  = old.depth.load(std::memory_order_relaxed);
-        uint16_t old_tag = static_cast<uint16_t>(old_k16 ^ entry_checksum(old_mv, old_sc, old_ev, old_dp, old_meta));
-
+        uint16_t old_tag = bucket.keys[w].load(std::memory_order_relaxed);
+        int8_t old_dp = static_cast<int8_t>(static_cast<uint8_t>(old_d >> 48));
         uint8_t old_gen = static_cast<uint8_t>((old_meta >> 3) & 0x1FU);
+
         if (old_tag == tag) {
             if (depth < old_dp && flag != TT_EXACT && old_gen == gen_) {
                 return;
             }
             if (best_move.is_null()) {
-                best_move = Move(old_mv);
+                best_move = Move(static_cast<uint16_t>(old_d));
             }
             if (static_eval == SCORE_NONE) {
-                static_eval = old_ev;
+                static_eval = static_cast<int16_t>(static_cast<uint16_t>(old_d >> 32));
             }
             pv = pv || ((old_meta & 0x04U) != 0);
             replace_idx = w;
@@ -120,15 +101,10 @@ void TranspositionTable::store(Key key, int depth, int score, TTFlag flag, Move 
     int16_t next_ev = static_cast<int16_t>(static_eval);
     int8_t  next_dp = static_cast<int8_t>(depth);
     uint8_t next_mt = pack_meta(flag, gen_, pv);
-    uint16_t next_k = static_cast<uint16_t>(tag ^ entry_checksum(best_move.data, next_sc, next_ev, next_dp, next_mt));
+    uint64_t next_d = pack_data(best_move.data, next_sc, next_ev, next_dp, next_mt);
 
-    PackedTTEntry& dst = bucket.entries[replace_idx];
-    dst.move.store(best_move.data, std::memory_order_relaxed);
-    dst.score.store(next_sc, std::memory_order_relaxed);
-    dst.eval.store(next_ev, std::memory_order_relaxed);
-    dst.depth.store(next_dp, std::memory_order_relaxed);
-    dst.meta.store(next_mt, std::memory_order_relaxed);
-    dst.key16.store(next_k, std::memory_order_relaxed);
+    bucket.data[replace_idx].store(next_d, std::memory_order_relaxed);
+    bucket.keys[replace_idx].store(tag, std::memory_order_relaxed);
 }
 
 int TranspositionTable::score_to_tt(int score, int ply) {
@@ -149,7 +125,7 @@ int TranspositionTable::hashfull_permille() const {
     size_t total = sample_buckets * TTBucket::WAYS;
     for (size_t i = 0; i < sample_buckets; ++i) {
         for (int w = 0; w < TTBucket::WAYS; ++w) {
-            uint8_t meta = buckets_[i].entries[w].meta.load(std::memory_order_relaxed);
+            uint8_t meta = static_cast<uint8_t>(buckets_[i].data[w].load(std::memory_order_relaxed) >> 56);
             if ((meta & 0x03U) != TT_NONE && static_cast<uint8_t>((meta >> 3) & 0x1FU) == gen_) {
                 ++used;
             }

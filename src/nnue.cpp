@@ -12,6 +12,9 @@
 #elif defined(__AVX2__)
 #include <immintrin.h>
 #define AEGIS_USE_AVX2 1
+#elif defined(__wasm_simd128__)
+#include <wasm_simd128.h>
+#define AEGIS_USE_WASM_SIMD 1
 #endif
 
 namespace chess {
@@ -50,6 +53,13 @@ inline void add_side(int16_t* dst, const int16_t* w, int ah) {
         _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i),      _mm256_add_epi16(a0, v0));
         _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i + 16), _mm256_add_epi16(a1, v1));
     }
+#elif defined(AEGIS_USE_WASM_SIMD)
+    for (int i = 0; i < ah; i += 16) {
+        v128_t a0 = wasm_v128_load(dst + i);
+        v128_t a1 = wasm_v128_load(dst + i + 8);
+        wasm_v128_store(dst + i,     wasm_i16x8_add(a0, wasm_v128_load(w + i)));
+        wasm_v128_store(dst + i + 8, wasm_i16x8_add(a1, wasm_v128_load(w + i + 8)));
+    }
 #else
     for (int i = 0; i < ah; ++i) {
         dst[i] = static_cast<int16_t>(dst[i] + w[i]);
@@ -77,6 +87,13 @@ inline void sub_side(int16_t* dst, const int16_t* w, int ah) {
         __m256i v1 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w + i + 16));
         _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i),      _mm256_sub_epi16(a0, v0));
         _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i + 16), _mm256_sub_epi16(a1, v1));
+    }
+#elif defined(AEGIS_USE_WASM_SIMD)
+    for (int i = 0; i < ah; i += 16) {
+        v128_t a0 = wasm_v128_load(dst + i);
+        v128_t a1 = wasm_v128_load(dst + i + 8);
+        wasm_v128_store(dst + i,     wasm_i16x8_sub(a0, wasm_v128_load(w + i)));
+        wasm_v128_store(dst + i + 8, wasm_i16x8_sub(a1, wasm_v128_load(w + i + 8)));
     }
 #else
     for (int i = 0; i < ah; ++i) {
@@ -114,6 +131,15 @@ inline void move_side(const int16_t* __restrict src, int16_t* __restrict dst,
             _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_add + i + 16)));
         _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i),      s0);
         _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i + 16), s1);
+    }
+#elif defined(AEGIS_USE_WASM_SIMD)
+    for (int i = 0; i < ah; i += 16) {
+        v128_t s0 = wasm_v128_load(src + i);
+        v128_t s1 = wasm_v128_load(src + i + 8);
+        s0 = wasm_i16x8_add(wasm_i16x8_sub(s0, wasm_v128_load(w_sub + i)),     wasm_v128_load(w_add + i));
+        s1 = wasm_i16x8_add(wasm_i16x8_sub(s1, wasm_v128_load(w_sub + i + 8)), wasm_v128_load(w_add + i + 8));
+        wasm_v128_store(dst + i,     s0);
+        wasm_v128_store(dst + i + 8, s1);
     }
 #else
     for (int i = 0; i < ah; ++i) {
@@ -155,6 +181,15 @@ inline void capture_side(const int16_t* __restrict src, int16_t* __restrict dst,
         _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i),      s0);
         _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i + 16), s1);
     }
+#elif defined(AEGIS_USE_WASM_SIMD)
+    for (int i = 0; i < ah; i += 16) {
+        v128_t s0 = wasm_v128_load(src + i);
+        v128_t s1 = wasm_v128_load(src + i + 8);
+        s0 = wasm_i16x8_add(wasm_i16x8_sub(wasm_i16x8_sub(s0, wasm_v128_load(w_s1 + i)),     wasm_v128_load(w_s2 + i)),     wasm_v128_load(w_ad + i));
+        s1 = wasm_i16x8_add(wasm_i16x8_sub(wasm_i16x8_sub(s1, wasm_v128_load(w_s1 + i + 8)), wasm_v128_load(w_s2 + i + 8)), wasm_v128_load(w_ad + i + 8));
+        wasm_v128_store(dst + i,     s0);
+        wasm_v128_store(dst + i + 8, s1);
+    }
 #else
     for (int i = 0; i < ah; ++i) {
         dst[i] = static_cast<int16_t>(src[i] - w_s1[i] - w_s2[i] + w_ad[i]);
@@ -181,15 +216,32 @@ inline void castle_side(const int16_t* src, int16_t* dst,
         vst1q_s16(dst + i + 24, s3);
     }
 #elif defined(AEGIS_USE_AVX2)
-    for (int i = 0; i < ah; i += 16) {
-        __m256i s = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src + i));
-        s = _mm256_add_epi16(
+    for (int i = 0; i < ah; i += 32) {
+        __m256i s0 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src + i));
+        __m256i s1 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src + i + 16));
+        s0 = _mm256_add_epi16(
             _mm256_add_epi16(
-                _mm256_sub_epi16(_mm256_sub_epi16(s, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_s1 + i))),
+                _mm256_sub_epi16(_mm256_sub_epi16(s0, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_s1 + i))),
                                  _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_s2 + i))),
                 _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_a1 + i))),
             _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_a2 + i)));
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i), s);
+        s1 = _mm256_add_epi16(
+            _mm256_add_epi16(
+                _mm256_sub_epi16(_mm256_sub_epi16(s1, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_s1 + i + 16))),
+                                 _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_s2 + i + 16))),
+                _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_a1 + i + 16))),
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w_a2 + i + 16)));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i), s0);
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i + 16), s1);
+    }
+#elif defined(AEGIS_USE_WASM_SIMD)
+    for (int i = 0; i < ah; i += 16) {
+        v128_t s0 = wasm_v128_load(src + i);
+        v128_t s1 = wasm_v128_load(src + i + 8);
+        s0 = wasm_i16x8_add(wasm_i16x8_add(wasm_i16x8_sub(wasm_i16x8_sub(s0, wasm_v128_load(w_s1 + i)),     wasm_v128_load(w_s2 + i)),     wasm_v128_load(w_a1 + i)),     wasm_v128_load(w_a2 + i));
+        s1 = wasm_i16x8_add(wasm_i16x8_add(wasm_i16x8_sub(wasm_i16x8_sub(s1, wasm_v128_load(w_s1 + i + 8)), wasm_v128_load(w_s2 + i + 8)), wasm_v128_load(w_a1 + i + 8)), wasm_v128_load(w_a2 + i + 8));
+        wasm_v128_store(dst + i,     s0);
+        wasm_v128_store(dst + i + 8, s1);
     }
 #else
     for (int i = 0; i < ah; ++i) {
@@ -231,16 +283,38 @@ inline void apply_delta_fused(int16_t* fe_acc, int16_t* dst,
         vst1q_s16(dst + i + 24, a3);
     }
 #elif defined(AEGIS_USE_AVX2)
-    for (int i = 0; i < ah; i += 16) {
-        __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(fe_acc + i));
+    for (int i = 0; i < ah; i += 32) {
+        __m256i a0 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(fe_acc + i));
+        __m256i a1 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(fe_acc + i + 16));
         for (int s = 0; s < n_sub; ++s) {
-            a = _mm256_sub_epi16(a, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(sub_ptrs[s] + i)));
+            a0 = _mm256_sub_epi16(a0, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(sub_ptrs[s] + i)));
+            a1 = _mm256_sub_epi16(a1, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(sub_ptrs[s] + i + 16)));
         }
         for (int k = 0; k < n_add; ++k) {
-            a = _mm256_add_epi16(a, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(add_ptrs[k] + i)));
+            a0 = _mm256_add_epi16(a0, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(add_ptrs[k] + i)));
+            a1 = _mm256_add_epi16(a1, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(add_ptrs[k] + i + 16)));
         }
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(fe_acc + i), a);
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i), a);
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(fe_acc + i), a0);
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(fe_acc + i + 16), a1);
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i), a0);
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i + 16), a1);
+    }
+#elif defined(AEGIS_USE_WASM_SIMD)
+    for (int i = 0; i < ah; i += 16) {
+        v128_t a0 = wasm_v128_load(fe_acc + i);
+        v128_t a1 = wasm_v128_load(fe_acc + i + 8);
+        for (int s = 0; s < n_sub; ++s) {
+            a0 = wasm_i16x8_sub(a0, wasm_v128_load(sub_ptrs[s] + i));
+            a1 = wasm_i16x8_sub(a1, wasm_v128_load(sub_ptrs[s] + i + 8));
+        }
+        for (int k = 0; k < n_add; ++k) {
+            a0 = wasm_i16x8_add(a0, wasm_v128_load(add_ptrs[k] + i));
+            a1 = wasm_i16x8_add(a1, wasm_v128_load(add_ptrs[k] + i + 8));
+        }
+        wasm_v128_store(fe_acc + i,     a0);
+        wasm_v128_store(fe_acc + i + 8, a1);
+        wasm_v128_store(dst + i,     a0);
+        wasm_v128_store(dst + i + 8, a1);
     }
 #else
     for (int i = 0; i < ah; ++i) {
@@ -805,9 +879,12 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
                 a3 = _mm256_add_epi32(a3, _mm256_madd_epi16(_mm256_maddubs_epi16(va, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(w3 + i))), vones));
             }
             auto hsum256 = [](__m256i v) {
-                alignas(32) int32_t l[8];
-                _mm256_store_si256(reinterpret_cast<__m256i*>(l), v);
-                return l[0] + l[1] + l[2] + l[3] + l[4] + l[5] + l[6] + l[7];
+                __m128i lo = _mm256_castsi256_si128(v);
+                __m128i hi = _mm256_extracti128_si256(v, 1);
+                __m128i s  = _mm_add_epi32(lo, hi);
+                s = _mm_add_epi32(s, _mm_srli_si128(s, 8));
+                s = _mm_add_epi32(s, _mm_srli_si128(s, 4));
+                return _mm_cvtsi128_si32(s);
             };
             z1[j]     = net.l1_biases[bucket][j]     + hsum256(a0);
             z1[j + 1] = net.l1_biases[bucket][j + 1] + hsum256(a1);
@@ -1214,7 +1291,7 @@ void AccumulatorStack::push_null(int ply) {
     dm.black_ks = dirty_[ply].dirty ? dirty_[ply].black_ks : stack_[ply].black_ks;
 }
 
-void AccumulatorStack::push_move(const Board& before_board, Move m, int ply, const Network& net) {
+void AccumulatorStack::push_move(Color us, Piece moving, Piece captured, Move m, int ply, const Network& net) {
     DirtyMove& dm = dirty_[ply + 1];
     dm.dirty = true;
     dm.is_null = false;
@@ -1226,8 +1303,6 @@ void AccumulatorStack::push_move(const Board& before_board, Move m, int ply, con
     const int from = m.from();
     const int to   = m.to();
     const uint16_t flag = m.flag();
-    const Color us = before_board.side();
-    const Piece moving = before_board.piece_on(from);
 
     uint8_t w_ks = dirty_[ply].white_ks;
     uint8_t b_ks = dirty_[ply].black_ks;
@@ -1287,9 +1362,16 @@ void AccumulatorStack::push_move(const Board& before_board, Move m, int ply, con
     dm.add1_sq = static_cast<int8_t>(to);
     if (m.is_capture()) {
         dm.has_sub2 = true;
-        dm.sub2_p  = before_board.piece_on(to);
+        dm.sub2_p  = captured;
         dm.sub2_sq = static_cast<int8_t>(to);
     }
+}
+
+void AccumulatorStack::push_move(const Board& before_board, Move m, int ply, const Network& net) {
+    const Color us = before_board.side();
+    const Piece moving = before_board.piece_on(m.from());
+    const Piece captured = (m.is_capture() && !m.is_ep()) ? before_board.piece_on(m.to()) : NO_PIECE;
+    push_move(us, moving, captured, m, ply, net);
 }
 
 void AccumulatorStack::materialize(int ply, const Board& board, const Network& net) const {

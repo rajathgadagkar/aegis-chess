@@ -141,7 +141,12 @@ public:
     void refresh(const Board& board, int ply, const Network& net);
     void refresh(const Board& board, int ply = 0) { refresh(board, ply, global_network()); }
 
-    // Call BEFORE board.make_move(m, undo) so piece_on(from) and piece_on(to) are intact.
+    // Call BEFORE board.make_move(m, undo) so piece_on(from) and piece_on(to) are intact,
+    // OR call the explicit overload after make_move using moved_piece and undo.captured.
+    void push_move(Color us, Piece moving, Piece captured, Move m, int ply, const Network& net);
+    void push_move(Color us, Piece moving, Piece captured, Move m, int ply) {
+        push_move(us, moving, captured, m, ply, global_network());
+    }
     void push_move(const Board& before_board, Move m, int ply, const Network& net);
     void push_move(const Board& before_board, Move m, int ply) {
         push_move(before_board, m, ply, global_network());
