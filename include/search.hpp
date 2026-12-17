@@ -95,7 +95,9 @@ private:
         alignas(64) std::atomic<uint64_t> nodes{0};
         alignas(64) std::atomic<uint64_t> tb_hits{0};
         Move killers[MAX_PLY][2]{};
+        static constexpr int LOW_PLY_SIZE = 4;
         static constexpr size_t PAWN_HIST_SIZE = 256;
+        int16_t low_ply_history[LOW_PLY_SIZE][SQUARE_NB][SQUARE_NB]{};
         int16_t history[COLOR_NB][SQUARE_NB][SQUARE_NB][2][2]{};
         int16_t piece_history[PIECE_NB][SQUARE_NB]{};
         int16_t pawn_history[PAWN_HIST_SIZE][PIECE_NB][SQUARE_NB]{};
@@ -182,6 +184,7 @@ private:
 
     int raw_eval_unscaled(const Worker& w, const Board& board, int ply) const;
     int scale_eval(const Board& board, int ev) const;
+    int compute_corr(const Worker& w, const Board& board, int ply) const;
     int eval_node(const Worker& w, const Board& board, int ply) const;
     static void update_stat(int16_t& entry, int bonus);
     void update_quiet_histories(Worker& w, const Board& board, Move m, int ply, int bonus, Bitboard opp_threats);

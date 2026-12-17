@@ -891,10 +891,53 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
             z1[j + 2] = net.l1_biases[bucket][j + 2] + hsum256(a2);
             z1[j + 3] = net.l1_biases[bucket][j + 3] + hsum256(a3);
         }
-        alignas(32) int32_t slanes[8];
-        _mm256_store_si256(reinterpret_cast<__m256i*>(slanes), sacc);
-        skip_sum = static_cast<int64_t>(slanes[0]) + slanes[1] + slanes[2] + slanes[3]
-                 + slanes[4] + slanes[5] + slanes[6] + slanes[7];
+        auto hsum256_s = [](__m256i v) {
+            __m128i lo = _mm256_castsi256_si128(v);
+            __m128i hi = _mm256_extracti128_si256(v, 1);
+            __m128i s  = _mm_add_epi32(lo, hi);
+            s = _mm_add_epi32(s, _mm_srli_si128(s, 8));
+            s = _mm_add_epi32(s, _mm_srli_si128(s, 4));
+            return _mm_cvtsi128_si32(s);
+        };
+        skip_sum = static_cast<int64_t>(hsum256_s(sacc));
+#elif defined(AEGIS_USE_WASM_SIMD)
+        std::memcpy(z1, net.l1_biases[bucket], sizeof(z1));
+        const v128_t vzero = wasm_i16x8_splat(0);
+        const v128_t vqa   = wasm_i16x8_splat(QA);
+        v128_t sacc = wasm_i32x4_splat(0);
+        const auto& ws_tbl = net.l1_weights_t[bucket];
+        const int16_t* sw  = net.skip_weights[bucket];
+        v128_t accs[L1_SIZE];
+        for (int j = 0; j < L1_SIZE; ++j) accs[j] = wasm_i32x4_splat(0);
+        auto wasm_pass = [&](const int16_t* a, int base_offset) {
+            for (int i = 0; i < half; i += 16) {
+                v128_t u0_0 = wasm_i16x8_min(wasm_i16x8_max(wasm_v128_load(a + i),            vzero), vqa);
+                v128_t u1_0 = wasm_i16x8_min(wasm_i16x8_max(wasm_v128_load(a + half + i),     vzero), vqa);
+                v128_t u0_1 = wasm_i16x8_min(wasm_i16x8_max(wasm_v128_load(a + i + 8),        vzero), vqa);
+                v128_t u1_1 = wasm_i16x8_min(wasm_i16x8_max(wasm_v128_load(a + half + i + 8), vzero), vqa);
+                v128_t p0   = wasm_u16x8_shr(wasm_i16x8_mul(u0_0, u1_0), 9);
+                v128_t p1   = wasm_u16x8_shr(wasm_i16x8_mul(u0_1, u1_1), 9);
+                const int off = base_offset + i;
+                sacc = wasm_i32x4_add(sacc, wasm_i32x4_dot_i16x8(p0, wasm_v128_load(sw + off)));
+                sacc = wasm_i32x4_add(sacc, wasm_i32x4_dot_i16x8(p1, wasm_v128_load(sw + off + 8)));
+                const int8_t* ws = ws_tbl[off >> 4];
+                for (int j = 0; j < L1_SIZE; ++j) {
+                    v128_t w8  = wasm_v128_load(ws + j * 16);
+                    v128_t wlo = wasm_i16x8_extend_low_i8x16(w8);
+                    v128_t whi = wasm_i16x8_extend_high_i8x16(w8);
+                    accs[j] = wasm_i32x4_add(accs[j], wasm_i32x4_dot_i16x8(p0, wlo));
+                    accs[j] = wasm_i32x4_add(accs[j], wasm_i32x4_dot_i16x8(p1, whi));
+                }
+            }
+        };
+        wasm_pass(us, 0);
+        wasm_pass(them, half);
+        auto hsum128 = [](v128_t v) {
+            return wasm_i32x4_extract_lane(v, 0) + wasm_i32x4_extract_lane(v, 1)
+                 + wasm_i32x4_extract_lane(v, 2) + wasm_i32x4_extract_lane(v, 3);
+        };
+        for (int j = 0; j < L1_SIZE; ++j) z1[j] += hsum128(accs[j]);
+        skip_sum = static_cast<int64_t>(hsum128(sacc));
 #else
         std::memcpy(z1, net.l1_biases[bucket], sizeof(z1));
         const int16_t* sw = net.skip_weights[bucket];
