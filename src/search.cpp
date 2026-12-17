@@ -284,9 +284,11 @@ int Searcher::scale_eval(const Board& board, int ev) const {
         }
     }
 
-    // Insufficient mating material dampening for the side with a positive score.
+    // Insufficient mating material dampening & bare-king endgame mop-up (including KBNvK corner driving).
     if (ev != 0) {
         Color strong = (ev > 0) ? board.side() : ~board.side();
+        Color weak = ~strong;
+        bool has_mating_mat = true;
         if (board.piece_bb(strong, PAWN) == 0ULL &&
             board.piece_bb(strong, QUEEN) == 0ULL &&
             board.piece_bb(strong, ROOK) == 0ULL) {
@@ -294,9 +296,39 @@ int Searcher::scale_eval(const Board& board, int ev) const {
             int s_b = popcount(board.piece_bb(strong, BISHOP));
             if (s_n + s_b <= 1) {
                 ev /= 8;
+                has_mating_mat = false;
             } else if (s_n == 2 && s_b == 0) {
                 ev /= 4;
+                has_mating_mat = false;
             }
+        }
+        bool strong_has_piece_mate = (board.piece_bb(strong, QUEEN) | board.piece_bb(strong, ROOK)) != 0ULL ||
+                                     (popcount(board.piece_bb(strong, BISHOP)) >= 2) ||
+                                     (popcount(board.piece_bb(strong, BISHOP)) >= 1 && popcount(board.piece_bb(strong, KNIGHT)) >= 1);
+        int mopup_thresh = strong_has_piece_mate ? 120 : 300;
+        if (has_mating_mat && std::abs(ev) >= mopup_thresh &&
+            board.color_bb(weak) == board.piece_bb(weak, KING)) {
+            int wksq = board.king_sq(strong);
+            int lksq = board.king_sq(weak);
+            int lf = file_of(lksq), lr = rank_of(lksq);
+            int wf = file_of(wksq), wr = rank_of(wksq);
+            int center_md = std::max(3 - lf, lf - 4) + std::max(3 - lr, lr - 4);
+            int k_dist = std::abs(wf - lf) + std::abs(wr - lr);
+            int mopup = center_md * 12 + (14 - k_dist) * 5;
+            if (board.piece_bb(strong, PAWN) == 0ULL &&
+                board.piece_bb(strong, QUEEN) == 0ULL &&
+                board.piece_bb(strong, ROOK) == 0ULL &&
+                popcount(board.piece_bb(strong, BISHOP)) == 1 &&
+                popcount(board.piece_bb(strong, KNIGHT)) == 1) {
+                constexpr Bitboard LIGHT_SQ = 0x55AA55AA55AA55AAULL;
+                bool light_b = (board.piece_bb(strong, BISHOP) & LIGHT_SQ) != 0ULL;
+                int c1 = light_b ? A8 : A1;
+                int c2 = light_b ? H1 : H8;
+                int d1 = std::abs(lf - file_of(c1)) + std::abs(lr - rank_of(c1));
+                int d2 = std::abs(lf - file_of(c2)) + std::abs(lr - rank_of(c2));
+                mopup += (14 - std::min(d1, d2)) * 20;
+            }
+            ev += (strong == board.side()) ? mopup : -mopup;
         }
     }
 
@@ -423,7 +455,24 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
     }
     if (stop_.load(std::memory_order_relaxed)) return 0;
 
-    if ((fifty_move_rule_ && board.is_fifty_move_draw()) || board.is_insufficient_material()) {
+    if (board.is_insufficient_material()) {
+        return 0;
+    }
+    if (fifty_move_rule_ && board.is_fifty_move_draw()) {
+        if (in_chk) {
+            MoveList ev_list;
+            generate_evasions(board, ev_list);
+            Color us = board.side();
+            bool has_legal = false;
+            for (int i = 0; i < ev_list.size(); ++i) {
+                UndoState u;
+                board.make_move(ev_list[i], u);
+                bool ok = !board.in_check(us);
+                board.unmake_move(ev_list[i], u);
+                if (ok) { has_legal = true; break; }
+            }
+            if (!has_legal) return -SCORE_MATE + ply;
+        }
         return 0;
     }
 
@@ -642,7 +691,24 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     };
 
     if (!is_root && excluded.is_null()) {
-        if (board.is_repetition() || (fifty_move_rule_ && board.is_fifty_move_draw()) || board.is_insufficient_material()) {
+        if (board.is_repetition() || board.is_insufficient_material()) {
+            return 0;
+        }
+        if (fifty_move_rule_ && board.is_fifty_move_draw()) {
+            if (in_chk) {
+                MoveList ev_list;
+                generate_evasions(board, ev_list);
+                Color us = board.side();
+                bool has_legal = false;
+                for (int i = 0; i < ev_list.size(); ++i) {
+                    UndoState u;
+                    board.make_move(ev_list[i], u);
+                    bool ok = !board.in_check(us);
+                    board.unmake_move(ev_list[i], u);
+                    if (ok) { has_legal = true; break; }
+                }
+                if (!has_legal) return -SCORE_MATE + ply;
+            }
             return 0;
         }
         int tb_limit = std::min(tb_probe_limit_, tb::max_pieces());
@@ -1785,7 +1851,8 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
                 if (use_fighting_draw) {
                     tb_fighting_draw_mode_ = true;
                 }
-                if (!use_fighting_draw && limits.searchmoves.empty() && !limits.infinite && multipv_ == 1 && has_dtz) {
+                bool instant_tb = has_dtz && (ranked[0].dtz >= 0 || optimal.size() == 1);
+                if (!use_fighting_draw && limits.searchmoves.empty() && !limits.infinite && multipv_ == 1 && instant_tb) {
                     SearchResult tb_res;
                     tb_res.best_move = ranked[0].move;
                     tb_res.score = ranked[0].score;
@@ -1797,8 +1864,15 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
                     tb_res.multipv_lines.push_back({ranked[0].move, ranked[0].score, tb_res.pv});
                     if (!limits.silent) {
                         std::lock_guard<std::mutex> io_lock(uci_io_mutex());
-                        std::cout << "info depth 1 score cp " << tb_res.score
-                                  << " nodes 1 nps 1000 hashfull " << tt_.hashfull_permille()
+                        std::cout << "info depth 1 seldepth 1 score ";
+                        if (tb_res.score > SCORE_MATE_IN_MAX) {
+                            std::cout << "mate " << ((SCORE_MATE - tb_res.score + 1) / 2);
+                        } else if (tb_res.score < -SCORE_MATE_IN_MAX) {
+                            std::cout << "mate " << (-(SCORE_MATE + tb_res.score + 1) / 2);
+                        } else {
+                            std::cout << "cp " << tb_res.score;
+                        }
+                        std::cout << " nodes 1 nps 1000 hashfull " << tt_.hashfull_permille()
                                   << " tbhits 1 time 0 pv " << tb_res.best_move.to_uci() << std::endl;
                     }
                     return tb_res;

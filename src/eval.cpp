@@ -185,7 +185,6 @@ constexpr int QUEEN_MOB_EG[28] = {
      29, 31, 32, 34, 35, 36, 37, 38, 39, 40, 41, 41, 42, 42
 };
 
-constexpr Bitboard LIGHT_SQUARES_BB = 0x55AA55AA55AA55AAULL;
 
 inline int chebyshev_dist(int a, int b) {
     return std::max(std::abs(file_of(a) - file_of(b)), std::abs(rank_of(a) - rank_of(b)));
@@ -538,17 +537,6 @@ int evaluate(const Board& board) {
     }
 
     int score = (mg_score * mg_phase + eg_score * eg_phase) / MAX_PHASE;
-
-    // Opposite-colored bishop endgame drawishness scaling
-    if (phase == 2 &&
-        popcount(board.piece_bb(WHITE, BISHOP)) == 1 &&
-        popcount(board.piece_bb(BLACK, BISHOP)) == 1) {
-        bool wb_light = (board.piece_bb(WHITE, BISHOP) & LIGHT_SQUARES_BB) != 0;
-        bool bb_light = (board.piece_bb(BLACK, BISHOP) & LIGHT_SQUARES_BB) != 0;
-        if (wb_light != bb_light) {
-            score = (score * 7) / 10;
-        }
-    }
 
     return (board.side() == WHITE ? score : -score) + TEMPO_BONUS;
 }

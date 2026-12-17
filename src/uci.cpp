@@ -38,7 +38,8 @@ UCIEngine::UCIEngine() {
     if (!book_.load_file("books/Cerebellum3Merge.bin")) {
         book_.load_file("books/aegis-book.bin");
     }
-    if (nnue::load_network("networks/aegis-v11.nnue") ||
+    if (nnue::load_network("networks/aegis-v13.nnue") ||
+        nnue::load_network("networks/aegis-v11.nnue") ||
         nnue::load_network("networks/aegis-v10.nnue") ||
         nnue::load_network("networks/aegis-v9.nnue") ||
         nnue::load_network("networks/aegis-v8.nnue") ||
@@ -354,7 +355,7 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name Threads type spin default 1 min 1 max 64\n"
                   << "option name MultiPV type spin default 1 min 1 max 256\n"
                   << "option name UseNNUE type check default true\n"
-                  << "option name EvalFile type string default networks/aegis-v11.nnue\n"
+                  << "option name EvalFile type string default networks/aegis-v13.nnue\n"
                   << "option name OwnBook type check default true\n"
                   << "option name BookBestMove type check default false\n"
                   << "option name BookDepth type spin default 40 min 1 max 100\n"

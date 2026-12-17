@@ -1367,6 +1367,67 @@ void test_regression_fixes() {
                      e.best_move == Move(E2, E4, DOUBLE_PAWN_PUSH);
         check(tb_norm_ok && bf_ok, "TT: TB score ply normalization and same-key best_move backfill work cleanly");
     }
+
+    // 8. KPK at halfmove_clock=70 must not falsely demote winning king moves to Cursed Win
+    {
+        Board kpk_hmc;
+        kpk_hmc.set_fen("4k3/8/4K3/4P3/8/8/8/8 w - - 70 60");
+        std::vector<tb::RootMove> ranked;
+        bool has_dtz = false;
+        bool ok = tb::rank_root_moves(kpk_hmc, ranked, has_dtz) &&
+                  !ranked.empty() && ranked[0].wdl == tb::WDL_WIN &&
+                  ranked[0].score > tb::SCORE_TB_WIN - 500;
+        check(ok, "Endgame: Built-in KPK at hmc=70 preserves WDL_WIN without false rule-50 demotion");
+    }
+
+    // 9. Checkmate delivered on halfmove_clock=99 -> 100 takes precedence over 50-move draw
+    {
+        Searcher searcher(8);
+        searcher.set_fifty_move_rule(true);
+        Board b;
+        b.set_fen("6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 99 60");
+        SearchLimits lim;
+        lim.max_depth = 4;
+        lim.silent = true;
+        SearchResult res = searcher.search(b, lim);
+        check(res.best_move.to_uci() == "e1e8" && res.score > SCORE_MATE_IN_MAX,
+              "Endgame: Checkmate on ply 100 (Re8#) overrides 50-move draw (" +
+                  res.best_move.to_uci() + ", score " + std::to_string(res.score) + ")");
+    }
+
+    // 10. Bare-king KBNvK mop-up prefers driving enemy king toward the bishop-colored corner
+    {
+        bool prev_nnue = nnue::is_enabled();
+        nnue::set_enabled(false);
+        Searcher searcher(8);
+        SearchLimits lim;
+        lim.max_depth = 2;
+        lim.silent = true;
+        // Light-squared bishop on d5: a8 is light (mating corner), h8 is dark (wrong corner)
+        Board right_corner, wrong_corner;
+        right_corner.set_fen("k7/8/2K5/3B4/4N3/8/8/8 w - - 0 1");
+        wrong_corner.set_fen("7k/8/5K2/3B4/4N3/8/8/8 w - - 0 1");
+        SearchResult r_good = searcher.search(right_corner, lim);
+        searcher.clear_tt();
+        SearchResult r_bad = searcher.search(wrong_corner, lim);
+        nnue::set_enabled(prev_nnue);
+        check(r_good.score > r_bad.score + 50,
+              "Endgame: KBNvK mop-up prefers bishop-colored corner (" +
+                  std::to_string(r_good.score) + " vs " + std::to_string(r_bad.score) + ")");
+    }
+
+    // 11. Built-in KPK on 7th rank promotes safely to Queen instead of shuffling king
+    {
+        Searcher searcher(8);
+        SearchLimits lim;
+        lim.max_depth = 6;
+        lim.silent = true;
+        Board kpk7;
+        kpk7.set_fen("k7/4P3/4K3/8/8/8/8/8 w - - 0 1");
+        SearchResult res = searcher.search(kpk7, lim);
+        check(res.best_move.to_uci() == "e7e8q" && res.score > tb::SCORE_TB_WIN - 500,
+              "Endgame: Built-in KPK 7th-rank promotes to Queen (" + res.best_move.to_uci() + ")");
+    }
 }
 
 } // namespace

@@ -1931,6 +1931,22 @@ bool rank_root_moves(const Board& board, std::vector<RootMove>& out_moves, bool&
         UndoState undo;
         copy.make_move(m, undo);
 
+        MoveList child_legal;
+        generate_legal(copy, child_legal, false);
+        if (child_legal.empty()) {
+            bool mated = copy.in_check();
+            copy.unmake_move(m, undo);
+            RootMove rm;
+            rm.move  = m;
+            rm.wdl   = mated ? WDL_WIN : WDL_DRAW;
+            rm.dtz   = mated ? 1 : 0;
+            rm.rank  = mated ? 1000000 : 0;
+            rm.score = mated ? (SCORE_MATE - 1) : 0;
+            if (mated) any_dtz = true;
+            out_moves.push_back(rm);
+            continue;
+        }
+
         bool repeats = copy.is_repetition();
         WDL child_wdl = WDL_NONE;
         int child_dtz = probe_dtz(copy, &child_wdl);
@@ -1939,6 +1955,21 @@ bool rank_root_moves(const Board& board, std::vector<RootMove>& out_moves, bool&
             child_wdl = probe_wdl(copy);
         }
         int child_sc = probe_score(copy, 1);
+        bool safe_kpk_promo = false;
+        if (child_wdl == WDL_NONE && is_builtin_kpk && m.is_promotion() &&
+            (m.promo_piece() == QUEEN || m.promo_piece() == ROOK)) {
+            // Child is KQvK or KRvK (non-stalemate): winning if enemy king cannot legally capture the promoted piece.
+            int opp_k = copy.king_sq(copy.side());
+            int our_k = copy.king_sq(~copy.side());
+            bool capturable = ((attacks::KING_ATTACKS[opp_k] & sq_bb(m.to())) != 0ULL) &&
+                              ((attacks::KING_ATTACKS[our_k] & sq_bb(m.to())) == 0ULL);
+            child_wdl = capturable ? WDL_DRAW : WDL_LOSS;
+            if (!capturable) {
+                child_dtz = 0;
+                any_dtz = true;
+                safe_kpk_promo = true;
+            }
+        }
         copy.unmake_move(m, undo);
 
         if (child_wdl == WDL_NONE) continue;
@@ -1946,13 +1977,13 @@ bool rank_root_moves(const Board& board, std::vector<RootMove>& out_moves, bool&
 
         int eff_wdl = static_cast<int>(my_wdl);
         int dtz_plies = (child_dtz >= 0) ? (child_dtz + 1) : 50;
-        if (g_rule50) {
+        if (g_rule50 && child_dtz >= 0) {
             if (my_wdl == WDL_WIN && !zeroing && board.halfmove_clock() + dtz_plies > 100) {
                 eff_wdl = static_cast<int>(WDL_CURSED_WIN);
             } else if (my_wdl == WDL_LOSS && !zeroing && board.halfmove_clock() + dtz_plies > 100) {
                 eff_wdl = static_cast<int>(WDL_BLESSED_LOSS);
             }
-        } else {
+        } else if (!g_rule50) {
             if (my_wdl == WDL_CURSED_WIN) eff_wdl = static_cast<int>(WDL_WIN);
             else if (my_wdl == WDL_BLESSED_LOSS) eff_wdl = static_cast<int>(WDL_LOSS);
         }
@@ -1960,8 +1991,11 @@ bool rank_root_moves(const Board& board, std::vector<RootMove>& out_moves, bool&
         int rank = eff_wdl * 100000;
         if (eff_wdl > 0) {
             rank += (zeroing ? 5000 : 0) - dtz_plies * 4;
+            if (safe_kpk_promo) rank += (m.promo_piece() == QUEEN) ? 25000 : 20000;
             if (repeats) rank -= 50000;
-            if (child_sc != SCORE_NONE) rank += (-child_sc) / 256;
+            if (child_sc != SCORE_NONE && child_sc <= -(SCORE_TB_WIN - 512)) {
+                rank += (-child_sc) - SCORE_TB_WIN;
+            }
         } else if (eff_wdl < 0) {
             rank += dtz_plies * 4;
         }
