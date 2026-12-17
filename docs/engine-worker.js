@@ -900,7 +900,7 @@ async function initWasmEngine() {
     };
 
     api.init(32);
-    wasmVersion = WASM_CACHE_VER;
+    wasmVersion = api.version() || WASM_CACHE_VER;
 
     try {
       let resp = await fetch(WASM_NETWORK_FILE + "?v=" + WASM_CACHE_VER);
