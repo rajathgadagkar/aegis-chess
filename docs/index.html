@@ -56,6 +56,7 @@
     }
 
     * { box-sizing: border-box; }
+    html { scrollbar-gutter: stable; }
     body {
       margin: 0;
       font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -168,16 +169,16 @@
       backdrop-filter: blur(10px);
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
-      min-height: 42px; font-size: 0.85rem; gap: 8px;
+      height: 44px; font-size: 0.85rem; gap: 8px;
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
     }
     .player-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .player-name { font-weight: 600; display: flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--text); }
-    .player-right { display: flex; align-items: center; gap: 10px; }
+    .player-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .dot-turn { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); flex-shrink: 0; transition: background 0.2s, box-shadow 0.2s; }
     .dot-turn.active { background: #22c55e; box-shadow: 0 0 10px rgba(34, 197, 94, 0.85); }
-    .captured-row { display: flex; align-items: center; gap: 2px; color: var(--muted); font-size: 0.78rem; font-weight: 600; }
-    .captured-row img { width: 18px; height: 18px; margin-left: -4px; }
+    .captured-row { display: flex; align-items: center; flex-wrap: nowrap; overflow: hidden; gap: 2px; color: var(--muted); font-size: 0.78rem; font-weight: 600; }
+    .captured-row img { width: 18px; height: 18px; margin-left: -4px; flex-shrink: 0; }
     .captured-row img:first-child { margin-left: 0; }
     .mat-diff { margin-left: 6px; color: var(--accent); font-variant-numeric: tabular-nums; }
     .clock-pill {
@@ -235,7 +236,7 @@
       display: grid;
       grid-template-columns: repeat(8, 1fr);
       grid-template-rows: repeat(8, 1fr);
-      width: 100%; height: 100%; user-select: none;
+      width: 100%; height: 100%; user-select: none; -webkit-user-select: none;
     }
     .sq { position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer; }
     .sq.light { background: var(--sq-light); }
@@ -274,6 +275,7 @@
     .opening-bar {
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
       padding: 7px 12px;
+      height: 36px;
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
@@ -304,15 +306,16 @@
       padding-left: 2px;
     }
     .status-banner {
-      padding: 10px 12px; border-radius: var(--radius-md);
+      padding: 0 12px; height: 44px; border-radius: var(--radius-md);
       background: var(--surface); border: 1px solid var(--border-strong);
       font-weight: 600; font-size: 0.87rem;
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
       transition: border-color 0.2s, background 0.2s;
     }
+    #statusText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .status-banner.status-check { border-color: #f59e0b; background: rgba(245, 158, 11, 0.13); color: #fef3c7; }
     .status-banner.status-over { border-color: var(--accent); background: rgba(56, 189, 248, 0.14); color: #e0f2fe; }
-    .status-actions { display: flex; align-items: center; gap: 6px; }
+    .status-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
     .thinking-pill { font-size: 0.72rem; font-weight: 600; color: var(--accent); display: none; white-space: nowrap; }
     .thinking-pill.show { display: inline; }
     .move-now-btn {
@@ -338,7 +341,7 @@
     .q-inacc   { color: #facc15; font-weight: 700; margin-left: 2px; font-size: 0.74rem; }
 
     .analysis-controls { display: flex; flex-direction: column; gap: 8px; }
-    .review-row { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; }
+    .review-row { display: grid; grid-template-columns: 1fr; gap: 6px; }
     .review-progress {
       background: var(--surface); border: 1px solid var(--border);
       border-radius: 7px; padding: 7px 10px; display: flex; flex-direction: column; gap: 5px;
@@ -385,7 +388,7 @@
     }
     .metric span:first-child { color: var(--muted); font-size: 0.62rem; font-weight: 700; letter-spacing: 0.05em; }
     .metric span:last-child { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
-    .pv-lines { border-top: 1px solid var(--border); padding-top: 7px; display: flex; flex-direction: column; gap: 4px; }
+    .pv-lines { border-top: 1px solid var(--border); padding-top: 7px; display: flex; flex-direction: column; gap: 4px; min-height: 82px; }
     .pv-line {
       color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       display: flex; align-items: center; gap: 6px; padding: 3px 5px; border-radius: 5px; cursor: pointer;
@@ -453,6 +456,7 @@
 
     /* Moves Box & Scrollbars */
     .moves-box {
+      position: relative;
       background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md);
       padding: 8px 10px; height: 152px; overflow-y: auto;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -513,7 +517,7 @@
         </svg>
       </div>
       <h1>AegisChess</h1>
-      <span id="engineBadge" class="badge">v4.18.0 Studio</span>
+      <span id="engineBadge" class="badge">v4.19.0 Studio</span>
     </div>
     <div class="header-right">
       <select id="themeSelect" aria-label="Board theme" title="Board Theme">
@@ -701,8 +705,6 @@
         </div>
         <div class="review-row">
           <button id="reviewGameBtn" class="primary" title="Analyze every move in this game with AegisChess WASM">Review Game</button>
-          <button id="prevMistakeBtn" title="Jump to previous inaccuracy, mistake, or blunder">&lt; Err</button>
-          <button id="nextMistakeBtn" title="Jump to next inaccuracy, mistake, or blunder">Err &gt;</button>
         </div>
         <div id="reviewProgressWrap" class="review-progress hidden">
           <div class="review-progress-head"><span id="reviewProgressText">Reviewing game...</span><span id="reviewProgressPct">0%</span></div>
@@ -792,6 +794,6 @@
     </div>
   </div>
 
-  <script src="./app.js?v=4.18.0"></script>
+  <script src="./app.js?v=4.19.0"></script>
 </body>
 </html>

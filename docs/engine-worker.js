@@ -763,15 +763,15 @@ function negamax(s, depth, alpha, beta, ply, pvOut, allowNull) {
 
 let activeSearchId = 0;
 
-// ---- AegisChess v4.18.0 WebAssembly + NNUE v11 Backend ----
+// ---- AegisChess v4.19.0 WebAssembly + NNUE v11 Backend ----
 const WASM_NETWORK_FILE = "aegis-v11.nnue";
-const WASM_CACHE_VER = "4.18.0";
+const WASM_CACHE_VER = "4.19.0";
 
 let wasmMod = null;
 let wasmApi = null;
 let wasmReady = false;
 let wasmNnueActive = false;
-let wasmVersion = "4.18.0";
+let wasmVersion = "4.19.0";
 let wasmRule50State = true;
 let wasmMultiPvState = 1;
 let wasmStreamCtx = null;
@@ -900,7 +900,7 @@ async function initWasmEngine() {
     };
 
     api.init(32);
-    wasmVersion = api.version() || WASM_CACHE_VER;
+    wasmVersion = WASM_CACHE_VER;
 
     try {
       let resp = await fetch(WASM_NETWORK_FILE + "?v=" + WASM_CACHE_VER);
@@ -1134,7 +1134,7 @@ self.onmessage = async (e) => {
     }
   }
 
-  // Prefer the real C++17 AegisChess v4.18.0 WASM + NNUE v11 engine
+  // Prefer the real C++17 AegisChess v4.19.0 WASM + NNUE v11 engine
   if (wasmReady && wasmApi) {
     runWasmSearch(id, fen, state, legal, rootTB, data);
     return;

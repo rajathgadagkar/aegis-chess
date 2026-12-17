@@ -326,7 +326,7 @@
 
   let worker = null;
   function spawnWorker() {
-    const w = new Worker("./engine-worker.js?v=4.18.0");
+    const w = new Worker("./engine-worker.js?v=4.19.0");
     w.onmessage = handleWorkerMessage;
     return w;
   }
@@ -465,8 +465,6 @@
   const rule50Toggle = document.getElementById("rule50Toggle");
   const multiPvSelect = document.getElementById("multiPvSelect");
   const reviewGameBtn = document.getElementById("reviewGameBtn");
-  const prevMistakeBtn = document.getElementById("prevMistakeBtn");
-  const nextMistakeBtn = document.getElementById("nextMistakeBtn");
   const reviewProgressWrap = document.getElementById("reviewProgressWrap");
   const reviewProgressText = document.getElementById("reviewProgressText");
   const reviewProgressPct = document.getElementById("reviewProgressPct");
@@ -1080,9 +1078,19 @@
         : "<span></span>";
       mHtml += `<div class="move-row"><span class="move-num">${num}.</span><span class="${wCls}" data-ply="${i}">${timeline[i].san}${qualityBadge(i)}</span>${bSpan}</div>`;
     }
+    const prevMovesScroll = movesBox.scrollTop;
     movesBox.innerHTML = mHtml;
+    movesBox.scrollTop = prevMovesScroll;
     const activeEl = movesBox.querySelector(".move-ply.active");
-    if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
+    if (activeEl) {
+      const boxRect = movesBox.getBoundingClientRect();
+      const elRect = activeEl.getBoundingClientRect();
+      if (elRect.top < boxRect.top) {
+        movesBox.scrollTop -= (boxRect.top - elRect.top) + 4;
+      } else if (elRect.bottom > boxRect.bottom) {
+        movesBox.scrollTop += (elRect.bottom - boxRect.bottom) + 4;
+      }
+    }
 
     renderCaptured();
     renderClocks();
@@ -1286,6 +1294,7 @@
   boardEl.addEventListener("contextmenu", (e) => e.preventDefault());
 
   boardEl.addEventListener("pointerdown", (e) => {
+    if (e.button === 0) e.preventDefault();
     const sq = sqFromPoint(e.clientX, e.clientY);
     if (sq < 0) return;
 
@@ -1490,7 +1499,7 @@
           engineBadge.title = `AegisChess v${msg.version} C++17 WebAssembly`;
           engineBadge.classList.add("badge-ready");
         } else {
-          engineBadge.textContent = "v4.18.0 Studio (JS)";
+          engineBadge.textContent = "v4.19.0 Studio (JS)";
           engineBadge.title = "JavaScript fallback engine";
           engineBadge.classList.remove("badge-ready");
         }
@@ -1683,22 +1692,6 @@
     if (reviewGameBtn) reviewGameBtn.textContent = "Stop Review";
     if (reviewProgressWrap) reviewProgressWrap.classList.remove("hidden");
     stepGameReview();
-  }
-
-  function jumpToMistake(dir) {
-    if (timeline.length <= 1) return;
-    const n = timeline.length;
-    for (let step = 1; step < n; step++) {
-      let idx = viewPly + dir * step;
-      if (idx < 1) idx = n - 1 - ((-idx) % (n - 1));
-      if (idx >= n) idx = 1 + ((idx - 1) % (n - 1));
-      const q = getMoveQuality(idx);
-      if (q === "blunder" || q === "mistake" || q === "inacc") {
-        jumpToPly(idx);
-        return;
-      }
-    }
-    statusText.textContent = "No inaccuracies or blunders marked (run Review Game)";
   }
 
   function jumpToPly(ply) {
@@ -1925,8 +1918,6 @@
     });
   }
   if (reviewGameBtn) reviewGameBtn.addEventListener("click", startGameReview);
-  if (prevMistakeBtn) prevMistakeBtn.addEventListener("click", () => jumpToMistake(-1));
-  if (nextMistakeBtn) nextMistakeBtn.addEventListener("click", () => jumpToMistake(1));
 
   if (pvLinesEl) {
     pvLinesEl.addEventListener("click", (e) => {
