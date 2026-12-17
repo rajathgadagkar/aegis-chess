@@ -1856,8 +1856,7 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
         } else if (min_score < SCORE_INF) {
             int64_t best_vote = -1;
             for (int i = 0; i < num_threads_; ++i) {
-                if (results[i].best_move.is_null() || results[i].depth <= 0) continue;
-                if (results[i].depth + 1 < results[0].depth) continue;
+                if (results[i].best_move.is_null() || results[i].depth <= 0 || results[i].depth < results[0].depth) continue;
                 Move cand = results[i].best_move;
                 int64_t vote = 0;
                 for (int j = 0; j < num_threads_; ++j) {
