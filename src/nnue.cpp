@@ -27,11 +27,35 @@ constexpr char MAGIC_V2[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '2'};
 constexpr char MAGIC_V3[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '3'};
 constexpr char MAGIC_V4[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '4'};
 constexpr char MAGIC_V5[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '5'};
+constexpr char MAGIC_V6[8] = {'A', 'E', 'G', 'I', 'S', 'N', 'N', '6'};
 
 Network g_net;
 uint64_t g_net_gen = 0;
 bool g_enabled = false;
 std::string g_path;
+
+inline void psqt_add(int32_t* dst, const int16_t* w) {
+    for (int b = 0; b < OUTPUT_BUCKETS; ++b) dst[b] += w[b];
+}
+
+inline void psqt_sub(int32_t* dst, const int16_t* w) {
+    for (int b = 0; b < OUTPUT_BUCKETS; ++b) dst[b] -= w[b];
+}
+
+inline void psqt_move(const int32_t* src, int32_t* dst, const int16_t* w_sub, const int16_t* w_add) {
+    for (int b = 0; b < OUTPUT_BUCKETS; ++b) dst[b] = src[b] - w_sub[b] + w_add[b];
+}
+
+inline void psqt_capture(const int32_t* src, int32_t* dst,
+                         const int16_t* w_s1, const int16_t* w_s2, const int16_t* w_ad) {
+    for (int b = 0; b < OUTPUT_BUCKETS; ++b) dst[b] = src[b] - w_s1[b] - w_s2[b] + w_ad[b];
+}
+
+inline void psqt_castle(const int32_t* src, int32_t* dst,
+                        const int16_t* w_s1, const int16_t* w_s2,
+                        const int16_t* w_a1, const int16_t* w_a2) {
+    for (int b = 0; b < OUTPUT_BUCKETS; ++b) dst[b] = src[b] - w_s1[b] - w_s2[b] + w_a1[b] + w_a2[b];
+}
 
 inline void add_side(int16_t* dst, const int16_t* w, int ah) {
 #if defined(AEGIS_USE_NEON)
@@ -331,21 +355,34 @@ inline void apply_delta_fused(int16_t* fe_acc, int16_t* dst,
 inline void add_feature(Accumulator& acc, int w_kb, int w_m, int b_kb, int b_m,
                         Piece p, int sq, const Network& net) {
     const int ah = net.active_hidden;
-    add_side(acc.white, net.ft_weights + static_cast<size_t>(feature_index(WHITE, w_kb, w_m, p, sq)) * ah, ah);
-    add_side(acc.black, net.ft_weights + static_cast<size_t>(feature_index(BLACK, b_kb, b_m, p, sq)) * ah, ah);
+    const int wf = feature_index(WHITE, w_kb, w_m, p, sq);
+    const int bf = feature_index(BLACK, b_kb, b_m, p, sq);
+    add_side(acc.white, net.ft_weights + static_cast<size_t>(wf) * ah, ah);
+    add_side(acc.black, net.ft_weights + static_cast<size_t>(bf) * ah, ah);
+    if (net.has_psqt) {
+        psqt_add(acc.psqt_white, net.psqt_weights[wf]);
+        psqt_add(acc.psqt_black, net.psqt_weights[bf]);
+    }
 }
-
 
 inline void move_feature(const Accumulator& src, Accumulator& dst,
                          int w_kb, int w_m, int b_kb, int b_m,
                          Piece sub_p, int sub_sq, Piece add_p, int add_sq, const Network& net) {
     const int ah = net.active_hidden;
+    const int ws = feature_index(WHITE, w_kb, w_m, sub_p, sub_sq);
+    const int wa = feature_index(WHITE, w_kb, w_m, add_p, add_sq);
+    const int bs = feature_index(BLACK, b_kb, b_m, sub_p, sub_sq);
+    const int ba = feature_index(BLACK, b_kb, b_m, add_p, add_sq);
     move_side(src.white, dst.white,
-              net.ft_weights + static_cast<size_t>(feature_index(WHITE, w_kb, w_m, sub_p, sub_sq)) * ah,
-              net.ft_weights + static_cast<size_t>(feature_index(WHITE, w_kb, w_m, add_p, add_sq)) * ah, ah);
+              net.ft_weights + static_cast<size_t>(ws) * ah,
+              net.ft_weights + static_cast<size_t>(wa) * ah, ah);
     move_side(src.black, dst.black,
-              net.ft_weights + static_cast<size_t>(feature_index(BLACK, b_kb, b_m, sub_p, sub_sq)) * ah,
-              net.ft_weights + static_cast<size_t>(feature_index(BLACK, b_kb, b_m, add_p, add_sq)) * ah, ah);
+              net.ft_weights + static_cast<size_t>(bs) * ah,
+              net.ft_weights + static_cast<size_t>(ba) * ah, ah);
+    if (net.has_psqt) {
+        psqt_move(src.psqt_white, dst.psqt_white, net.psqt_weights[ws], net.psqt_weights[wa]);
+        psqt_move(src.psqt_black, dst.psqt_black, net.psqt_weights[bs], net.psqt_weights[ba]);
+    }
 }
 
 inline void capture_feature(const Accumulator& src, Accumulator& dst,
@@ -353,14 +390,24 @@ inline void capture_feature(const Accumulator& src, Accumulator& dst,
                             Piece sub1_p, int sub1_sq, Piece sub2_p, int sub2_sq,
                             Piece add_p, int add_sq, const Network& net) {
     const int ah = net.active_hidden;
+    const int ws1 = feature_index(WHITE, w_kb, w_m, sub1_p, sub1_sq);
+    const int ws2 = feature_index(WHITE, w_kb, w_m, sub2_p, sub2_sq);
+    const int wad = feature_index(WHITE, w_kb, w_m, add_p, add_sq);
+    const int bs1 = feature_index(BLACK, b_kb, b_m, sub1_p, sub1_sq);
+    const int bs2 = feature_index(BLACK, b_kb, b_m, sub2_p, sub2_sq);
+    const int bad = feature_index(BLACK, b_kb, b_m, add_p, add_sq);
     capture_side(src.white, dst.white,
-                 net.ft_weights + static_cast<size_t>(feature_index(WHITE, w_kb, w_m, sub1_p, sub1_sq)) * ah,
-                 net.ft_weights + static_cast<size_t>(feature_index(WHITE, w_kb, w_m, sub2_p, sub2_sq)) * ah,
-                 net.ft_weights + static_cast<size_t>(feature_index(WHITE, w_kb, w_m, add_p, add_sq)) * ah, ah);
+                 net.ft_weights + static_cast<size_t>(ws1) * ah,
+                 net.ft_weights + static_cast<size_t>(ws2) * ah,
+                 net.ft_weights + static_cast<size_t>(wad) * ah, ah);
     capture_side(src.black, dst.black,
-                 net.ft_weights + static_cast<size_t>(feature_index(BLACK, b_kb, b_m, sub1_p, sub1_sq)) * ah,
-                 net.ft_weights + static_cast<size_t>(feature_index(BLACK, b_kb, b_m, sub2_p, sub2_sq)) * ah,
-                 net.ft_weights + static_cast<size_t>(feature_index(BLACK, b_kb, b_m, add_p, add_sq)) * ah, ah);
+                 net.ft_weights + static_cast<size_t>(bs1) * ah,
+                 net.ft_weights + static_cast<size_t>(bs2) * ah,
+                 net.ft_weights + static_cast<size_t>(bad) * ah, ah);
+    if (net.has_psqt) {
+        psqt_capture(src.psqt_white, dst.psqt_white, net.psqt_weights[ws1], net.psqt_weights[ws2], net.psqt_weights[wad]);
+        psqt_capture(src.psqt_black, dst.psqt_black, net.psqt_weights[bs1], net.psqt_weights[bs2], net.psqt_weights[bad]);
+    }
 }
 
 } // namespace
@@ -368,10 +415,11 @@ inline void capture_feature(const Accumulator& src, Accumulator& dst,
 void prepare_l1_weights(Network& net) {
     if (!net.deep_l1) return;
     const int num_strips = net.active_hidden / 16;
+    const int l1_sz = net.active_l1;
     for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
         for (int s = 0; s < num_strips; ++s) {
             int8_t* dst = net.l1_weights_t[b][s];
-            for (int j = 0; j < L1_SIZE; ++j) {
+            for (int j = 0; j < l1_sz; ++j) {
                 std::memcpy(dst + j * 16, net.l1_weights[b][j] + s * 16, 16);
             }
         }
@@ -389,9 +437,12 @@ bool load_network(const std::string& path, bool compact) {
     auto tmp_ptr = std::make_unique<Network>();
     Network& tmp = *tmp_ptr;
     tmp.active_hidden = HIDDEN_SIZE;
+    tmp.active_l1 = L1_SIZE;
 
-    if (std::memcmp(magic, MAGIC_V5, 8) == 0) {
-        // AEGISNN5: (kb x 768 -> hid_sz)x2 Pairwise -> L1(16) SCReLU -> 8 + direct skip.
+    if (std::memcmp(magic, MAGIC_V6, 8) == 0 || std::memcmp(magic, MAGIC_V5, 8) == 0) {
+        const bool is_v6 = (std::memcmp(magic, MAGIC_V6, 8) == 0);
+        // AEGISNN5: (kb x 768 -> hid_sz)x2 Pairwise -> L1(16|32) SCReLU -> 8 + direct skip.
+        // AEGISNN6: AEGISNN5 + 8-bucket PSQT dual-head accumulator.
         uint32_t kb = 0, base_in = 0, hid_sz = 0, l1_sz = 0, buckets = 0;
         in.read(reinterpret_cast<char*>(&kb), sizeof(kb));
         in.read(reinterpret_cast<char*>(&base_in), sizeof(base_in));
@@ -400,7 +451,7 @@ bool load_network(const std::string& path, bool compact) {
         in.read(reinterpret_cast<char*>(&buckets), sizeof(buckets));
         if (!in || (kb != 4 && kb != 8 && kb != 16) || base_in != BASE_INPUT_SIZE ||
             hid_sz == 0 || hid_sz > HIDDEN_SIZE || (hid_sz % 64) != 0 ||
-            l1_sz != L1_SIZE || buckets != OUTPUT_BUCKETS) {
+            (l1_sz != 16 && l1_sz != 32) || buckets != OUTPUT_BUCKETS) {
             return false;
         }
         const size_t ft_elems = static_cast<size_t>(kb) * BASE_INPUT_SIZE * hid_sz;
@@ -408,14 +459,25 @@ bool load_network(const std::string& path, bool compact) {
                 static_cast<std::streamsize>(ft_elems * sizeof(int16_t)));
         in.read(reinterpret_cast<char*>(tmp.ft_biases),
                 static_cast<std::streamsize>(hid_sz * sizeof(int16_t)));
+        if (is_v6) {
+            const size_t psqt_elems = static_cast<size_t>(kb) * BASE_INPUT_SIZE * OUTPUT_BUCKETS;
+            in.read(reinterpret_cast<char*>(tmp.psqt_weights),
+                    static_cast<std::streamsize>(psqt_elems * sizeof(int16_t)));
+        }
         for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
-            for (int j = 0; j < L1_SIZE; ++j) {
+            for (uint32_t j = 0; j < l1_sz; ++j) {
                 in.read(reinterpret_cast<char*>(tmp.l1_weights[b][j]),
                         static_cast<std::streamsize>(hid_sz * sizeof(int8_t)));
             }
         }
-        in.read(reinterpret_cast<char*>(tmp.l1_biases), sizeof(tmp.l1_biases));
-        in.read(reinterpret_cast<char*>(tmp.l2_weights), sizeof(tmp.l2_weights));
+        for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
+            in.read(reinterpret_cast<char*>(tmp.l1_biases[b]),
+                    static_cast<std::streamsize>(l1_sz * sizeof(int32_t)));
+        }
+        for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
+            in.read(reinterpret_cast<char*>(tmp.l2_weights[b]),
+                    static_cast<std::streamsize>(l1_sz * sizeof(int16_t)));
+        }
         for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
             in.read(reinterpret_cast<char*>(tmp.skip_weights[b]),
                     static_cast<std::streamsize>(hid_sz * sizeof(int16_t)));
@@ -424,9 +486,11 @@ bool load_network(const std::string& path, bool compact) {
         if (!in) return false;
         tmp.num_king_buckets = static_cast<uint8_t>(kb);
         tmp.active_hidden = static_cast<int>(hid_sz);
+        tmp.active_l1 = static_cast<int>(l1_sz);
         tmp.mirrored = true;
         tmp.pairwise = false;
         tmp.deep_l1 = true;
+        tmp.has_psqt = is_v6;
         prepare_l1_weights(tmp);
     } else if (std::memcmp(magic, MAGIC_V4, 8) == 0) {
         // AEGISNN4: (kb x 768 -> hid_sz)x2 -> 8 Pairwise (u0 * u1) single-layer network.
@@ -652,8 +716,8 @@ bool save_network(const std::string& path, const Network& net) {
     uint32_t buckets = OUTPUT_BUCKETS;
     const size_t ft_elems = static_cast<size_t>(kb) * BASE_INPUT_SIZE * hid_sz;
     if (net.deep_l1) {
-        uint32_t l1_sz = L1_SIZE;
-        out.write(MAGIC_V5, 8);
+        uint32_t l1_sz = static_cast<uint32_t>(net.active_l1);
+        out.write(net.has_psqt ? MAGIC_V6 : MAGIC_V5, 8);
         out.write(reinterpret_cast<const char*>(&kb), sizeof(kb));
         out.write(reinterpret_cast<const char*>(&base_in), sizeof(base_in));
         out.write(reinterpret_cast<const char*>(&hid_sz), sizeof(hid_sz));
@@ -663,14 +727,25 @@ bool save_network(const std::string& path, const Network& net) {
                   static_cast<std::streamsize>(ft_elems * sizeof(int16_t)));
         out.write(reinterpret_cast<const char*>(net.ft_biases),
                   static_cast<std::streamsize>(hid_sz * sizeof(int16_t)));
+        if (net.has_psqt) {
+            const size_t psqt_elems = static_cast<size_t>(kb) * BASE_INPUT_SIZE * OUTPUT_BUCKETS;
+            out.write(reinterpret_cast<const char*>(net.psqt_weights),
+                      static_cast<std::streamsize>(psqt_elems * sizeof(int16_t)));
+        }
         for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
-            for (int j = 0; j < L1_SIZE; ++j) {
+            for (uint32_t j = 0; j < l1_sz; ++j) {
                 out.write(reinterpret_cast<const char*>(net.l1_weights[b][j]),
                           static_cast<std::streamsize>(hid_sz * sizeof(int8_t)));
             }
         }
-        out.write(reinterpret_cast<const char*>(net.l1_biases), sizeof(net.l1_biases));
-        out.write(reinterpret_cast<const char*>(net.l2_weights), sizeof(net.l2_weights));
+        for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
+            out.write(reinterpret_cast<const char*>(net.l1_biases[b]),
+                      static_cast<std::streamsize>(l1_sz * sizeof(int32_t)));
+        }
+        for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
+            out.write(reinterpret_cast<const char*>(net.l2_weights[b]),
+                      static_cast<std::streamsize>(l1_sz * sizeof(int16_t)));
+        }
         for (int b = 0; b < OUTPUT_BUCKETS; ++b) {
             out.write(reinterpret_cast<const char*>(net.skip_weights[b]),
                       static_cast<std::streamsize>(hid_sz * sizeof(int16_t)));
@@ -717,9 +792,16 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
     const int16_t* w_them = net.out_weights[bucket] + HIDDEN_SIZE;
 
     if (net.deep_l1) {
-        const int half = ah / 2;
-        alignas(64) int32_t z1[L1_SIZE];
+        const int half  = ah / 2;
+        const int l1_sz = net.active_l1;
+        alignas(64) int32_t z1[MAX_L1_SIZE];
         int64_t skip_sum = 0;
+        int64_t psqt_scaled = 0;
+        if (net.has_psqt) {
+            const int32_t psqt_us   = (stm == WHITE) ? acc.psqt_white[bucket] : acc.psqt_black[bucket];
+            const int32_t psqt_them = (stm == WHITE) ? acc.psqt_black[bucket] : acc.psqt_white[bucket];
+            psqt_scaled = (static_cast<int64_t>(psqt_us - psqt_them) * (Q_ACT * QB)) / (2 * Q_PSQT);
+        }
 
 #if defined(AEGIS_USE_NEON)
         const int16x8_t vzero = vdupq_n_s16(0);
@@ -732,6 +814,8 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
         int32x4_t s_hi = vdupq_n_s32(0);
         const auto& ws_tbl = net.l1_weights_t[bucket];
         const int16_t* sw = net.skip_weights[bucket];
+        alignas(64) int8_t act_buf[HIDDEN_SIZE];
+        const bool store_act = (l1_sz > 16);
 
         auto fused_pass = [&](const int16_t* __restrict a, int base_offset) {
             for (int i = 0; i < half; i += 16) {
@@ -743,6 +827,7 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
                 uint16x8_t p1  = vshrq_n_u16(vmulq_u16(vreinterpretq_u16_s16(u0_1), vreinterpretq_u16_s16(u1_1)), 9);
                 int8x16_t va   = vreinterpretq_s8_u8(vcombine_u8(vmovn_u16(p0), vmovn_u16(p1)));
                 const int off  = base_offset + i;
+                if (store_act) vst1q_s8(act_buf + off, va);
                 const int8_t* ws = ws_tbl[off >> 4];
 #if defined(__ARM_FEATURE_DOTPROD)
                 a0  = vdotq_s32(a0,  va, vld1q_s8(ws +   0));
@@ -802,28 +887,83 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
 #if defined(__aarch64__)
         {
             (void)z1;
-            int32x4_t z0  = vaddq_s32(vpaddq_s32(vpaddq_s32(a0,  a1),  vpaddq_s32(a2,  a3)),  vld1q_s32(net.l1_biases[bucket] +  0));
-            int32x4_t z1v = vaddq_s32(vpaddq_s32(vpaddq_s32(a4,  a5),  vpaddq_s32(a6,  a7)),  vld1q_s32(net.l1_biases[bucket] +  4));
-            int32x4_t z2  = vaddq_s32(vpaddq_s32(vpaddq_s32(a8,  a9),  vpaddq_s32(a10, a11)), vld1q_s32(net.l1_biases[bucket] +  8));
-            int32x4_t z3  = vaddq_s32(vpaddq_s32(vpaddq_s32(a12, a13), vpaddq_s32(a14, a15)), vld1q_s32(net.l1_biases[bucket] + 12));
             const int32x4_t vzero32 = vdupq_n_s32(0);
             const int32x4_t vqact32 = vdupq_n_s32(Q_ACT);
             auto clamp_q = [&](int32x4_t z) -> int16x4_t {
                 return vmovn_s32(vminq_s32(vmaxq_s32(vshrq_n_s32(z, 6), vzero32), vqact32));
             };
-            int16x8_t h01  = vcombine_s16(clamp_q(z0), clamp_q(z1v));
-            int16x8_t h23  = vcombine_s16(clamp_q(z2), clamp_q(z3));
-            int16x8_t sq01 = vmulq_s16(h01, h01);
-            int16x8_t sq23 = vmulq_s16(h23, h23);
-            int16x8_t w01  = vld1q_s16(net.l2_weights[bucket] + 0);
-            int16x8_t w23  = vld1q_s16(net.l2_weights[bucket] + 8);
-            int32x4_t l2_acc = vmull_s16(vget_low_s16(sq01), vget_low_s16(w01));
-            l2_acc = vmlal_high_s16(l2_acc, sq01, w01);
-            l2_acc = vmlal_s16(l2_acc, vget_low_s16(sq23), vget_low_s16(w23));
-            l2_acc = vmlal_high_s16(l2_acc, sq23, w23);
+            auto eval_block16 = [&](int32x4_t c0,  int32x4_t c1,  int32x4_t c2,  int32x4_t c3,
+                                    int32x4_t c4,  int32x4_t c5,  int32x4_t c6,  int32x4_t c7,
+                                    int32x4_t c8,  int32x4_t c9,  int32x4_t c10, int32x4_t c11,
+                                    int32x4_t c12, int32x4_t c13, int32x4_t c14, int32x4_t c15,
+                                    int j_off) -> int32x4_t {
+                int32x4_t z0  = vaddq_s32(vpaddq_s32(vpaddq_s32(c0,  c1),  vpaddq_s32(c2,  c3)),  vld1q_s32(net.l1_biases[bucket] + j_off +  0));
+                int32x4_t z1v = vaddq_s32(vpaddq_s32(vpaddq_s32(c4,  c5),  vpaddq_s32(c6,  c7)),  vld1q_s32(net.l1_biases[bucket] + j_off +  4));
+                int32x4_t z2  = vaddq_s32(vpaddq_s32(vpaddq_s32(c8,  c9),  vpaddq_s32(c10, c11)), vld1q_s32(net.l1_biases[bucket] + j_off +  8));
+                int32x4_t z3  = vaddq_s32(vpaddq_s32(vpaddq_s32(c12, c13), vpaddq_s32(c14, c15)), vld1q_s32(net.l1_biases[bucket] + j_off + 12));
+                int16x8_t h01  = vcombine_s16(clamp_q(z0), clamp_q(z1v));
+                int16x8_t h23  = vcombine_s16(clamp_q(z2), clamp_q(z3));
+                int16x8_t sq01 = vmulq_s16(h01, h01);
+                int16x8_t sq23 = vmulq_s16(h23, h23);
+                int16x8_t w01  = vld1q_s16(net.l2_weights[bucket] + j_off + 0);
+                int16x8_t w23  = vld1q_s16(net.l2_weights[bucket] + j_off + 8);
+                int32x4_t acc  = vmull_s16(vget_low_s16(sq01), vget_low_s16(w01));
+                acc = vmlal_high_s16(acc, sq01, w01);
+                acc = vmlal_s16(acc, vget_low_s16(sq23), vget_low_s16(w23));
+                acc = vmlal_high_s16(acc, sq23, w23);
+                return acc;
+            };
+            int32x4_t l2_acc = eval_block16(a0, a1, a2, a3, a4, a5, a6, a7,
+                                            a8, a9, a10, a11, a12, a13, a14, a15, 0);
+            if (store_act) {
+                a0  = vdupq_n_s32(0); a1  = vdupq_n_s32(0); a2  = vdupq_n_s32(0); a3  = vdupq_n_s32(0);
+                a4  = vdupq_n_s32(0); a5  = vdupq_n_s32(0); a6  = vdupq_n_s32(0); a7  = vdupq_n_s32(0);
+                a8  = vdupq_n_s32(0); a9  = vdupq_n_s32(0); a10 = vdupq_n_s32(0); a11 = vdupq_n_s32(0);
+                a12 = vdupq_n_s32(0); a13 = vdupq_n_s32(0); a14 = vdupq_n_s32(0); a15 = vdupq_n_s32(0);
+                for (int off = 0; off < ah; off += 16) {
+                    int8x16_t va = vld1q_s8(act_buf + off);
+                    const int8_t* ws = ws_tbl[off >> 4] + 256;
+#if defined(__ARM_FEATURE_DOTPROD)
+                    a0  = vdotq_s32(a0,  va, vld1q_s8(ws +   0));
+                    a1  = vdotq_s32(a1,  va, vld1q_s8(ws +  16));
+                    a2  = vdotq_s32(a2,  va, vld1q_s8(ws +  32));
+                    a3  = vdotq_s32(a3,  va, vld1q_s8(ws +  48));
+                    a4  = vdotq_s32(a4,  va, vld1q_s8(ws +  64));
+                    a5  = vdotq_s32(a5,  va, vld1q_s8(ws +  80));
+                    a6  = vdotq_s32(a6,  va, vld1q_s8(ws +  96));
+                    a7  = vdotq_s32(a7,  va, vld1q_s8(ws + 112));
+                    a8  = vdotq_s32(a8,  va, vld1q_s8(ws + 128));
+                    a9  = vdotq_s32(a9,  va, vld1q_s8(ws + 144));
+                    a10 = vdotq_s32(a10, va, vld1q_s8(ws + 160));
+                    a11 = vdotq_s32(a11, va, vld1q_s8(ws + 176));
+                    a12 = vdotq_s32(a12, va, vld1q_s8(ws + 192));
+                    a13 = vdotq_s32(a13, va, vld1q_s8(ws + 208));
+                    a14 = vdotq_s32(a14, va, vld1q_s8(ws + 224));
+                    a15 = vdotq_s32(a15, va, vld1q_s8(ws + 240));
+#else
+                    int8x8_t va_lo = vget_low_s8(va);
+                    int8x8_t va_hi = vget_high_s8(va);
+                    auto mac_row = [&](int32x4_t acc_v, const int8_t* wp) -> int32x4_t {
+                        int8x16_t vw = vld1q_s8(wp);
+                        return vpadalq_s16(vpadalq_s16(acc_v, vmull_s8(va_lo, vget_low_s8(vw))),
+                                           vmull_s8(va_hi, vget_high_s8(vw)));
+                    };
+                    a0  = mac_row(a0,  ws +   0); a1  = mac_row(a1,  ws +  16);
+                    a2  = mac_row(a2,  ws +  32); a3  = mac_row(a3,  ws +  48);
+                    a4  = mac_row(a4,  ws +  64); a5  = mac_row(a5,  ws +  80);
+                    a6  = mac_row(a6,  ws +  96); a7  = mac_row(a7,  ws + 112);
+                    a8  = mac_row(a8,  ws + 128); a9  = mac_row(a9,  ws + 144);
+                    a10 = mac_row(a10, ws + 160); a11 = mac_row(a11, ws + 176);
+                    a12 = mac_row(a12, ws + 192); a13 = mac_row(a13, ws + 208);
+                    a14 = mac_row(a14, ws + 224); a15 = mac_row(a15, ws + 240);
+#endif
+                }
+                l2_acc = vaddq_s32(l2_acc, eval_block16(a0, a1, a2, a3, a4, a5, a6, a7,
+                                                        a8, a9, a10, a11, a12, a13, a14, a15, 16));
+            }
             int64_t l2_sum = static_cast<int64_t>(vaddvq_s32(l2_acc));
             skip_sum = static_cast<int64_t>(vaddvq_s32(vaddq_s32(s_lo, s_hi)));
-            int64_t total = (l2_sum / Q_ACT) + skip_sum + net.out_bias[bucket];
+            int64_t total = (l2_sum / Q_ACT) + skip_sum + net.out_bias[bucket] + psqt_scaled;
             int64_t out = total * SCALE / (Q_ACT * QB);
             return static_cast<int>(std::clamp<int64_t>(out, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1));
         }
@@ -831,8 +971,17 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
         auto hsum = [](int32x4_t v) {
             return vgetq_lane_s32(v, 0) + vgetq_lane_s32(v, 1) + vgetq_lane_s32(v, 2) + vgetq_lane_s32(v, 3);
         };
-        int32x4_t accs[L1_SIZE] = {a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15};
-        for (int j = 0; j < L1_SIZE; ++j) z1[j] = net.l1_biases[bucket][j] + hsum(accs[j]);
+        int32x4_t accs[16] = {a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15};
+        for (int j = 0; j < 16; ++j) z1[j] = net.l1_biases[bucket][j] + hsum(accs[j]);
+        if (store_act) {
+            for (int j = 16; j < l1_sz; ++j) {
+                int32_t acc_s = net.l1_biases[bucket][j];
+                for (int i = 0; i < ah; ++i) {
+                    acc_s += static_cast<int32_t>(act_buf[i]) * static_cast<int32_t>(net.l1_weights[bucket][j][i]);
+                }
+                z1[j] = acc_s;
+            }
+        }
         int32x4_t s_tot = vaddq_s32(s_lo, s_hi);
         skip_sum = static_cast<int64_t>(vgetq_lane_s32(s_tot, 0))
                  + static_cast<int64_t>(vgetq_lane_s32(s_tot, 1))
@@ -870,7 +1019,7 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
             __m256i s   = _mm256_hadd_epi32(s01, s23);
             return _mm_add_epi32(_mm256_castsi256_si128(s), _mm256_extracti128_si256(s, 1));
         };
-        for (int j = 0; j < L1_SIZE; j += 8) {
+        for (int j = 0; j < l1_sz; j += 8) {
             const int8_t* w0 = net.l1_weights[bucket][j];
             const int8_t* w1 = net.l1_weights[bucket][j + 1];
             const int8_t* w2 = net.l1_weights[bucket][j + 2];
@@ -913,14 +1062,14 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
         };
         skip_sum = static_cast<int64_t>(hsum256_s(sacc));
 #elif defined(AEGIS_USE_WASM_SIMD)
-        std::memcpy(z1, net.l1_biases[bucket], sizeof(z1));
+        std::memcpy(z1, net.l1_biases[bucket], static_cast<size_t>(l1_sz) * sizeof(int32_t));
         const v128_t vzero = wasm_i16x8_splat(0);
         const v128_t vqa   = wasm_i16x8_splat(QA);
         v128_t sacc = wasm_i32x4_splat(0);
         const auto& ws_tbl = net.l1_weights_t[bucket];
         const int16_t* sw  = net.skip_weights[bucket];
-        v128_t accs[L1_SIZE];
-        for (int j = 0; j < L1_SIZE; ++j) accs[j] = wasm_i32x4_splat(0);
+        v128_t accs[MAX_L1_SIZE];
+        for (int j = 0; j < l1_sz; ++j) accs[j] = wasm_i32x4_splat(0);
         auto wasm_pass = [&](const int16_t* a, int base_offset) {
             for (int i = 0; i < half; i += 16) {
                 v128_t u0_0 = wasm_i16x8_min(wasm_i16x8_max(wasm_v128_load(a + i),            vzero), vqa);
@@ -933,7 +1082,7 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
                 sacc = wasm_i32x4_add(sacc, wasm_i32x4_dot_i16x8(p0, wasm_v128_load(sw + off)));
                 sacc = wasm_i32x4_add(sacc, wasm_i32x4_dot_i16x8(p1, wasm_v128_load(sw + off + 8)));
                 const int8_t* ws = ws_tbl[off >> 4];
-                for (int j = 0; j < L1_SIZE; ++j) {
+                for (int j = 0; j < l1_sz; ++j) {
                     v128_t w8  = wasm_v128_load(ws + j * 16);
                     v128_t wlo = wasm_i16x8_extend_low_i8x16(w8);
                     v128_t whi = wasm_i16x8_extend_high_i8x16(w8);
@@ -948,10 +1097,10 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
             return wasm_i32x4_extract_lane(v, 0) + wasm_i32x4_extract_lane(v, 1)
                  + wasm_i32x4_extract_lane(v, 2) + wasm_i32x4_extract_lane(v, 3);
         };
-        for (int j = 0; j < L1_SIZE; ++j) z1[j] += hsum128(accs[j]);
+        for (int j = 0; j < l1_sz; ++j) z1[j] += hsum128(accs[j]);
         skip_sum = static_cast<int64_t>(hsum128(sacc));
 #else
-        std::memcpy(z1, net.l1_biases[bucket], sizeof(z1));
+        std::memcpy(z1, net.l1_biases[bucket], static_cast<size_t>(l1_sz) * sizeof(int32_t));
         const int16_t* sw = net.skip_weights[bucket];
         auto scalar_pass = [&](const int16_t* a, int base_offset) {
             for (int i = 0; i < half; ++i) {
@@ -961,7 +1110,7 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
                 if (v == 0) continue;
                 const int idx = base_offset + i;
                 skip_sum += static_cast<int64_t>(v) * sw[idx];
-                for (int j = 0; j < L1_SIZE; ++j) {
+                for (int j = 0; j < l1_sz; ++j) {
                     z1[j] += v * static_cast<int32_t>(net.l1_weights[bucket][j][idx]);
                 }
             }
@@ -970,11 +1119,11 @@ int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, con
         scalar_pass(them, half);
 #endif
         int64_t l2_sum = 0;
-        for (int j = 0; j < L1_SIZE; ++j) {
+        for (int j = 0; j < l1_sz; ++j) {
             int32_t h1 = std::clamp<int32_t>(z1[j] >> 6, 0, Q_ACT);
             l2_sum += static_cast<int64_t>(h1 * h1) * net.l2_weights[bucket][j];
         }
-        int64_t total = (l2_sum / Q_ACT) + skip_sum + net.out_bias[bucket];
+        int64_t total = (l2_sum / Q_ACT) + skip_sum + net.out_bias[bucket] + psqt_scaled;
         int64_t out = total * SCALE / (Q_ACT * QB);
         return static_cast<int>(std::clamp<int64_t>(out, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1));
     }
@@ -1237,6 +1386,10 @@ int evaluate_direct(const Board& board, const Network& net) {
     const size_t acc_bytes = static_cast<size_t>(net.active_hidden) * sizeof(int16_t);
     std::memcpy(acc.white, net.ft_biases, acc_bytes);
     std::memcpy(acc.black, net.ft_biases, acc_bytes);
+    if (net.has_psqt) {
+        std::memset(acc.psqt_white, 0, sizeof(acc.psqt_white));
+        std::memset(acc.psqt_black, 0, sizeof(acc.psqt_black));
+    }
 
     const int w_ks = king_state(WHITE, board.king_sq(WHITE), net.mirrored, net.num_king_buckets);
     const int b_ks = king_state(BLACK, board.king_sq(BLACK), net.mirrored, net.num_king_buckets);
@@ -1271,7 +1424,7 @@ void AccumulatorStack::ensure_finny_net(const Network& net) const {
 }
 
 void AccumulatorStack::refresh_perspective(Color persp, int ks, const Board& board,
-                                           int16_t* dst, const Network& net) const {
+                                           int16_t* dst, int32_t* psqt_dst, const Network& net) const {
     ensure_finny_net(net);
     FinnyEntry& fe = finny_[persp][ks];
     const int kb = ks >> 1;
@@ -1281,18 +1434,23 @@ void AccumulatorStack::refresh_perspective(Color persp, int ks, const Board& boa
 
     const int16_t* sub_ptrs[32];
     const int16_t* add_ptrs[32];
+    int sub_f[32];
+    int add_f[32];
     int n_sub = 0;
     int n_add = 0;
 
     if (!fe.valid) {
         std::memcpy(fe.acc, net.ft_biases, acc_bytes);
+        if (net.has_psqt) std::memset(fe.psqt, 0, sizeof(fe.psqt));
         for (int p_idx = 0; p_idx < 12; ++p_idx) {
             const Piece p = static_cast<Piece>(p_idx);
             Bitboard bb = board.piece_bb(p);
             fe.pieces[p_idx] = bb;
             while (bb) {
                 int sq = pop_lsb(bb);
-                add_ptrs[n_add++] = net.ft_weights + static_cast<size_t>(feature_index(persp, kb, m, p, sq)) * ah;
+                int f = feature_index(persp, kb, m, p, sq);
+                add_f[n_add] = f;
+                add_ptrs[n_add++] = net.ft_weights + static_cast<size_t>(f) * ah;
             }
         }
         fe.valid = true;
@@ -1306,19 +1464,29 @@ void AccumulatorStack::refresh_perspective(Color persp, int ks, const Board& boa
             Bitboard added   = cur & ~prev;
             while (removed) {
                 int sq = pop_lsb(removed);
-                sub_ptrs[n_sub++] = net.ft_weights + static_cast<size_t>(feature_index(persp, kb, m, p, sq)) * ah;
+                int f = feature_index(persp, kb, m, p, sq);
+                sub_f[n_sub] = f;
+                sub_ptrs[n_sub++] = net.ft_weights + static_cast<size_t>(f) * ah;
             }
             while (added) {
                 int sq = pop_lsb(added);
-                add_ptrs[n_add++] = net.ft_weights + static_cast<size_t>(feature_index(persp, kb, m, p, sq)) * ah;
+                int f = feature_index(persp, kb, m, p, sq);
+                add_f[n_add] = f;
+                add_ptrs[n_add++] = net.ft_weights + static_cast<size_t>(f) * ah;
             }
             fe.pieces[p_idx] = cur;
         }
     }
     if (n_sub == 0 && n_add == 0) {
         std::memcpy(dst, fe.acc, acc_bytes);
+        if (net.has_psqt) std::memcpy(psqt_dst, fe.psqt, sizeof(fe.psqt));
     } else {
         apply_delta_fused(fe.acc, dst, sub_ptrs, n_sub, add_ptrs, n_add, ah);
+        if (net.has_psqt) {
+            for (int s = 0; s < n_sub; ++s) psqt_sub(fe.psqt, net.psqt_weights[sub_f[s]]);
+            for (int a = 0; a < n_add; ++a) psqt_add(fe.psqt, net.psqt_weights[add_f[a]]);
+            std::memcpy(psqt_dst, fe.psqt, sizeof(fe.psqt));
+        }
     }
 }
 
@@ -1328,8 +1496,8 @@ void AccumulatorStack::refresh(const Board& board, int ply, const Network& net) 
     const int b_ks = king_state(BLACK, board.king_sq(BLACK), net.mirrored, net.num_king_buckets);
     acc.white_ks = static_cast<uint8_t>(w_ks);
     acc.black_ks = static_cast<uint8_t>(b_ks);
-    refresh_perspective(WHITE, w_ks, board, acc.white, net);
-    refresh_perspective(BLACK, b_ks, board, acc.black, net);
+    refresh_perspective(WHITE, w_ks, board, acc.white, acc.psqt_white, net);
+    refresh_perspective(BLACK, b_ks, board, acc.black, acc.psqt_black, net);
     dirty_[ply].dirty = false;
     dirty_[ply].white_ks = acc.white_ks;
     dirty_[ply].black_ks = acc.black_ks;
@@ -1457,20 +1625,40 @@ void AccumulatorStack::materialize(int ply, const Board& board, const Network& n
             if (dm.is_null) {
                 std::memcpy(dst.white, src.white, acc_bytes);
                 std::memcpy(dst.black, src.black, acc_bytes);
+                if (net.has_psqt) {
+                    std::memcpy(dst.psqt_white, src.psqt_white, sizeof(dst.psqt_white));
+                    std::memcpy(dst.psqt_black, src.psqt_black, sizeof(dst.psqt_black));
+                }
             } else if (dm.has_sub2 && !dm.has_add2) {
                 capture_feature(src, dst, w_kb, w_m, b_kb, b_m,
                                 dm.sub1_p, dm.sub1_sq, dm.sub2_p, dm.sub2_sq, dm.add1_p, dm.add1_sq, net);
             } else if (dm.has_sub2 && dm.has_add2) {
+                const int ws1 = feature_index(WHITE, w_kb, w_m, dm.sub1_p, dm.sub1_sq);
+                const int ws2 = feature_index(WHITE, w_kb, w_m, dm.sub2_p, dm.sub2_sq);
+                const int wa1 = feature_index(WHITE, w_kb, w_m, dm.add1_p, dm.add1_sq);
+                const int wa2 = feature_index(WHITE, w_kb, w_m, dm.add2_p, dm.add2_sq);
+                const int bs1 = feature_index(BLACK, b_kb, b_m, dm.sub1_p, dm.sub1_sq);
+                const int bs2 = feature_index(BLACK, b_kb, b_m, dm.sub2_p, dm.sub2_sq);
+                const int ba1 = feature_index(BLACK, b_kb, b_m, dm.add1_p, dm.add1_sq);
+                const int ba2 = feature_index(BLACK, b_kb, b_m, dm.add2_p, dm.add2_sq);
                 castle_side(src.white, dst.white,
-                            net.ft_weights + static_cast<size_t>(feature_index(WHITE, w_kb, w_m, dm.sub1_p, dm.sub1_sq)) * ah,
-                            net.ft_weights + static_cast<size_t>(feature_index(WHITE, w_kb, w_m, dm.sub2_p, dm.sub2_sq)) * ah,
-                            net.ft_weights + static_cast<size_t>(feature_index(WHITE, w_kb, w_m, dm.add1_p, dm.add1_sq)) * ah,
-                            net.ft_weights + static_cast<size_t>(feature_index(WHITE, w_kb, w_m, dm.add2_p, dm.add2_sq)) * ah, ah);
+                            net.ft_weights + static_cast<size_t>(ws1) * ah,
+                            net.ft_weights + static_cast<size_t>(ws2) * ah,
+                            net.ft_weights + static_cast<size_t>(wa1) * ah,
+                            net.ft_weights + static_cast<size_t>(wa2) * ah, ah);
                 castle_side(src.black, dst.black,
-                            net.ft_weights + static_cast<size_t>(feature_index(BLACK, b_kb, b_m, dm.sub1_p, dm.sub1_sq)) * ah,
-                            net.ft_weights + static_cast<size_t>(feature_index(BLACK, b_kb, b_m, dm.sub2_p, dm.sub2_sq)) * ah,
-                            net.ft_weights + static_cast<size_t>(feature_index(BLACK, b_kb, b_m, dm.add1_p, dm.add1_sq)) * ah,
-                            net.ft_weights + static_cast<size_t>(feature_index(BLACK, b_kb, b_m, dm.add2_p, dm.add2_sq)) * ah, ah);
+                            net.ft_weights + static_cast<size_t>(bs1) * ah,
+                            net.ft_weights + static_cast<size_t>(bs2) * ah,
+                            net.ft_weights + static_cast<size_t>(ba1) * ah,
+                            net.ft_weights + static_cast<size_t>(ba2) * ah, ah);
+                if (net.has_psqt) {
+                    psqt_castle(src.psqt_white, dst.psqt_white,
+                                net.psqt_weights[ws1], net.psqt_weights[ws2],
+                                net.psqt_weights[wa1], net.psqt_weights[wa2]);
+                    psqt_castle(src.psqt_black, dst.psqt_black,
+                                net.psqt_weights[bs1], net.psqt_weights[bs2],
+                                net.psqt_weights[ba1], net.psqt_weights[ba2]);
+                }
             } else {
                 move_feature(src, dst, w_kb, w_m, b_kb, b_m,
                              dm.sub1_p, dm.sub1_sq, dm.add1_p, dm.add1_sq, net);
@@ -1491,49 +1679,85 @@ void AccumulatorStack::materialize(int ply, const Board& board, const Network& n
     target.black_ks = static_cast<uint8_t>(cur_b_ks);
 
     if (any_refresh_w) {
-        refresh_perspective(WHITE, cur_w_ks, board, target.white, net);
+        refresh_perspective(WHITE, cur_w_ks, board, target.white, target.psqt_white, net);
     } else {
         for (int j = clean + 1; j <= ply; ++j) {
             const DirtyMove& dm = dirty_[j];
             const int16_t* sw = stack_[j - 1].white;
             int16_t* dw = stack_[j].white;
+            const int32_t* sp = stack_[j - 1].psqt_white;
+            int32_t* dp = stack_[j].psqt_white;
             if (dm.is_null) {
                 std::memcpy(dw, sw, acc_bytes);
+                if (net.has_psqt) std::memcpy(dp, sp, sizeof(stack_[j].psqt_white));
             } else if (dm.has_sub2 && !dm.has_add2) {
+                const int ws1 = feature_index(WHITE, cur_w_kb, cur_w_m, dm.sub1_p, dm.sub1_sq);
+                const int ws2 = feature_index(WHITE, cur_w_kb, cur_w_m, dm.sub2_p, dm.sub2_sq);
+                const int wad = feature_index(WHITE, cur_w_kb, cur_w_m, dm.add1_p, dm.add1_sq);
                 capture_side(sw, dw,
-                             net.ft_weights + static_cast<size_t>(feature_index(WHITE, cur_w_kb, cur_w_m, dm.sub1_p, dm.sub1_sq)) * ah,
-                             net.ft_weights + static_cast<size_t>(feature_index(WHITE, cur_w_kb, cur_w_m, dm.sub2_p, dm.sub2_sq)) * ah,
-                             net.ft_weights + static_cast<size_t>(feature_index(WHITE, cur_w_kb, cur_w_m, dm.add1_p, dm.add1_sq)) * ah, ah);
+                             net.ft_weights + static_cast<size_t>(ws1) * ah,
+                             net.ft_weights + static_cast<size_t>(ws2) * ah,
+                             net.ft_weights + static_cast<size_t>(wad) * ah, ah);
+                if (net.has_psqt) psqt_capture(sp, dp, net.psqt_weights[ws1], net.psqt_weights[ws2], net.psqt_weights[wad]);
             } else {
+                const int ws1 = feature_index(WHITE, cur_w_kb, cur_w_m, dm.sub1_p, dm.sub1_sq);
+                const int wa1 = feature_index(WHITE, cur_w_kb, cur_w_m, dm.add1_p, dm.add1_sq);
                 move_side(sw, dw,
-                          net.ft_weights + static_cast<size_t>(feature_index(WHITE, cur_w_kb, cur_w_m, dm.sub1_p, dm.sub1_sq)) * ah,
-                          net.ft_weights + static_cast<size_t>(feature_index(WHITE, cur_w_kb, cur_w_m, dm.add1_p, dm.add1_sq)) * ah, ah);
-                if (dm.has_sub2) sub_side(dw, net.ft_weights + static_cast<size_t>(feature_index(WHITE, cur_w_kb, cur_w_m, dm.sub2_p, dm.sub2_sq)) * ah, ah);
-                if (dm.has_add2) add_side(dw, net.ft_weights + static_cast<size_t>(feature_index(WHITE, cur_w_kb, cur_w_m, dm.add2_p, dm.add2_sq)) * ah, ah);
+                          net.ft_weights + static_cast<size_t>(ws1) * ah,
+                          net.ft_weights + static_cast<size_t>(wa1) * ah, ah);
+                if (net.has_psqt) psqt_move(sp, dp, net.psqt_weights[ws1], net.psqt_weights[wa1]);
+                if (dm.has_sub2) {
+                    const int ws2 = feature_index(WHITE, cur_w_kb, cur_w_m, dm.sub2_p, dm.sub2_sq);
+                    sub_side(dw, net.ft_weights + static_cast<size_t>(ws2) * ah, ah);
+                    if (net.has_psqt) psqt_sub(dp, net.psqt_weights[ws2]);
+                }
+                if (dm.has_add2) {
+                    const int wa2 = feature_index(WHITE, cur_w_kb, cur_w_m, dm.add2_p, dm.add2_sq);
+                    add_side(dw, net.ft_weights + static_cast<size_t>(wa2) * ah, ah);
+                    if (net.has_psqt) psqt_add(dp, net.psqt_weights[wa2]);
+                }
             }
         }
     }
 
     if (any_refresh_b) {
-        refresh_perspective(BLACK, cur_b_ks, board, target.black, net);
+        refresh_perspective(BLACK, cur_b_ks, board, target.black, target.psqt_black, net);
     } else {
         for (int j = clean + 1; j <= ply; ++j) {
             const DirtyMove& dm = dirty_[j];
             const int16_t* sb = stack_[j - 1].black;
             int16_t* db = stack_[j].black;
+            const int32_t* sp = stack_[j - 1].psqt_black;
+            int32_t* dp = stack_[j].psqt_black;
             if (dm.is_null) {
                 std::memcpy(db, sb, acc_bytes);
+                if (net.has_psqt) std::memcpy(dp, sp, sizeof(stack_[j].psqt_black));
             } else if (dm.has_sub2 && !dm.has_add2) {
+                const int bs1 = feature_index(BLACK, cur_b_kb, cur_b_m, dm.sub1_p, dm.sub1_sq);
+                const int bs2 = feature_index(BLACK, cur_b_kb, cur_b_m, dm.sub2_p, dm.sub2_sq);
+                const int bad = feature_index(BLACK, cur_b_kb, cur_b_m, dm.add1_p, dm.add1_sq);
                 capture_side(sb, db,
-                             net.ft_weights + static_cast<size_t>(feature_index(BLACK, cur_b_kb, cur_b_m, dm.sub1_p, dm.sub1_sq)) * ah,
-                             net.ft_weights + static_cast<size_t>(feature_index(BLACK, cur_b_kb, cur_b_m, dm.sub2_p, dm.sub2_sq)) * ah,
-                             net.ft_weights + static_cast<size_t>(feature_index(BLACK, cur_b_kb, cur_b_m, dm.add1_p, dm.add1_sq)) * ah, ah);
+                             net.ft_weights + static_cast<size_t>(bs1) * ah,
+                             net.ft_weights + static_cast<size_t>(bs2) * ah,
+                             net.ft_weights + static_cast<size_t>(bad) * ah, ah);
+                if (net.has_psqt) psqt_capture(sp, dp, net.psqt_weights[bs1], net.psqt_weights[bs2], net.psqt_weights[bad]);
             } else {
+                const int bs1 = feature_index(BLACK, cur_b_kb, cur_b_m, dm.sub1_p, dm.sub1_sq);
+                const int ba1 = feature_index(BLACK, cur_b_kb, cur_b_m, dm.add1_p, dm.add1_sq);
                 move_side(sb, db,
-                          net.ft_weights + static_cast<size_t>(feature_index(BLACK, cur_b_kb, cur_b_m, dm.sub1_p, dm.sub1_sq)) * ah,
-                          net.ft_weights + static_cast<size_t>(feature_index(BLACK, cur_b_kb, cur_b_m, dm.add1_p, dm.add1_sq)) * ah, ah);
-                if (dm.has_sub2) sub_side(db, net.ft_weights + static_cast<size_t>(feature_index(BLACK, cur_b_kb, cur_b_m, dm.sub2_p, dm.sub2_sq)) * ah, ah);
-                if (dm.has_add2) add_side(db, net.ft_weights + static_cast<size_t>(feature_index(BLACK, cur_b_kb, cur_b_m, dm.add2_p, dm.add2_sq)) * ah, ah);
+                          net.ft_weights + static_cast<size_t>(bs1) * ah,
+                          net.ft_weights + static_cast<size_t>(ba1) * ah, ah);
+                if (net.has_psqt) psqt_move(sp, dp, net.psqt_weights[bs1], net.psqt_weights[ba1]);
+                if (dm.has_sub2) {
+                    const int bs2 = feature_index(BLACK, cur_b_kb, cur_b_m, dm.sub2_p, dm.sub2_sq);
+                    sub_side(db, net.ft_weights + static_cast<size_t>(bs2) * ah, ah);
+                    if (net.has_psqt) psqt_sub(dp, net.psqt_weights[bs2]);
+                }
+                if (dm.has_add2) {
+                    const int ba2 = feature_index(BLACK, cur_b_kb, cur_b_m, dm.add2_p, dm.add2_sq);
+                    add_side(db, net.ft_weights + static_cast<size_t>(ba2) * ah, ah);
+                    if (net.has_psqt) psqt_add(dp, net.psqt_weights[ba2]);
+                }
             }
         }
     }

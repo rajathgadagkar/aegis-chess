@@ -680,6 +680,125 @@ void test_nnue() {
         std::remove(tmp_path.c_str());
         check(rt_ok, "NNUE: Binary AEGISNN5 16-bucket 768-hidden save/load round-trip matches exact eval");
     }
+
+    // 9. 16-king-bucket 512-hidden 2-layer Pairwise + L1(32) SCReLU + skip + 8-bucket PSQT (AEGISNN6)
+    {
+        auto v6_ptr = std::make_unique<nnue::Network>();
+        nnue::Network& v6 = *v6_ptr;
+        v6.num_king_buckets = 16;
+        v6.active_hidden = 512;
+        v6.active_l1 = 32;
+        v6.mirrored = true;
+        v6.pairwise = false;
+        v6.deep_l1 = true;
+        v6.has_psqt = true;
+        v6.loaded = true;
+        for (int i = 0; i < 16 * nnue::BASE_INPUT_SIZE * 512; ++i) v6.ft_weights[i] = next_i16(60);
+        for (int i = 0; i < 512; ++i) v6.ft_biases[i] = next_i16(40);
+        for (int f = 0; f < 16 * nnue::BASE_INPUT_SIZE; ++f) {
+            for (int b = 0; b < nnue::OUTPUT_BUCKETS; ++b) {
+                v6.psqt_weights[f][b] = next_i16(400);
+            }
+        }
+        for (int b = 0; b < nnue::OUTPUT_BUCKETS; ++b) {
+            for (int j = 0; j < 32; ++j) {
+                for (int i = 0; i < 512; ++i) {
+                    v6.l1_weights[b][j][i] = static_cast<int8_t>(next_i16(100));
+                }
+                v6.l1_biases[b][j] = static_cast<int32_t>(next_i16(1000)) * 4;
+                v6.l2_weights[b][j] = next_i16(200);
+            }
+            for (int i = 0; i < 512; ++i) {
+                v6.skip_weights[b][i] = next_i16(120);
+            }
+            v6.out_bias[b] = static_cast<int32_t>(next_i16(2000));
+        }
+        nnue::prepare_l1_weights(v6);
+
+        // 9a. Incremental + Finny table equivalence across 16-bucket king crossings, captures, promotions, EP
+        bool inc_ok_v6 = true;
+        auto st_v6_ptr = std::make_unique<nnue::AccumulatorStack>();
+        nnue::AccumulatorStack& st_v6 = *st_v6_ptr;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            st_v6.refresh(b, 0, v6);
+            MoveList legal;
+            generate_legal(b, legal, false);
+            for (int i = 0; i < legal.size(); ++i) {
+                st_v6.push_move(b, legal[i], 0, v6);
+                UndoState u;
+                b.make_move(legal[i], u);
+                if (st_v6.evaluate(b, 1, v6) != nnue::evaluate_direct(b, v6)) inc_ok_v6 = false;
+                b.unmake_move(legal[i], u);
+            }
+        }
+        check(inc_ok_v6, "NNUE: 16-bucket 512-hidden L1(32)+PSQT (AEGISNN6) incremental + Finny matches direct eval");
+
+        // 9b. Exact scalar reference matches SIMD (NEON/AVX2) bit-for-bit (including PSQT + L1=32)
+        bool simd_ok_v6 = true;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            auto ref_st_ptr = std::make_unique<nnue::AccumulatorStack>();
+            nnue::AccumulatorStack& ref_st = *ref_st_ptr;
+            ref_st.refresh(b, 0, v6);
+            const nnue::Accumulator& acc = ref_st.at(b, 0, v6);
+            const int bucket = nnue::output_bucket(popcount(b.all_occ()));
+            const int16_t* us = (b.side() == WHITE) ? acc.white : acc.black;
+            const int16_t* th = (b.side() == WHITE) ? acc.black : acc.white;
+            const int32_t* psqt_us = (b.side() == WHITE) ? acc.psqt_white : acc.psqt_black;
+            const int32_t* psqt_th = (b.side() == WHITE) ? acc.psqt_black : acc.psqt_white;
+            int8_t act[512];
+            for (int i = 0; i < 256; ++i) {
+                int32_t u0 = std::clamp<int32_t>(us[i], 0, nnue::QA);
+                int32_t u1 = std::clamp<int32_t>(us[256 + i], 0, nnue::QA);
+                int32_t t0 = std::clamp<int32_t>(th[i], 0, nnue::QA);
+                int32_t t1 = std::clamp<int32_t>(th[256 + i], 0, nnue::QA);
+                act[i]       = static_cast<int8_t>((u0 * u1) >> 9);
+                act[256 + i] = static_cast<int8_t>((t0 * t1) >> 9);
+            }
+            int64_t l2_sum = 0;
+            for (int j = 0; j < 32; ++j) {
+                int32_t z = v6.l1_biases[bucket][j];
+                for (int i = 0; i < 512; ++i) z += static_cast<int32_t>(act[i]) * v6.l1_weights[bucket][j][i];
+                int32_t h1 = std::clamp<int32_t>(z >> 6, 0, nnue::Q_ACT);
+                l2_sum += static_cast<int64_t>(h1 * h1) * v6.l2_weights[bucket][j];
+            }
+            int64_t skip_sum = 0;
+            for (int i = 0; i < 512; ++i) skip_sum += static_cast<int64_t>(act[i]) * v6.skip_weights[bucket][i];
+            int64_t psqt_scaled =
+                (static_cast<int64_t>(psqt_us[bucket] - psqt_th[bucket]) * (nnue::Q_ACT * nnue::QB)) /
+                (2 * nnue::Q_PSQT);
+            int64_t total = (l2_sum / nnue::Q_ACT) + skip_sum + v6.out_bias[bucket] + psqt_scaled;
+            int64_t out = total * nnue::SCALE / (nnue::Q_ACT * nnue::QB);
+            int ref_ev = static_cast<int>(std::clamp<int64_t>(out, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1));
+            if (ref_ev != nnue::evaluate_direct(b, v6)) simd_ok_v6 = false;
+        }
+        check(simd_ok_v6, "NNUE: 16-bucket 512-hidden L1(32)+PSQT (AEGISNN6) SIMD matches scalar reference bit-for-bit");
+
+        // 9c. Perspective symmetry on vertically mirrored position
+        Board w_pos, b_pos;
+        w_pos.set_fen("r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4");
+        b_pos.set_fen("rnbqk2r/pppp1ppp/5n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQK2R b KQkq - 4 4");
+        check(nnue::evaluate_direct(w_pos, v6) == nnue::evaluate_direct(b_pos, v6),
+              "NNUE: 16-bucket 512-hidden L1(32)+PSQT (AEGISNN6) perspective symmetry on vertically mirrored position");
+
+        // 9d. Binary AEGISNN6 save/load round-trip
+        const std::string tmp_path = temp_file("aegis_test_nn6_16kb_512_32_psqt.nnue");
+        bool saved = nnue::save_network(tmp_path, v6);
+        bool loaded = saved && nnue::load_network(tmp_path);
+        const auto& g = nnue::global_network();
+        bool rt_ok = loaded && g.deep_l1 && g.has_psqt && !g.pairwise &&
+                     g.num_king_buckets == 16 && g.active_hidden == 512 && g.active_l1 == 32;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            if (nnue::evaluate_direct(b, v6) != nnue::evaluate_direct(b)) rt_ok = false;
+        }
+        std::remove(tmp_path.c_str());
+        check(rt_ok, "NNUE: Binary AEGISNN6 save/load round-trip matches exact eval");
+    }
 }
 
 void test_book() {

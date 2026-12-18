@@ -33,6 +33,7 @@ L1_SIZE = 16
 QA = 255
 QB = 64
 Q_ACT = 127
+Q_PSQT = 1024
 SCALE = 400.0
 K_SCALE = 400.0
 
@@ -419,21 +420,27 @@ class MultiMemmapDataset:
         return out
 
 
-def export_nnue(model, out_path: str, num_kb: int, hidden_sz: int, arch: str):
+def export_nnue(model, out_path: str, num_kb: int, hidden_sz: int, arch: str, l1_size: int = L1_SIZE):
     import torch
+
+    is_deep = arch in ("pairwise_l1", "pairwise_l1_psqt")
+    has_psqt = (arch == "pairwise_l1_psqt")
 
     with torch.no_grad():
         ft_shared = model.ft_shared.weight[:BASE_IN_SZ].detach().cpu().numpy()        # (768, hidden_sz)
         ft_res = model.ft_res.weight[:num_kb * BASE_IN_SZ].detach().cpu().numpy()     # (num_kb * 768, hidden_sz)
         ft_b = model.ft_b.detach().cpu().numpy()                                      # (hidden_sz,)
         out_b = model.out_b.detach().cpu().numpy()                                    # (8,)
-        if arch == "pairwise_l1":
-            l1_w = model.l1_w.detach().cpu().numpy()                                  # (8, 16, hidden_sz)
-            l1_b = model.l1_b.detach().cpu().numpy()                                  # (8, 16)
-            l2_w = model.l2_w.detach().cpu().numpy()                                  # (8, 16)
+        if is_deep:
+            l1_w = model.l1_w.detach().cpu().numpy()                                  # (8, l1_size, hidden_sz)
+            l1_b = model.l1_b.detach().cpu().numpy()                                  # (8, l1_size)
+            l2_w = model.l2_w.detach().cpu().numpy()                                  # (8, l1_size)
             skip_w = model.skip_w.detach().cpu().numpy()                              # (8, hidden_sz)
         else:
             out_w = model.out_w.detach().cpu().numpy()                                # (8, out_in)
+        if has_psqt:
+            psqt_shared = model.psqt_shared.weight[:BASE_IN_SZ].detach().cpu().numpy()        # (768, 8)
+            psqt_res = model.psqt_res.weight[:num_kb * BASE_IN_SZ].detach().cpu().numpy()     # (num_kb * 768, 8)
 
     ft_baked = np.empty((num_kb * BASE_IN_SZ, hidden_sz), dtype=np.float32)
     for kb in range(num_kb):
@@ -443,18 +450,25 @@ def export_nnue(model, out_path: str, num_kb: int, hidden_sz: int, arch: str):
     q_ft_w = np.clip(np.rint(ft_baked * QA), -32000, 32000).astype("<i2")
     q_ft_b = np.clip(np.rint(ft_b * QA), -32000, 32000).astype("<i2")
 
-    if arch == "pairwise_l1":
+    if is_deep:
         q_l1_w = np.clip(np.rint(l1_w * QB), -127, 127).astype("<i1")
         q_l1_b = np.rint(l1_b * Q_ACT * QB).astype("<i4")
         q_l2_w = np.clip(np.rint(l2_w * QB), -512, 512).astype("<i2")
         q_skip_w = np.clip(np.rint(skip_w * QB), -512, 512).astype("<i2")
         q_out_b = np.rint(out_b * Q_ACT * QB).astype("<i4")
-        magic = b"AEGISNN5"
+        magic = b"AEGISNN6" if has_psqt else b"AEGISNN5"
         with open(out_path, "wb") as f:
             f.write(magic)
-            f.write(struct.pack("<IIIII", num_kb, BASE_IN_SZ, hidden_sz, L1_SIZE, OUT_BUCKETS))
+            f.write(struct.pack("<IIIII", num_kb, BASE_IN_SZ, hidden_sz, l1_size, OUT_BUCKETS))
             f.write(q_ft_w.tobytes())
             f.write(q_ft_b.tobytes())
+            if has_psqt:
+                psqt_baked = np.empty((num_kb * BASE_IN_SZ, OUT_BUCKETS), dtype=np.float32)
+                for kb in range(num_kb):
+                    s = kb * BASE_IN_SZ
+                    psqt_baked[s:s + BASE_IN_SZ] = psqt_shared + psqt_res[s:s + BASE_IN_SZ]
+                q_psqt_w = np.clip(np.rint(psqt_baked * Q_PSQT), -32000, 32000).astype("<i2")
+                f.write(q_psqt_w.tobytes())
             f.write(q_l1_w.tobytes())
             f.write(q_l1_b.tobytes())
             f.write(q_l2_w.tobytes())
@@ -472,7 +486,8 @@ def export_nnue(model, out_path: str, num_kb: int, hidden_sz: int, arch: str):
             f.write(q_out_w.tobytes())
             f.write(q_out_b.tobytes())
 
-    print(f"Exported {magic.decode()} ({num_kb}x{BASE_IN_SZ}->{hidden_sz}, {arch}) -> {out_path} "
+    l1_tag = f", l1={l1_size}" if is_deep else ""
+    print(f"Exported {magic.decode()} ({num_kb}x{BASE_IN_SZ}->{hidden_sz}{l1_tag}, {arch}) -> {out_path} "
           f"({os.path.getsize(out_path):,} bytes)", flush=True)
 
 
@@ -483,10 +498,13 @@ def train_gpu(args):
     import torch.nn as nn
 
     hidden_sz = args.hidden
+    l1_size = args.l1_size
+    is_deep = args.arch in ("pairwise_l1", "pairwise_l1_psqt")
+    has_psqt = (args.arch == "pairwise_l1_psqt")
     device = torch.device("cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu"))
     print(
         f"=== AegisChess GPU NNUE Trainer | Device: {device} | kb={args.kb} | hidden={hidden_sz} "
-        f"| arch={args.arch} | loss_p={args.loss_power} | sched={args.lr_schedule} "
+        f"| l1={l1_size} | arch={args.arch} | loss_p={args.loss_power} | sched={args.lr_schedule} "
         f"| swa={args.swa_epochs} | workers={args.workers} ===",
         flush=True,
     )
@@ -507,11 +525,14 @@ def train_gpu(args):
     print(f"Game-level split: {len(train_idx):,} train / {len(val_idx):,} val", flush=True)
 
     class AegisNNUE(nn.Module):
-        def __init__(self, num_kb: int, hid: int, arch: str):
+        def __init__(self, num_kb: int, hid: int, arch: str, l1_sz: int = L1_SIZE):
             super().__init__()
             self.num_kb = num_kb
             self.hid = hid
             self.arch = arch
+            self.l1_sz = l1_sz
+            self.is_deep = arch in ("pairwise_l1", "pairwise_l1_psqt")
+            self.has_psqt = (arch == "pairwise_l1_psqt")
             self.ft_shared = nn.EmbeddingBag(BASE_IN_SZ + 1, hid, mode="sum", padding_idx=BASE_IN_SZ)
             self.ft_res = nn.EmbeddingBag(num_kb * BASE_IN_SZ + 1, hid, mode="sum", padding_idx=num_kb * BASE_IN_SZ)
             self.ft_b = nn.Parameter(torch.full((hid,), 0.05))
@@ -521,10 +542,10 @@ def train_gpu(args):
             nn.init.zeros_(self.ft_shared.weight[BASE_IN_SZ:])
             nn.init.zeros_(self.ft_res.weight)
 
-            if arch == "pairwise_l1":
-                self.l1_w = nn.Parameter(torch.empty(OUT_BUCKETS, L1_SIZE, hid))
-                self.l1_b = nn.Parameter(torch.zeros(OUT_BUCKETS, L1_SIZE))
-                self.l2_w = nn.Parameter(torch.empty(OUT_BUCKETS, L1_SIZE))
+            if self.is_deep:
+                self.l1_w = nn.Parameter(torch.empty(OUT_BUCKETS, l1_sz, hid))
+                self.l1_b = nn.Parameter(torch.zeros(OUT_BUCKETS, l1_sz))
+                self.l2_w = nn.Parameter(torch.empty(OUT_BUCKETS, l1_sz))
                 self.skip_w = nn.Parameter(torch.empty(OUT_BUCKETS, hid))
                 nn.init.normal_(self.l1_w, 0.0, 1.0 / math.sqrt(hid))
                 nn.init.normal_(self.l2_w, 0.0, 0.25)
@@ -534,19 +555,33 @@ def train_gpu(args):
                 self.out_w = nn.Parameter(torch.empty(OUT_BUCKETS, out_in))
                 nn.init.normal_(self.out_w, 0.0, 0.05)
 
+            if self.has_psqt:
+                self.psqt_shared = nn.EmbeddingBag(BASE_IN_SZ + 1, OUT_BUCKETS, mode="sum", padding_idx=BASE_IN_SZ)
+                self.psqt_res = nn.EmbeddingBag(num_kb * BASE_IN_SZ + 1, OUT_BUCKETS, mode="sum", padding_idx=num_kb * BASE_IN_SZ)
+                nn.init.normal_(self.psqt_shared.weight[:BASE_IN_SZ], 0.0, 0.02)
+                nn.init.zeros_(self.psqt_shared.weight[BASE_IN_SZ:])
+                nn.init.zeros_(self.psqt_res.weight)
+
         def forward(self, us_base, us_kb_feat, th_base, th_kb_feat, buckets):
             us = self.ft_shared(us_base) + self.ft_res(us_kb_feat) + self.ft_b
             th = self.ft_shared(th_base) + self.ft_res(th_kb_feat) + self.ft_b
             us = torch.clamp(us, 0.0, 1.0)
             th = torch.clamp(th, 0.0, 1.0)
-            if self.arch == "pairwise_l1":
+            if self.is_deep:
                 half = self.hid // 2
                 act = torch.cat([us[:, :half] * us[:, half:], th[:, :half] * th[:, half:]], dim=1)
                 z1 = torch.bmm(self.l1_w[buckets], act.unsqueeze(2)).squeeze(2) + self.l1_b[buckets]
                 h1 = torch.clamp(z1, 0.0, 1.0)
                 l2_out = ((h1 * h1) * self.l2_w[buckets]).sum(dim=1)
                 skip_out = (act * self.skip_w[buckets]).sum(dim=1)
-                return l2_out + skip_out + self.out_b[buckets]
+                out = l2_out + skip_out + self.out_b[buckets]
+                if self.has_psqt:
+                    psqt_us = self.psqt_shared(us_base) + self.psqt_res(us_kb_feat)
+                    psqt_th = self.psqt_shared(th_base) + self.psqt_res(th_kb_feat)
+                    row_idx = torch.arange(buckets.shape[0], device=buckets.device)
+                    psqt_out = 0.5 * (psqt_us[row_idx, buckets] - psqt_th[row_idx, buckets])
+                    out = out + psqt_out
+                return out
             if self.arch == "pairwise":
                 half = self.hid // 2
                 act = torch.cat([us[:, :half] * us[:, half:], th[:, :half] * th[:, half:]], dim=1)
@@ -556,15 +591,19 @@ def train_gpu(args):
             b = self.out_b[buckets]
             return (act * w).sum(dim=1) + b
 
-    model = AegisNNUE(args.kb, hidden_sz, args.arch).to(device)
+    model = AegisNNUE(args.kb, hidden_sz, args.arch, l1_size).to(device)
     main_params = [model.ft_shared.weight, model.ft_b, model.out_b]
-    if args.arch == "pairwise_l1":
+    res_params = [model.ft_res.weight]
+    if is_deep:
         main_params += [model.l1_w, model.l1_b, model.l2_w, model.skip_w]
     else:
         main_params += [model.out_w]
+    if has_psqt:
+        main_params.append(model.psqt_shared.weight)
+        res_params.append(model.psqt_res.weight)
     optimizer = torch.optim.AdamW([
         {"params": main_params, "lr": args.lr, "weight_decay": 1e-4},
-        {"params": [model.ft_res.weight], "lr": args.lr * 0.5, "weight_decay": 1e-3},
+        {"params": res_params, "lr": args.lr * 0.5, "weight_decay": 1e-3},
     ])
 
     start_epoch = 1
@@ -739,13 +778,16 @@ def train_gpu(args):
                     model.ft_shared.weight[:BASE_IN_SZ].clamp_(-1.98, 1.98)
                     model.ft_res.weight[:pad_kb].clamp_(-1.25, 1.25)
                     model.ft_b.clamp_(-1.98, 1.98)
-                    if args.arch == "pairwise_l1":
+                    if is_deep:
                         model.l1_w.clamp_(-1.98, 1.98)
                         model.l1_b.clamp_(-3.98, 3.98)
                         model.l2_w.clamp_(-7.98, 7.98)
                         model.skip_w.clamp_(-7.98, 7.98)
                     else:
                         model.out_w.clamp_(-1.98, 1.98)
+                    if has_psqt:
+                        model.psqt_shared.weight[:BASE_IN_SZ].clamp_(-15.0, 15.0)
+                        model.psqt_res.weight[:pad_kb].clamp_(-15.0, 15.0)
                     model.out_b.clamp_(-3.98, 3.98)
 
                 tr_loss += loss.item() * bs
@@ -756,7 +798,7 @@ def train_gpu(args):
             if improved:
                 best_val = val_mse
                 best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
-                export_nnue(model, args.out, args.kb, hidden_sz, args.arch)
+                export_nnue(model, args.out, args.kb, hidden_sz, args.arch, l1_size)
 
             if ep >= swa_start_epoch:
                 if swa_sum is None:
@@ -798,7 +840,7 @@ def train_gpu(args):
 
         if best_state is not None:
             model.load_state_dict(best_state)
-            export_nnue(model, args.out, args.kb, hidden_sz, args.arch)
+            export_nnue(model, args.out, args.kb, hidden_sz, args.arch, l1_size)
     finally:
         if pool is not None:
             pool.shutdown(wait=True)
@@ -826,7 +868,8 @@ def main():
     t.add_argument("--data", nargs="+", required=True, help="One or more .bin files")
     t.add_argument("--kb", type=int, choices=[4, 8, 16], default=16)
     t.add_argument("--hidden", type=int, choices=[128, 256, 512, 768, 1024], default=512)
-    t.add_argument("--arch", choices=["screlu", "pairwise", "pairwise_l1"], default="pairwise")
+    t.add_argument("--l1-size", type=int, choices=[16, 32], default=16)
+    t.add_argument("--arch", choices=["screlu", "pairwise", "pairwise_l1", "pairwise_l1_psqt"], default="pairwise")
     t.add_argument("--epochs", type=int, default=20)
     t.add_argument("--batch", type=int, default=16384)
     t.add_argument("--lr", type=float, default=0.0012)

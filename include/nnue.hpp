@@ -10,16 +10,18 @@
 namespace chess {
 namespace nnue {
 
-constexpr int KING_BUCKETS    = 16;  // Up to 16 horizontally-mirrored king buckets (supports 4, 8, and 16)
-constexpr int BASE_INPUT_SIZE = 768; // 2 perspectives * 6 piece types * 64 squares
+constexpr int KING_BUCKETS    = 16;   // Up to 16 horizontally-mirrored king buckets (supports 4, 8, and 16)
+constexpr int BASE_INPUT_SIZE = 768;  // 2 perspectives * 6 piece types * 64 squares
 constexpr int INPUT_SIZE      = KING_BUCKETS * BASE_INPUT_SIZE; // 12288 max king-bucketed features
-constexpr int HIDDEN_SIZE     = 768; // Max L0/FT size per perspective (supports up to 768)
-constexpr int OUTPUT_BUCKETS  = 8;   // Material-phase output heads by piece count
-constexpr int L1_SIZE         = 16;  // Hidden layer width for 2-layer AEGISNN5 networks
-constexpr int QA              = 255; // Feature transformer quantization
-constexpr int QB              = 64;  // Output / hidden layer weight quantization
-constexpr int Q_ACT           = 127; // Pairwise & L1 activation quantization ((255*255)>>9 = 127)
-constexpr int SCALE           = 400; // Centipawn output scale
+constexpr int HIDDEN_SIZE     = 768;  // Max L0/FT size per perspective (supports up to 768)
+constexpr int OUTPUT_BUCKETS  = 8;    // Material-phase output heads by piece count
+constexpr int L1_SIZE         = 16;   // Default hidden layer width for 2-layer AEGISNN5 networks
+constexpr int MAX_L1_SIZE     = 32;   // Max hidden layer width for AEGISNN5/AEGISNN6 networks (16 or 32)
+constexpr int QA              = 255;  // Feature transformer quantization
+constexpr int QB              = 64;   // Output / hidden layer weight quantization
+constexpr int Q_ACT           = 127;  // Pairwise & L1 activation quantization ((255*255)>>9 = 127)
+constexpr int Q_PSQT          = 1024; // PSQT weight quantization for AEGISNN6 dual-head nets
+constexpr int SCALE           = 400;  // Centipawn output scale
 
 // Map total piece count (2..32) to output bucket (0..OUTPUT_BUCKETS-1).
 inline int output_bucket(int piece_count) {
@@ -90,6 +92,8 @@ inline int feature_index(Color persp, int kb, int mirror_mask, Piece p, int sq) 
 struct alignas(64) Accumulator {
     int16_t white[HIDDEN_SIZE];
     int16_t black[HIDDEN_SIZE];
+    alignas(32) int32_t psqt_white[OUTPUT_BUCKETS]{};
+    alignas(32) int32_t psqt_black[OUTPUT_BUCKETS]{};
     uint8_t white_ks = 0; // (kb << 1) | mirror_bit
     uint8_t black_ks = 0;
 };
@@ -99,25 +103,28 @@ struct alignas(64) Network {
     int16_t ft_biases[HIDDEN_SIZE]{};
     int16_t out_weights[OUTPUT_BUCKETS][2 * HIDDEN_SIZE]{};
     int32_t out_bias[OUTPUT_BUCKETS]{};
-    // 2-layer AEGISNN5 head: (H pairwise activations) -> L1_SIZE (16) SCReLU -> 1 + direct skip
-    alignas(64) int8_t  l1_weights[OUTPUT_BUCKETS][L1_SIZE][HIDDEN_SIZE]{};
+    // 2-layer AEGISNN5/6 head: (H pairwise activations) -> L1 (16 or 32) SCReLU -> 1 + direct skip (+ PSQT)
+    alignas(64) int8_t  l1_weights[OUTPUT_BUCKETS][MAX_L1_SIZE][HIDDEN_SIZE]{};
     // Pre-transposed L1 weights in contiguous 16-byte strips for single-pass NEON matmul:
     // l1_weights_t[bucket][strip][j * 16 + k] == l1_weights[bucket][j][strip * 16 + k]
-    alignas(64) int8_t  l1_weights_t[OUTPUT_BUCKETS][HIDDEN_SIZE / 16][L1_SIZE * 16]{};
-    alignas(64) int32_t l1_biases[OUTPUT_BUCKETS][L1_SIZE]{};
-    alignas(64) int16_t l2_weights[OUTPUT_BUCKETS][L1_SIZE]{};
+    alignas(64) int8_t  l1_weights_t[OUTPUT_BUCKETS][HIDDEN_SIZE / 16][MAX_L1_SIZE * 16]{};
+    alignas(64) int32_t l1_biases[OUTPUT_BUCKETS][MAX_L1_SIZE]{};
+    alignas(64) int16_t l2_weights[OUTPUT_BUCKETS][MAX_L1_SIZE]{};
     alignas(64) int16_t skip_weights[OUTPUT_BUCKETS][HIDDEN_SIZE]{};
+    alignas(64) int16_t psqt_weights[INPUT_SIZE][OUTPUT_BUCKETS]{};
     int active_hidden = HIDDEN_SIZE; // Compacted active L0 width (multiple of 32, <= HIDDEN_SIZE)
+    int active_l1 = L1_SIZE;         // Active L1 hidden width (16 or 32) for AEGISNN5/6
     uint8_t num_king_buckets = 8;    // Active king buckets (4, 8, or 16)
-    bool mirrored = true;            // true for AEGISNN3/4/5 (horizontally mirrored), false for legacy AEGISNN1/2
+    bool mirrored = true;            // true for AEGISNN3/4/5/6 (horizontally mirrored), false for legacy AEGISNN1/2
     bool pairwise = false;           // true for AEGISNN4 pairwise (u0 * u1) single-layer output
-    bool deep_l1 = false;            // true for AEGISNN5 2-layer pairwise + L1(16) SCReLU + skip
+    bool deep_l1 = false;            // true for AEGISNN5/6 2-layer pairwise + L1 SCReLU + skip
+    bool has_psqt = false;           // true for AEGISNN6 dual-head (with 8-bucket PSQT accumulator)
     bool fast_screlu_safe = false;   // true when max |out_weights| <= 127 (exact int16->int32 NEON fast path)
     bool loaded = false;
     uint64_t generation = 0;         // Monotonic counter incremented on load_network() to invalidate Finny caches
 };
 
-// Pre-transpose AEGISNN5 L1 weights into 4-byte chunks for sparse matmul inference.
+// Pre-transpose AEGISNN5/6 L1 weights into 16-byte strips for NEON/WASM matmul inference.
 void prepare_l1_weights(Network& net);
 
 // Global active network and UCI toggle state.
@@ -174,6 +181,7 @@ public:
 private:
     struct alignas(64) FinnyEntry {
         int16_t acc[HIDDEN_SIZE]{};
+        alignas(32) int32_t psqt[OUTPUT_BUCKETS]{};
         Bitboard pieces[12]{};
         bool valid = false;
     };
@@ -199,7 +207,7 @@ private:
 
     void ensure_finny_net(const Network& net) const;
     void refresh_perspective(Color persp, int ks, const Board& board,
-                             int16_t* dst, const Network& net) const;
+                             int16_t* dst, int32_t* psqt_dst, const Network& net) const;
     void materialize(int ply, const Board& board, const Network& net) const;
 
     mutable std::array<Accumulator, MAX_PLY + 2> stack_{};
