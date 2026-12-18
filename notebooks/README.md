@@ -7,7 +7,7 @@ Colab notebooks used to stream datasets and train AegisChess NNUE networks (`AEG
 To maximize unique training positions without burning GPU compute units on data downloads, the `aegis-v13` pipeline uses a compiled C++17 multi-shard streamer (`tools/stream_lichess.cpp`, ~25–50x faster than Python) split across two notebooks, storing all artifacts inside `MyDrive/AegisChess/aegis_v13_full/`:
 
 1. **Step 1 (CPU runtime)**: [`10_v13_512l1_full_step1_cpu_stream.ipynb`](10_v13_512l1_full_step1_cpu_stream.ipynb) — Compiles `tools/stream_lichess.cpp` and streams **all** unique quiet, `depth >= 16`, `|cp| <= 1200` positions from the full Lichess CC0 eval database (`stride=1`) into resumable 50M-position (`3.50 GB`) shards (`lichess_full_d16_partXX.bin`) with stale-FUSE remount protection.
-2. **Step 2 (A100/L4 GPU runtime)**: [`11_v13_512l1_full_step2_gpu_train.ipynb`](11_v13_512l1_full_step2_gpu_train.ipynb) — Stages all `lichess_full_d16_part*.bin` shards plus `gen8_all_sf19.bin` (15.8M SF19) and `aegis_v410_2m.bin` (2.0M Aegis self-play) to local SSD, trains `AEGISNN5` (`8x768 -> 512x2 Pairwise -> L1(16) SCReLU -> 8 + skip`, 15 epochs, WSD + guarded 4-epoch SWA, `--wdl 0.10`), and exports `aegis-v13.nnue`.
+2. **Step 2 (A100/L4 GPU runtime — `16kb x 768`, recommended)**: [`12_v13_16kb_768l1_gpu_train.ipynb`](12_v13_16kb_768l1_gpu_train.ipynb) — Reuses all `lichess_full_d16_part*.bin` shards (246.4M) plus `gen8_all_sf19.bin` (15.8M SF19) and `aegis_v410_2m.bin` (2.0M Aegis self-play) = 264.2M positions, trains `AEGISNN5` (`16x768 -> 768x2 Pairwise -> L1(16) SCReLU -> 8 + skip`, `18.97 MB`, 15 epochs, `lr=0.0010`, WSD + guarded 4-epoch SWA, `--wdl 0.10`), and exports `MyDrive/AegisChess/aegis_v13_768/aegis-v13.nnue`. (Alternatively, [`11_v13_512l1_full_step2_gpu_train.ipynb`](11_v13_512l1_full_step2_gpu_train.ipynb) trains the smaller `8kb x 512` `6.37 MB` variant.)
 
 ## Notebook Index
 
@@ -24,6 +24,7 @@ To maximize unique training positions without burning GPU compute units on data 
 | 09 | [`09_v12_512l1_step2_gpu_train.ipynb`](09_v12_512l1_step2_gpu_train.ipynb) | GPU | `AEGISNN5` (`8x768 -> 512x2`, `pairwise_l1`, 50M pos) | `aegis-v12.nnue` |
 | 10 | [`10_v13_512l1_full_step1_cpu_stream.ipynb`](10_v13_512l1_full_step1_cpu_stream.ipynb) | CPU | Full Lichess CC0 multi-shard C++ streamer (50M/shard) | `lichess_full_d16_partXX.bin` |
 | 11 | [`11_v13_512l1_full_step2_gpu_train.ipynb`](11_v13_512l1_full_step2_gpu_train.ipynb) | GPU | `AEGISNN5` (`8x768 -> 512x2`, `pairwise_l1`, Full DB + SF19) | `aegis-v13.nnue` |
+| 12 | [`12_v13_16kb_768l1_gpu_train.ipynb`](12_v13_16kb_768l1_gpu_train.ipynb) | GPU | `AEGISNN5` (`16x768 -> 768x2`, `pairwise_l1`, 264.2M Full DB) | `aegis-v13.nnue` |
 
 ## Training Datasets
 

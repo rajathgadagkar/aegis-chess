@@ -230,6 +230,7 @@ void test_nnue() {
         for (int i = 0; i < 2 * nnue::HIDDEN_SIZE; ++i) net.out_weights[b][i] = next_i16(40);
         net.out_bias[b] = static_cast<int32_t>(next_i16(40));
     }
+    net.fast_screlu_safe = true;
     net.loaded = true;
 
     // 1. Incremental accumulator + Finny table exact equivalence across castling (incl. O-O-O bucket crossing), captures, promotions, EP
@@ -579,6 +580,105 @@ void test_nnue() {
         }
         std::remove(tmp_path.c_str());
         check(rt_ok, "NNUE: Binary AEGISNN5 save/load round-trip matches exact eval");
+    }
+
+    // 8. 16-king-bucket 768-hidden 2-layer Pairwise + L1(16) SCReLU + skip (AEGISNN5)
+    {
+        auto l1_768_ptr = std::make_unique<nnue::Network>();
+        nnue::Network& l1 = *l1_768_ptr;
+        l1.num_king_buckets = 16;
+        l1.active_hidden = 768;
+        l1.mirrored = true;
+        l1.pairwise = false;
+        l1.deep_l1 = true;
+        l1.loaded = true;
+        for (int i = 0; i < 16 * nnue::BASE_INPUT_SIZE * 768; ++i) l1.ft_weights[i] = next_i16(60);
+        for (int i = 0; i < 768; ++i) l1.ft_biases[i] = next_i16(40);
+        for (int b = 0; b < nnue::OUTPUT_BUCKETS; ++b) {
+            for (int j = 0; j < nnue::L1_SIZE; ++j) {
+                for (int i = 0; i < 768; ++i) {
+                    l1.l1_weights[b][j][i] = static_cast<int8_t>(next_i16(100));
+                }
+                l1.l1_biases[b][j] = static_cast<int32_t>(next_i16(1000)) * 4;
+                l1.l2_weights[b][j] = next_i16(200);
+            }
+            for (int i = 0; i < 768; ++i) {
+                l1.skip_weights[b][i] = next_i16(120);
+            }
+            l1.out_bias[b] = static_cast<int32_t>(next_i16(2000));
+        }
+        nnue::prepare_l1_weights(l1);
+
+        // 8a. Incremental + Finny table equivalence across 16-bucket king crossings
+        bool inc_ok_768 = true;
+        auto st_768_ptr = std::make_unique<nnue::AccumulatorStack>();
+        nnue::AccumulatorStack& st_768 = *st_768_ptr;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            st_768.refresh(b, 0, l1);
+            MoveList legal;
+            generate_legal(b, legal, false);
+            for (int i = 0; i < legal.size(); ++i) {
+                st_768.push_move(b, legal[i], 0, l1);
+                UndoState u;
+                b.make_move(legal[i], u);
+                if (st_768.evaluate(b, 1, l1) != nnue::evaluate_direct(b, l1)) inc_ok_768 = false;
+                b.unmake_move(legal[i], u);
+            }
+        }
+        check(inc_ok_768, "NNUE: 16-bucket 768-hidden AEGISNN5 incremental + Finny matches direct eval");
+
+        // 8b. Exact scalar reference matches SIMD (NEON/AVX2) bit-for-bit
+        bool simd_ok_768 = true;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            auto ref_st_ptr = std::make_unique<nnue::AccumulatorStack>();
+            nnue::AccumulatorStack& ref_st = *ref_st_ptr;
+            ref_st.refresh(b, 0, l1);
+            const nnue::Accumulator& acc = ref_st.at(b, 0, l1);
+            const int bucket = nnue::output_bucket(popcount(b.all_occ()));
+            const int16_t* us = (b.side() == WHITE) ? acc.white : acc.black;
+            const int16_t* th = (b.side() == WHITE) ? acc.black : acc.white;
+            int8_t act[768];
+            for (int i = 0; i < 384; ++i) {
+                int32_t u0 = std::clamp<int32_t>(us[i], 0, nnue::QA);
+                int32_t u1 = std::clamp<int32_t>(us[384 + i], 0, nnue::QA);
+                int32_t t0 = std::clamp<int32_t>(th[i], 0, nnue::QA);
+                int32_t t1 = std::clamp<int32_t>(th[384 + i], 0, nnue::QA);
+                act[i]       = static_cast<int8_t>((u0 * u1) >> 9);
+                act[384 + i] = static_cast<int8_t>((t0 * t1) >> 9);
+            }
+            int64_t l2_sum = 0;
+            for (int j = 0; j < nnue::L1_SIZE; ++j) {
+                int32_t z = l1.l1_biases[bucket][j];
+                for (int i = 0; i < 768; ++i) z += static_cast<int32_t>(act[i]) * l1.l1_weights[bucket][j][i];
+                int32_t h1 = std::clamp<int32_t>(z >> 6, 0, nnue::Q_ACT);
+                l2_sum += static_cast<int64_t>(h1 * h1) * l1.l2_weights[bucket][j];
+            }
+            int64_t skip_sum = 0;
+            for (int i = 0; i < 768; ++i) skip_sum += static_cast<int64_t>(act[i]) * l1.skip_weights[bucket][i];
+            int64_t total = (l2_sum / nnue::Q_ACT) + skip_sum + l1.out_bias[bucket];
+            int64_t out = total * nnue::SCALE / (nnue::Q_ACT * nnue::QB);
+            int ref_ev = static_cast<int>(std::clamp<int64_t>(out, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1));
+            if (ref_ev != nnue::evaluate_direct(b, l1)) simd_ok_768 = false;
+        }
+        check(simd_ok_768, "NNUE: 16-bucket 768-hidden AEGISNN5 SIMD inference matches scalar reference bit-for-bit");
+
+        // 8c. Binary AEGISNN5 16kb x 768 save/load round-trip
+        const std::string tmp_path = temp_file("aegis_test_nn5_16kb_768.nnue");
+        bool saved = nnue::save_network(tmp_path, l1);
+        bool loaded = saved && nnue::load_network(tmp_path);
+        const auto& g = nnue::global_network();
+        bool rt_ok = loaded && g.deep_l1 && !g.pairwise && g.num_king_buckets == 16 && g.active_hidden == 768;
+        for (const auto& fen : fens) {
+            Board b;
+            b.set_fen(fen);
+            if (nnue::evaluate_direct(b, l1) != nnue::evaluate_direct(b)) rt_ok = false;
+        }
+        std::remove(tmp_path.c_str());
+        check(rt_ok, "NNUE: Binary AEGISNN5 16-bucket 768-hidden save/load round-trip matches exact eval");
     }
 }
 

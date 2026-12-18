@@ -825,7 +825,7 @@ def main():
     t = sub.add_parser("train", help="Train NNUE on GPU and export .nnue")
     t.add_argument("--data", nargs="+", required=True, help="One or more .bin files")
     t.add_argument("--kb", type=int, choices=[4, 8, 16], default=16)
-    t.add_argument("--hidden", type=int, choices=[128, 256, 512], default=512)
+    t.add_argument("--hidden", type=int, choices=[128, 256, 512, 768, 1024], default=512)
     t.add_argument("--arch", choices=["screlu", "pairwise", "pairwise_l1"], default="pairwise")
     t.add_argument("--epochs", type=int, default=20)
     t.add_argument("--batch", type=int, default=16384)
