@@ -348,12 +348,12 @@ int Searcher::compute_corr(const Worker& w, const Board& board, int ply) const {
     int corr = w.pawn_corr[side][board.pawn_hash() & (Worker::CORR_SIZE - 1)] / Worker::CORR_GRAIN;
     corr += (w.non_pawn_corr[side][WHITE][board.non_pawn_hash(WHITE) & (Worker::NP_CORR_SIZE - 1)] +
              w.non_pawn_corr[side][BLACK][board.non_pawn_hash(BLACK) & (Worker::NP_CORR_SIZE - 1)]) /
-            (4 * Worker::CORR_GRAIN);
+            (2 * Worker::CORR_GRAIN);
     corr += (w.minor_corr[side][board.minor_hash() & (Worker::NP_CORR_SIZE - 1)] +
              w.major_corr[side][board.major_hash() & (Worker::NP_CORR_SIZE - 1)]) /
-            (4 * Worker::CORR_GRAIN);
+            (3 * Worker::CORR_GRAIN);
     if (ply >= 1 && w.prev_piece[ply - 1] != NO_PIECE && !w.prev_move[ply - 1].is_null()) {
-        corr += w.cont_corr[side][w.prev_piece[ply - 1]][w.prev_move[ply - 1].to()] / (3 * Worker::CORR_GRAIN);
+        corr += w.cont_corr[side][w.prev_piece[ply - 1]][w.prev_move[ply - 1].to()] / (2 * Worker::CORR_GRAIN);
     }
     if (ply >= 2 && w.prev_piece[ply - 2] != NO_PIECE && !w.prev_move[ply - 2].is_null()) {
         corr += w.cont_corr2[side][w.prev_piece[ply - 2]][w.prev_move[ply - 2].to()] / (4 * Worker::CORR_GRAIN);
@@ -851,7 +851,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
         // Null-move pruning with high-depth verification against zugzwang
         if (allow_null && !is_pv && !in_chk && depth >= 3 &&
-            eval >= beta && static_ev >= beta - 25 * depth + 150 &&
+            eval >= beta && static_ev >= beta - 20 * depth + 60 &&
             board.has_non_pawn_material(board.side()) &&
             !(tt_hit && tt_entry.flag == TT_UPPER && tt_score < beta)) {
             int R = 3 + depth / 3 + std::min((eval - beta) / params::NMPEvalDiv, 3) + (!improving && depth >= 4 ? 1 : 0);
@@ -1210,11 +1210,11 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         // Main-search LMP, History, Capture-History & SEE pruning (LMR-depth scaled)
         if (!is_root && !is_pv && !in_chk && !mate_threat && excluded.is_null() &&
             best_score > -SCORE_MATE_IN_MAX && depth <= 8 && legal_moves > 0) {
-            if (is_quiet && depth <= 6 && legal_moves >= lmp_limit) {
+            if (is_quiet && legal_moves >= lmp_limit) {
                 skip_quiets = true;
                 continue;
             }
-            if (is_quiet && lmr_d <= 3 && legal_moves >= 3 && move_hist < -params::HistPruneMult * (lmr_d + 1)) {
+            if (is_quiet && lmr_d <= 4 && legal_moves >= 3 && move_hist < -params::HistPruneMult * (lmr_d + 1)) {
                 continue;
             }
             if (m.is_capture() && !m.is_promotion() && depth <= 4 && stage == STAGE_BAD_CAPS) {
@@ -1309,7 +1309,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             best_score > -SCORE_MATE_IN_MAX && legal_moves > 1 && !gives_check &&
             std::abs(alpha) < SCORE_MATE_IN_MAX) {
             if (is_quiet && lmr_d <= 6 &&
-                eval + 110 + params::FPMargin * lmr_d + move_hist / 64 <= alpha) {
+                eval + 110 - (!improving ? 30 : 0) + params::FPMargin * lmr_d + move_hist / 64 <= alpha) {
                 board.unmake_move(m, undo);
                 continue;
             }
@@ -1341,7 +1341,10 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                 if (is_quiet) {
                     int r = LMR.table[d_idx][m_idx];
                     if (gives_check) r -= 2 * LMR_SCALE;
-                    if (tt_pv) r -= LMR_SCALE;
+                    if (tt_pv) {
+                        r -= LMR_SCALE;
+                        if (tt_hit && tt_score <= alpha) r += LMR_SCALE;
+                    }
                     if (cut_node) r += LMR_SCALE;
                     if (!improving) r += params::LMRNonImproving;
                     if (opp_worsening) r -= 256;
