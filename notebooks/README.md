@@ -2,11 +2,11 @@
 
 Colab notebooks used to stream datasets and train AegisChess NNUE networks (`AEGISNN4`, `AEGISNN5`, and `AEGISNN6`).
 
-## Current Workflow (`aegis-v14b` — Controlled A/B of `AEGISNN6` Material-Init PSQT + `L1=32` on `v12` 50M Shard)
+## Current Workflow (`aegis-v14c` — Controlled A/B of `AEGISNN5` `L1=32` without PSQT on `v12` 50M Shard)
 
-To cleanly isolate `AEGISNN6` (`L1=32` + material-initialized 8-bucket PSQT with zero weight decay on `psqt_shared`) against `aegis-v12.nnue` before scaling datasets:
+To isolate the `L1: 16 -> 32` upgrade against `aegis-v12.nnue` at identical NPS (~2.58M nps) without PSQT gradient starvation:
 
-1. **Controlled A/B (A100/L4 GPU runtime, recommended next)**: [`14_v14b_8kb_512l1_32h_psqt_50m_ab_gpu_train.ipynb`](14_v14b_8kb_512l1_32h_psqt_50m_ab_gpu_train.ipynb) — Reuses `MyDrive/AegisChess/aegis_v12/lichess_quiet_50m_d16.bin` (50M quiet Lichess `depth >= 16`, `max_cp=1400`) with `v12`'s exact schedule (`kb=8`, `hidden=512`, `l1=32`, `28` epochs, `batch=16384`, `lr=0.0010`, WSD + guarded 4-epoch SWA, `--wdl 0.0`), and exports `MyDrive/AegisChess/aegis_v14b_50m_ab/aegis-v14b.nnue`.
+1. **Controlled A/B (A100/L4 GPU runtime, recommended next)**: [`15_v14c_8kb_512l1_32h_50m_ab_gpu_train.ipynb`](15_v14c_8kb_512l1_32h_50m_ab_gpu_train.ipynb) — Reuses `MyDrive/AegisChess/aegis_v12/lichess_quiet_50m_d16.bin` (50M quiet Lichess `depth >= 16`, `max_cp=1400`) with `v12`'s exact schedule (`AEGISNN5`, `kb=8`, `hidden=512`, `l1=32`, `--arch pairwise_l1`, `28` epochs, `batch=16384`, `lr=0.0010`, WSD + guarded 4-epoch SWA, `--wdl 0.0`), and exports `MyDrive/AegisChess/aegis_v14c_50m_ab/aegis-v14c.nnue`.
 
 ## Notebook Index
 
@@ -26,6 +26,7 @@ To cleanly isolate `AEGISNN6` (`L1=32` + material-initialized 8-bucket PSQT with
 | 12 | [`12_v13_16kb_768l1_gpu_train.ipynb`](12_v13_16kb_768l1_gpu_train.ipynb) | GPU | `AEGISNN5` (`16x768 -> 768x2`, `pairwise_l1`, 264.2M Full DB) | `aegis-v13.nnue` |
 | 13 | [`13_v14_16kb_512l1_32h_psqt_gpu_train.ipynb`](13_v14_16kb_512l1_32h_psqt_gpu_train.ipynb) | GPU | `AEGISNN6` (`16x768 -> 512x2`, `L1=32` + 8-bucket PSQT, 264.2M) | `aegis-v14.nnue` |
 | 14 | [`14_v14b_8kb_512l1_32h_psqt_50m_ab_gpu_train.ipynb`](14_v14b_8kb_512l1_32h_psqt_50m_ab_gpu_train.ipynb) | GPU | `AEGISNN6` (`8x768 -> 512x2`, `L1=32` + material-init PSQT, 50M A/B) | `aegis-v14b.nnue` |
+| 15 | [`15_v14c_8kb_512l1_32h_50m_ab_gpu_train.ipynb`](15_v14c_8kb_512l1_32h_50m_ab_gpu_train.ipynb) | GPU | `AEGISNN5` (`8x768 -> 512x2`, `L1=32`, no PSQT, 50M A/B) | `aegis-v14c.nnue` |
 
 ## Training Datasets
 
