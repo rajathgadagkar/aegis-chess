@@ -496,6 +496,7 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
     TTEntry tt_entry;
     Move tt_move{};
     bool tt_hit = tt_.probe(board.hash(), tt_entry);
+    bool tt_pv = is_pv || (tt_hit && tt_entry.pv);
     auto tt_score_blocked = [&](int sc) -> bool {
         if (tb_swindle_mode_) {
             bool is_our_tb_loss = ((ply & 1) == 0) ? (sc <= -(tb::SCORE_TB_WIN - 512)) : (sc >= (tb::SCORE_TB_WIN - 512));
@@ -555,7 +556,7 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
     if (list.empty()) {
         if (in_chk) return -SCORE_MATE + ply;
         TTFlag flag = (best_score >= beta) ? TT_LOWER : (best_score > orig_alpha ? TT_EXACT : TT_UPPER);
-        tt_.store(board.hash(), 0, best_score, flag, Move{}, ply, false, raw_unscaled);
+        tt_.store(board.hash(), 0, best_score, flag, Move{}, ply, tt_pv, raw_unscaled);
         return best_score;
     }
 
@@ -623,11 +624,11 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
 
         UndoState undo;
         board.make_move(m, undo);
-        tt_.prefetch(board.hash());
         if (need_chk && board.in_check(us)) {
             board.unmake_move(m, undo);
             continue;
         }
+        tt_.prefetch(board.hash());
         if (w.use_nnue) w.nnue_stack.push_move(us, moved_piece, undo.captured, m, ply);
         ++legal_moves;
 
@@ -655,7 +656,7 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
     }
 
     TTFlag flag = (best_score >= beta) ? TT_LOWER : (best_score > orig_alpha ? TT_EXACT : TT_UPPER);
-    tt_.store(board.hash(), 0, best_score, flag, best_move, ply, false, raw_unscaled);
+    tt_.store(board.hash(), 0, best_score, flag, best_move, ply, tt_pv, raw_unscaled);
     return best_score;
 }
 
@@ -764,7 +765,22 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         }
         if (!is_pv && !tt_blocked && tt_entry.depth >= depth) {
             if (tt_entry.flag == TT_EXACT) return tt_score;
-            if (tt_entry.flag == TT_LOWER && tt_score >= beta) return tt_score;
+            if (tt_entry.flag == TT_LOWER && tt_score >= beta) {
+                if (depth >= 4 && !tt_move.is_null() && !tt_move.is_capture() && !tt_move.is_promotion()) {
+                    Piece ttp = board.piece_on(tt_move.from());
+                    if (ttp != NO_PIECE && color_of(ttp) == board.side()) {
+                        int tt_b = std::min(8 * depth * depth + 64 * depth, 800);
+                        update_stat(w.piece_history[ttp][tt_move.to()], tt_b);
+                        if (ply >= 1 && w.prev_piece[ply - 1] != NO_PIECE && !w.prev_move[ply - 1].is_null()) {
+                            update_stat(w.conthist[w.prev_piece[ply - 1]][w.prev_move[ply - 1].to()][ttp][tt_move.to()], tt_b);
+                        }
+                        if (ply >= 2 && w.prev_piece[ply - 2] != NO_PIECE && !w.prev_move[ply - 2].is_null()) {
+                            update_stat(w.conthist[w.prev_piece[ply - 2]][w.prev_move[ply - 2].to()][ttp][tt_move.to()], tt_b / 2);
+                        }
+                    }
+                }
+                return tt_score;
+            }
             if (tt_entry.flag == TT_UPPER && tt_score <= alpha) return tt_score;
         }
     }
@@ -796,13 +812,24 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     }
     w.static_eval[ply] = static_ev;
 
-    // Hindsight reduction / extension based on parent LMR reduction and static eval swing
+    // Hindsight reduction / extension + eval-diff prior-move quiet history update
     if (!is_root && !in_chk && excluded.is_null() && ply >= 1 && w.static_eval[ply - 1] != -SCORE_INF) {
         int swing = static_ev + w.static_eval[ply - 1];
         if (w.prior_reduction[ply] >= 3 && swing < -70) {
             ++depth;
         } else if (w.prior_reduction[ply] >= 3 && swing > 160 && depth >= 2) {
             --depth;
+        }
+        if (!w.prev_move[ply - 1].is_null() && w.prev_piece[ply - 1] != NO_PIECE) {
+            Move pm = w.prev_move[ply - 1];
+            if (!pm.is_capture() && !pm.is_promotion()) {
+                int ev_bonus = std::clamp(-swing * 3, -600, 600);
+                Piece pp = w.prev_piece[ply - 1];
+                update_stat(w.piece_history[pp][pm.to()], ev_bonus);
+                if (ply >= 2 && w.prev_piece[ply - 2] != NO_PIECE && !w.prev_move[ply - 2].is_null()) {
+                    update_stat(w.conthist[w.prev_piece[ply - 2]][w.prev_move[ply - 2].to()][pp][pm.to()], ev_bonus / 2);
+                }
+            }
         }
     }
 
@@ -1066,7 +1093,15 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                         out_score = cs;
                         return true;
                     }
-                    if (cm.is_promotion() || board.see_ge(cm, 0)) {
+                    int cap_see_thresh = 0;
+                    if (cm.is_capture() && !cm.is_promotion()) {
+                        Piece mp = board.piece_on(cm.from());
+                        PieceType vic = cm.is_ep() ? PAWN : type_of(board.piece_on(cm.to()));
+                        if (mp != NO_PIECE && vic < PIECE_TYPE_NB) {
+                            cap_see_thresh = -w.cap_history[mp][cm.to()][vic] / 32;
+                        }
+                    }
+                    if (cm.is_promotion() || board.see_ge(cm, cap_see_thresh)) {
                         out_m = cm;
                         out_score = 1000000 + cs;
                         return true;
@@ -1296,7 +1331,6 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
         UndoState undo;
         board.make_move(m, undo);
-        tt_.prefetch(board.hash());
         if (need_chk && board.in_check(us)) {
             board.unmake_move(m, undo);
             continue;
@@ -1313,13 +1347,14 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                 board.unmake_move(m, undo);
                 continue;
             }
-            if (m.is_capture() && !m.is_promotion() && cap_victim < PIECE_TYPE_NB &&
-                lmr_d <= 4 && eval + Q_PIECE_VAL[cap_victim] + 180 + 120 * lmr_d <= alpha) {
+            if (m.is_capture() && !m.is_promotion() && cap_victim < PIECE_TYPE_NB && moved_piece != NO_PIECE &&
+                lmr_d <= 4 && eval + Q_PIECE_VAL[cap_victim] + 180 + 120 * lmr_d + w.cap_history[moved_piece][m.to()][cap_victim] / 32 <= alpha) {
                 board.unmake_move(m, undo);
                 continue;
             }
         }
 
+        tt_.prefetch(board.hash());
         if (w.use_nnue) w.nnue_stack.push_move(us, moved_piece, undo.captured, m, ply);
 
         w.prev_move[ply] = m;
@@ -1375,6 +1410,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                     if (gives_check) r -= LMR_SCALE;
                     if (tt_pv) r -= LMR_SCALE;
                     if (cut_node) r += LMR_SCALE;
+                    if (!improving) r += LMR_SCALE / 2;
                     if (stage == STAGE_BAD_CAPS) r += LMR_SCALE;
                     r -= std::clamp((cap_h * LMR_SCALE) / params::LMRHistDiv, -LMR_SCALE, LMR_SCALE);
                     reduction = std::clamp(r / LMR_SCALE, 0, new_depth - 1);
