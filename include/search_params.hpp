@@ -9,27 +9,27 @@ namespace chess {
 // Central list of tunable search parameters.
 // Format: X(name, default_val, min_val, max_val, step)
 #define AEGIS_SEARCH_PARAMS(X)                \
-    X(RFPImprovingMult,     54,   25,  140,   8) \
-    X(RFPNonImprovingMult,  73,   35,  170,  10) \
-    X(RFPTtPvBonus,         20,    0,   80,   6) \
-    X(RazorMargin,         289,  120,  600,  25) \
-    X(NMPEvalDiv,          184,   80,  400,  20) \
-    X(ProbCutMargin,       181,   80,  400,  20) \
-    X(ProbCutNonImp,        50,    0,  150,  12) \
-    X(FPMargin,            139,   40,  260,  15) \
+    X(RFPImprovingMult,     65,   25,  140,   8) \
+    X(RFPNonImprovingMult,  96,   35,  170,  10) \
+    X(RFPTtPvBonus,         18,    0,   80,   6) \
+    X(RazorMargin,         279,  120,  600,  25) \
+    X(NMPEvalDiv,          191,   80,  400,  20) \
+    X(ProbCutMargin,       179,   80,  400,  20) \
+    X(ProbCutNonImp,        56,    0,  150,  12) \
+    X(FPMargin,            130,   40,  260,  15) \
     X(LMPBase,               5,    1,    8,   1) \
-    X(HistPruneMult,      3715, 1000, 9000, 400) \
-    X(CapHistPruneMult,   3576, 1000, 9000, 400) \
-    X(SEEQuietMult,         46,   15,  120,   8) \
-    X(SEECapMult,           73,   25,  180,  12) \
-    X(SEDoubleMargin,       27,    5,   80,   6) \
-    X(LMRBase,              76,   20,  160,  10) \
-    X(LMRDiv,              224,  120,  400,  18) \
-    X(LMRNonImproving,     843,  128, 1536,  96) \
-    X(LMRTtCapture,        731,  128, 1536,  96) \
-    X(LMRHistDiv,         7956, 3000,16384, 600) \
-    X(LMRDeeperMargin,      57,   15,  160,  10) \
-    X(AspDelta,             15,    8,   60,   4)
+    X(HistPruneMult,      3802, 1000, 9000, 400) \
+    X(CapHistPruneMult,   3414, 1000, 9000, 400) \
+    X(SEEQuietMult,         51,   15,  120,   8) \
+    X(SEECapMult,           84,   25,  180,  12) \
+    X(SEDoubleMargin,       25,    5,   80,   6) \
+    X(LMRBase,              79,   20,  160,  10) \
+    X(LMRDiv,              220,  120,  400,  18) \
+    X(LMRNonImproving,     820,  128, 1536,  96) \
+    X(LMRTtCapture,        707,  128, 1536,  96) \
+    X(LMRHistDiv,         8161, 3000,16384, 600) \
+    X(LMRDeeperMargin,      59,   15,  160,  10) \
+    X(AspDelta,             13,    8,   60,   4)
 
 namespace params {
 
