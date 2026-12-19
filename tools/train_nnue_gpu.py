@@ -558,8 +558,15 @@ def train_gpu(args):
             if self.has_psqt:
                 self.psqt_shared = nn.EmbeddingBag(BASE_IN_SZ + 1, OUT_BUCKETS, mode="sum", padding_idx=BASE_IN_SZ)
                 self.psqt_res = nn.EmbeddingBag(num_kb * BASE_IN_SZ + 1, OUT_BUCKETS, mode="sum", padding_idx=num_kb * BASE_IN_SZ)
-                nn.init.normal_(self.psqt_shared.weight[:BASE_IN_SZ], 0.0, 0.02)
-                nn.init.zeros_(self.psqt_shared.weight[BASE_IN_SZ:])
+                # Seed psqt_shared with standard piece values (P, N, B, R, Q, K) scaled by 1/SCALE
+                # (+val for own pieces 0..383, -val for opp pieces 384..767) so PSQT offloads material.
+                with torch.no_grad():
+                    self.psqt_shared.weight.zero_()
+                    piece_vals_cp = (100.0, 320.0, 330.0, 500.0, 900.0, 0.0)
+                    for pt, cp in enumerate(piece_vals_cp):
+                        v = cp / SCALE
+                        self.psqt_shared.weight[pt * 64:(pt + 1) * 64].fill_(v)
+                        self.psqt_shared.weight[384 + pt * 64:384 + (pt + 1) * 64].fill_(-v)
                 nn.init.zeros_(self.psqt_res.weight)
 
         def forward(self, us_base, us_kb_feat, th_base, th_kb_feat, buckets):
@@ -599,12 +606,15 @@ def train_gpu(args):
     else:
         main_params += [model.out_w]
     if has_psqt:
-        main_params.append(model.psqt_shared.weight)
         res_params.append(model.psqt_res.weight)
-    optimizer = torch.optim.AdamW([
+    param_groups = [
         {"params": main_params, "lr": args.lr, "weight_decay": 1e-4},
         {"params": res_params, "lr": args.lr * 0.5, "weight_decay": 1e-3},
-    ])
+    ]
+    if has_psqt:
+        # Zero weight decay on psqt_shared so AdamW does not shrink material values toward 0.
+        param_groups.append({"params": [model.psqt_shared.weight], "lr": args.lr, "weight_decay": 0.0})
+    optimizer = torch.optim.AdamW(param_groups)
 
     start_epoch = 1
     best_val = float("inf")
@@ -759,6 +769,8 @@ def train_gpu(args):
                 cur_lr = lr_at_step(global_step, total_steps, warmup_steps)
                 optimizer.param_groups[0]["lr"] = cur_lr
                 optimizer.param_groups[1]["lr"] = cur_lr * 0.5
+                if len(optimizer.param_groups) > 2:
+                    optimizer.param_groups[2]["lr"] = cur_lr
                 global_step += 1
 
                 optimizer.zero_grad(set_to_none=True)
