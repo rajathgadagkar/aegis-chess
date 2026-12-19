@@ -4,11 +4,11 @@
 
 ### A strong, from-scratch C++17 chess engine &amp; in-browser Play/Analysis Studio
 
-`v5.0.0` &middot; `~3390 Elo` &middot; `Pure C++17` &middot; `GPLv3`
+`v5.1.0` &middot; `~3400 Elo` &middot; `Pure C++17` &middot; `GPLv3`
 
 <br>
 
-**[▶ Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** &nbsp;&middot;&nbsp; **[Overview](#what-is-aegischess)** &nbsp;&middot;&nbsp; **[Highlights](#highlights-v500)** &nbsp;&middot;&nbsp; **[Quick Start](#quick-start)** &nbsp;&middot;&nbsp; **[Architecture](#engine-architecture)** &nbsp;&middot;&nbsp; **[UCI Options](#uci-options)** &nbsp;&middot;&nbsp; **[Progression](#development-progression)**
+**[▶ Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** &nbsp;&middot;&nbsp; **[Overview](#what-is-aegischess)** &nbsp;&middot;&nbsp; **[Highlights](#highlights-v510)** &nbsp;&middot;&nbsp; **[Quick Start](#quick-start)** &nbsp;&middot;&nbsp; **[Architecture](#engine-architecture)** &nbsp;&middot;&nbsp; **[UCI Options](#uci-options)** &nbsp;&middot;&nbsp; **[Progression](#development-progression)**
 
 </div>
 
@@ -16,7 +16,7 @@
 
 ## What is AegisChess?
 
-**AegisChess** is an independent, open-source chess engine written completely from scratch in modern **C++17** &mdash; with zero external libraries or third-party engine code. Playing at **~3390 Elo** (well above human Grandmaster strength), it is designed to be fast, self-contained, and easy for anyone to try, study, or build on.
+**AegisChess** is an independent, open-source chess engine written completely from scratch in modern **C++17** &mdash; with zero external libraries or third-party engine code. Playing at **~3400 Elo** (well above human Grandmaster strength), it is designed to be fast, self-contained, and easy for anyone to try, study, or build on.
 
 Whether you are new to chess engines or an experienced developer, there are two easy ways to use it:
 
@@ -31,19 +31,19 @@ Every modern chess engine has two halves &mdash; **Search** (looking ahead) and 
 2. **Custom neural network evaluation (NNUE):** Rather than relying only on hand-written chess rules, AegisChess evaluates positions with a wide, SIMD-accelerated neural network (`aegis-v12.nnue`, `6.37 MB`) trained on **264.2M positions** using its own built-in C++17 &amp; PyTorch GPU training pipeline &mdash; with an automatic handcrafted fallback if no network file is present.
 3. **Opening books &amp; perfect endgames:** Out of the box, it supports standard **Polyglot `.bin`** opening books (including the 11.1M-entry Cerebellum book with zero RAM overhead) and full **3&ndash;7-piece Syzygy endgame tablebases** for mathematically perfect endgame play.
 
-Every new idea &mdash; from search tweaks to neural network generations &mdash; is tested head-to-head in hundreds of games against the previous version before merging, and backed by an automated suite of **91 unit, move-generation, tactical, and search tests** across Linux, macOS, and Windows.
+Every new idea &mdash; from search tweaks to neural network generations &mdash; is tested head-to-head in hundreds of games against the previous version before merging, and backed by an automated suite of **98 unit, move-generation, tactical, and search tests** across Linux, macOS, and Windows.
 
 > [!TIP]
 > **New here?** Click **[Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** to play or analyze a game instantly in your browser, or jump to **[Quick Start](#quick-start)** to build the native binary in one command.
 
 ---
 
-## Highlights (`v5.0.0`)
+## Highlights (`v5.1.0`)
 
 | Area | Specification &amp; Verified Metrics |
 | :--- | :--- |
-| **Calibrated Strength** | **~3350&ndash;3390 Elo** (**+38.4 ± 31.2 Elo** over `v4.19.0` at `150ms/move` [`200g`, `99.2%` LOS] and **+20.9 ± 27.5 Elo** at `50ms/move` [`300g`, `93.2%` LOS]; `v4.19.0` directly calibrated vs **Stockfish 19** at `~3300–3350 Elo`) |
-| **Throughput** | **`2.8&ndash;3.4M nps`** single-threaded (`-15.9%` bench nodes vs `v4.19.0`) and **`11M+ nps`** on 4 cores on Apple Silicon with ARM NEON, x86 AVX2, and WASM SIMD128 inference, lockless XOR-verified atomic TT, and deferred NNUE accumulator updates |
+| **Calibrated Strength** | **~3400 Elo** (**+20.3 ± 33.4 Elo** over `v5.0.0` at `100ms/move` [`120g`, `88.4%` LOS]; directly calibrated vs **Stockfish 19**: **60.0%** [`+70.4 ± 75.3 Elo`, `3260 ± 75` SF-Elo] vs `UCI_Elo=3190` and **20.0%** [`+2 =20 -38`, `-240.8 ± 75.1 Elo`] vs **full-strength SF19**) |
+| **Throughput** | **`2.8&ndash;3.4M nps`** single-threaded (`3,168,770` bench nodes, **`-24.4%`** vs `v5.0.0`) and **`11M+ nps`** on 4 cores on Apple Silicon with ARM NEON, x86 AVX2, and WASM SIMD128 inference, lockless XOR-verified atomic TT, and deferred NNUE accumulator updates |
 | **Evaluation** | **Wide 2-Layer Pairwise NNUE Gen 12** (`AEGISNN5`, `(8x768 -> 512)x2 -> 16 -> 8`, `6.37 MB`, WSD + 4-epoch SWA trained on **`264.2M` positions**, Finny tables with network-generation invalidation, backward-compatible `AEGISNN4`&ndash;`AEGISNN1` loader) with automatic Texel-tuned tapered HCE fallback |
 | **Search &amp; Endgames** | Cache-line-aligned Lazy SMP (`SKIP_SIZE`/`SKIP_PHASE` diversification + MultiPV-safe weighted thread voting), lockless XOR-verified 64-bit atomic 6-way TT, TT-first deferred movegen, dedicated check-evasion generator, 7th-rank pawn push &amp; negative-LMR extensions, exact ply-100 checkmate-over-rule-50 &amp; built-in KPK promotion/KBNvK mop-up endgame conversion, passed-pawn-span OCB &amp; late 50-move endgame dampening, complexity-aware LMR, Singular Extensions / Multi-Cut, ProbCut, 6-ply continuation history, 7-table gravity correction history, and continuous NodeTM + eval-drop time management |
 | **Books &amp; Tablebases** | **Zero-RAM on-disk Polyglot `.bin`** (`books/Cerebellum3Merge.bin`, `170 MB`, `11,123,374` entries via `make cerebellum`; falls back to bundled `books/aegis-book.bin` with `21,315` positions and `1,653`-pos built-in repertoire, `BookDepth=40`) + **full 3..7-piece Syzygy WDL/DTZ** memory-mapped probing with **TB Swindle** &amp; **TB Fighting Draw** modes, `go ... searchmoves`, and exact retrograde KPK bitbase |
@@ -176,9 +176,9 @@ make tuner
 
 ---
 
-## Web Playground &amp; Analysis Studio (`v5.0.0`)
+## Web Playground &amp; Analysis Studio (`v5.1.0`)
 
-The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[rajathgadagkar.github.io/aegis-chess](https://rajathgadagkar.github.io/aegis-chess/)**, powered directly by the real C++17 **AegisChess `v5.0.0` + `aegis-v12.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128` with native WASM SIMD128 NNUE kernels, with automatic JS fallback):
+The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[rajathgadagkar.github.io/aegis-chess](https://rajathgadagkar.github.io/aegis-chess/)**, powered directly by the real C++17 **AegisChess `v5.1.0` + `aegis-v12.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128` with native WASM SIMD128 NNUE kernels, with automatic JS fallback):
 
 | Feature | Details |
 | :--- | :--- |
@@ -193,11 +193,12 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[ra
 
 Every major search and evaluation milestone is tracked against its immediate predecessor via fixed-position benchmarks and head-to-head matches:
 
-### `v5.0.0` &amp; `v4.0.0` &ndash; `v4.19.0` (Wide 512-L1 NNUE Gen 12, 7-Piece Syzygy, Polyglot/Cerebellum, Hardware Scaling &amp; Search)
+### `v5.0.0` &ndash; `v5.1.0` &amp; `v4.0.0` &ndash; `v4.19.0` (Wide 512-L1 NNUE Gen 12, Search &amp; SPSA Scaling, 7-Piece Syzygy, Polyglot/Cerebellum)
 
 | Version | Key Additions | Bench | Measured Gain |
 | :--- | :--- | :---: | :---: |
-| **`v5.0.0`** | **Wide 512-L1 Pairwise NNUE Gen 12 (`networks/aegis-v12.nnue`, `AEGISNN5`, `6.37 MB`, `264.2M` positions) + Endgame Conversion Fixes**: `(8x768 -> 512)x2 -> 16 -> 8` WSD+SWA net trained on full Lichess `depth>=16` + SF19 + self-play shards; fixed built-in KPK 7th-rank promotion, ply-100 checkmate-over-rule-50 priority, cursed-win TB tiebreaker underflow, instant root TB mate UCI output, and KBNvK corner mop-up (`91/91` tests) | `4,190,277` (40p d12, `-15.9%` nodes) | **+38.4 ± 31.2 Elo** (`200g` `150ms`, `99.2%` LOS) &middot; **+20.9 ± 27.5 Elo** (`300g` `50ms`, `93.2%` LOS) |
+| **`v5.1.0`** | **Search, Move Ordering &amp; Dual-Pass SPSA Retune for 512-L1 NNUE**: Capture-history-adjusted SEE in `STAGE_GOOD_CAPS`, `quiescence()` `tt_pv` preservation, post-legality TT prefetch, eval-diff prior-move quiet history, TT fail-high quiet history bonus, capture-history-adjusted main-loop FP, `!improving` capture LMR, and two local fixed-node SPSA retuning passes (2,400g @ 20k nodes + 1,920g @ 30k nodes) across all 21 search parameters (`98/98` tests) | `3,168,770` (40p d12, `-24.4%` nodes) | **+20.3 ± 33.4 Elo** vs `v5.0.0` (`120g` `100ms`, `88.4%` LOS) &middot; **60.0%** vs SF19 `3190` &middot; **20.0%** (`-241 Elo`) vs **full SF19** |
+| `v5.0.0` | **Wide 512-L1 Pairwise NNUE Gen 12 (`networks/aegis-v12.nnue`, `AEGISNN5`, `6.37 MB`, `264.2M` positions) + Endgame Conversion Fixes**: `(8x768 -> 512)x2 -> 16 -> 8` WSD+SWA net trained on full Lichess `depth>=16` + SF19 + self-play shards; fixed built-in KPK 7th-rank promotion, ply-100 checkmate-over-rule-50 priority, cursed-win TB tiebreaker underflow, instant root TB mate UCI output, and KBNvK corner mop-up (`91/91` tests) | `4,190,277` (40p d12, `-15.9%` nodes) | **+38.4 ± 31.2 Elo** (`200g` `150ms`, `99.2%` LOS) &middot; **+20.9 ± 27.5 Elo** (`300g` `50ms`, `93.2%` LOS) |
 | `v4.19.0` | **Concurrency, Endgame &amp; Stability Hardening + Web Studio Polish**: Lockless XOR-tag TT torn-read fix, `SCORE_TB_WIN` TT ply normalization &amp; same-key move backfill, Finny table generation invalidation on `EvalFile` reload, MultiPV Lazy SMP helper-voting guard, safe UCI integer parsing, passed-pawn-span OCB &amp; late 50-move endgame dampening, and zero-jump Web Studio UI (`87/87` tests, ASan/UBSan clean) | `4,983,011` (40p d12, `11.9M+ nps` 4T) | **+5.2 ± 28.3 Elo** (`200g` endgame) &middot; **~3300&ndash;3350 Elo** (`840g` SF19 calibration) |
 | `v4.18.0` | **Lockless Split-Key TT, Cross-Platform SIMD, Lazy SMP Scaling &amp; Search Strength**: 64-byte split-key atomic TT, deferred NNUE pushes, WASM SIMD128 + unrolled AVX2 kernels, cache-line-aligned `Worker` &amp; `SKIP_SIZE`/`SKIP_PHASE` Lazy SMP, NMP static-eval guard, 7th-rank pawn extension, `abs_corr`/negative-LMR/PV bad-capture LMR, and fail-low prior-move history bonus (`83/83` tests) | `4,983,011` (40p d12, `3.77M nps` 1T / `12.98M nps` 4T) | **+27.9 ± 20.1 Elo** (`400g` `OwnBook=false`: `+86 =260 -54`, `54.0%`, `99.68%` LOS) &middot; **~3350 Elo** vs SF19 |
 | `v4.17.0` | **Quiet History Pointer Hoisting &amp; Search Pruning Refinements**: Loop-invariant `QuietHistCtx` hoisting in `STAGE_GEN_QUIETS` and `quiescence()`, NMP `!improving` bonus (`d>=4`), history-adjusted Futility Pruning (`move_hist / 64`), and LMR on losing/low-history checks (`83/83` tests) | `3,961,169` (40p d12, `3.43M nps`, `-9.6%` nodes) | **+7.8 ± 18.6 Elo** (`400g` `4+0.04` `OwnBook=false`: `+100 =209 -91`, `51.1%`, `79.6%` LOS) |
@@ -270,7 +271,8 @@ Every major search and evaluation milestone is tracked against its immediate pre
 - [x] `v4.0.0`&ndash;`v4.19.0`: Gen 7&ndash;11 NNUE (`AEGISNN5` 2-Layer Pairwise, `networks/aegis-v11.nnue`, `3.0 MB`, `137.8M` positions), Material-Phase Scaling, Multi-PV, Web Studio Full-Game Review &amp; Zero-Jump UI Polish, **full 3..7-piece Syzygy WDL/DTZ** + **TB Swindle &amp; Fighting Draw Modes**, lockless XOR-verified 64-bit atomic TT + non-blocking UCI, cache-line-aligned Lazy SMP (`SKIP_SIZE`/`SKIP_PHASE`), WASM SIMD128 + AVX2/NEON kernels, SPSA-tuned search, Gravity CorrHist, **Zero-RAM On-Disk Polyglot Engine + Cerebellum (`11.1M` entries)**, Prior-Depth IIR + Deeper SE, 7th-rank pawn &amp; negative-LMR extensions, passed-pawn-span OCB &amp; late 50-move endgame dampening (`~3300–3350` Elo calibrated vs Stockfish 19)
 - [x] Full Polyglot Zobrist book compatibility
 - [x] `v5.0.0`: Wide 2-layer Pairwise NNUE Gen 12 (`(8x768 -> 512)x2 -> 16 -> 8`, `networks/aegis-v12.nnue`, `6.37 MB`, `264.2M` positions) + verified endgame conversion fixes (`+38.4 ± 31.2 Elo` at `150ms/move`, `99.2%` LOS)
-- [ ] `16` king buckets / deeper search refinements (threat-aware NNUE/search, L2/L3 scaling, SPSA retune for 512-L1) toward `3500+` Elo
+- [x] `v5.1.0`: Search, move-ordering &amp; dual-pass fixed-node SPSA retune for 512-L1 NNUE (`+20.3 ± 33.4 Elo` vs `v5.0.0` at `100ms/move`, `-24.4%` bench nodes, `20.0%` / `-241 Elo` vs full-strength Stockfish 19)
+- [ ] `16` king buckets / deeper search refinements (threat-aware NNUE/search, L2/L3 scaling) toward `3500+` Elo
 
 ---
 

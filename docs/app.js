@@ -326,7 +326,7 @@
 
   let worker = null;
   function spawnWorker() {
-    const w = new Worker("./engine-worker.js?v=5.0.0");
+    const w = new Worker("./engine-worker.js?v=5.1.0");
     w.onmessage = handleWorkerMessage;
     return w;
   }
@@ -1499,7 +1499,7 @@
           engineBadge.title = `AegisChess v${msg.version} C++17 WebAssembly`;
           engineBadge.classList.add("badge-ready");
         } else {
-          engineBadge.textContent = "v5.0.0 Studio (JS)";
+          engineBadge.textContent = "v5.1.0 Studio (JS)";
           engineBadge.title = "JavaScript fallback engine";
           engineBadge.classList.remove("badge-ready");
         }
