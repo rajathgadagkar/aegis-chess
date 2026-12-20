@@ -27,6 +27,7 @@ To isolate the `L1: 16 -> 32` upgrade against `aegis-v12.nnue` at identical NPS 
 | 13 | [`13_v14_16kb_512l1_32h_psqt_gpu_train.ipynb`](13_v14_16kb_512l1_32h_psqt_gpu_train.ipynb) | GPU | `AEGISNN6` (`16x768 -> 512x2`, `L1=32` + 8-bucket PSQT, 264.2M) | `aegis-v14.nnue` |
 | 14 | [`14_v14b_8kb_512l1_32h_psqt_50m_ab_gpu_train.ipynb`](14_v14b_8kb_512l1_32h_psqt_50m_ab_gpu_train.ipynb) | GPU | `AEGISNN6` (`8x768 -> 512x2`, `L1=32` + material-init PSQT, 50M A/B) | `aegis-v14b.nnue` |
 | 15 | [`15_v14c_8kb_512l1_32h_50m_ab_gpu_train.ipynb`](15_v14c_8kb_512l1_32h_50m_ab_gpu_train.ipynb) | GPU | `AEGISNN5` (`8x768 -> 512x2`, `L1=32`, no PSQT, 50M A/B) | `aegis-v14c.nnue` |
+| 16 | [`16_v15_bullet_s2_cpu_stream.ipynb`](16_v15_bullet_s2_cpu_stream.ipynb) | CPU | `linrock/bullet-training-data` S2 streamer (1B pos, 32B/rec, CP+WDL) | `s2_bullet_partXX.data` |
 
 ## Training Datasets
 
