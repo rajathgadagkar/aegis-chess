@@ -1491,7 +1491,9 @@
     if (msg.type === "ready") {
       if (engineBadge) {
         if (msg.backend === "wasm" && msg.nnue) {
-          engineBadge.textContent = `v${msg.version} WASM · NNUE v11`;
+          const netMatch = (msg.network || "").match(/aegis-(v[\w.-]+)\.nnue/i);
+          const netLabel = netMatch ? `NNUE ${netMatch[1]}` : "NNUE";
+          engineBadge.textContent = `v${msg.version} WASM · ${netLabel}`;
           engineBadge.title = `AegisChess v${msg.version} C++17 WebAssembly + ${msg.network}`;
           engineBadge.classList.add("badge-ready");
         } else if (msg.backend === "wasm") {
