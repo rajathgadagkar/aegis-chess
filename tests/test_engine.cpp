@@ -1459,7 +1459,7 @@ void test_smp_and_uci() {
             uci.handle_command("uci");
             std::cout.rdbuf(old);
         }
-        check(cap_uci.str().find("option name Ponder type check default true") != std::string::npos,
+        check(cap_uci.str().find("option name Ponder type check default false") != std::string::npos,
               "UCI: advertises Ponder check option");
 
         // 3b. Normal search emits bestmove <m> ponder <p>

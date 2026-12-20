@@ -18,7 +18,7 @@ public:
     void handle_command(const std::string& line);
 
     static constexpr const char* ENGINE_NAME = "AegisChess";
-    static constexpr const char* ENGINE_VERSION = "5.1.0";
+    static constexpr const char* ENGINE_VERSION = "5.1.1";
     static constexpr const char* ENGINE_AUTHOR = "Rajath Gadagkar";
 
 private:
@@ -28,7 +28,7 @@ private:
     bool own_book_ = true;
     bool book_best_move_ = false;
     int book_depth_ = 40;
-    bool ponder_ = true;
+    bool ponder_ = false;
 #if !defined(__EMSCRIPTEN__)
     std::thread search_thread_;
 #endif
