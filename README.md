@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/aegischess-logo.webp" alt="AegisChess chrome king emblem" width="220" />
+
 # ♟️ AegisChess
 
 ### A strong, from-scratch C++17 chess engine &amp; in-browser Play/Analysis Studio
