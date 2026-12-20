@@ -28,6 +28,7 @@ private:
     bool own_book_ = true;
     bool book_best_move_ = false;
     int book_depth_ = 40;
+    bool ponder_ = true;
 #if !defined(__EMSCRIPTEN__)
     std::thread search_thread_;
 #endif

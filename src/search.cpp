@@ -214,13 +214,74 @@ uint64_t Searcher::total_tb_hits() const {
     return sum;
 }
 
+namespace {
+int64_t steady_now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+} // namespace
+
+void Searcher::arm_search(bool ponder) {
+    stop_.store(false, std::memory_order_relaxed);
+    start_time_ms_.store(steady_now_ms(), std::memory_order_release);
+    pondering_.store(ponder, std::memory_order_release);
+    search_armed_.store(true, std::memory_order_release);
+}
+
+void Searcher::ponderhit() {
+    start_time_ms_.store(steady_now_ms(), std::memory_order_release);
+#if !defined(__EMSCRIPTEN__)
+    {
+        std::lock_guard<std::mutex> lock(ponder_mtx_);
+        pondering_.store(false, std::memory_order_release);
+    }
+    ponder_cv_.notify_all();
+#else
+    pondering_.store(false, std::memory_order_release);
+#endif
+}
+
+void Searcher::stop() {
+    stop_.store(true, std::memory_order_relaxed);
+#if !defined(__EMSCRIPTEN__)
+    {
+        std::lock_guard<std::mutex> lock(ponder_mtx_);
+        pondering_.store(false, std::memory_order_release);
+    }
+    ponder_cv_.notify_all();
+#else
+    pondering_.store(false, std::memory_order_release);
+#endif
+}
+
+Move Searcher::probe_ponder_move(Board& board, Move best_move) const {
+    if (best_move.is_null()) return Move{};
+    UndoState undo;
+    board.make_move(best_move, undo);
+    Move ponder_mv{};
+    TTEntry entry;
+    if (tt_.probe(board.hash(), entry) && !entry.best_move.is_null()) {
+        MoveList legal;
+        generate_legal(board, legal, false);
+        for (int i = 0; i < legal.size(); ++i) {
+            if (legal[i] == entry.best_move) {
+                ponder_mv = entry.best_move;
+                break;
+            }
+        }
+    }
+    board.unmake_move(best_move, undo);
+    return ponder_mv;
+}
+
 int64_t Searcher::elapsed_ms() const {
-    auto now = std::chrono::steady_clock::now();
-    return std::chrono::duration_cast<std::chrono::milliseconds>(now - start_time_).count();
+    return std::max<int64_t>(0, steady_now_ms() - start_time_ms_.load(std::memory_order_acquire));
 }
 
 void Searcher::check_time(Worker& w) {
     if (w.id != 0) return;
+    if (pondering_.load(std::memory_order_relaxed)) return;
     if (max_nodes_ > 0 && total_nodes() >= max_nodes_) {
         stop_.store(true, std::memory_order_relaxed);
         return;
@@ -1822,7 +1883,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
             best_stability = 0;
         }
 
-        if (is_main) {
+        if (is_main && !pondering_.load(std::memory_order_relaxed)) {
             if (time_managed_) {
                 if (root_legal.size() == 1 && !fixed_movetime_ && depth >= 4) {
                     break;
@@ -1849,6 +1910,15 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
         }
     }
 
+#if !defined(__EMSCRIPTEN__)
+    if (is_main && pondering_.load(std::memory_order_acquire) && !stop_.load(std::memory_order_relaxed)) {
+        std::unique_lock<std::mutex> lock(ponder_mtx_);
+        ponder_cv_.wait(lock, [&]() {
+            return !pondering_.load(std::memory_order_acquire) || stop_.load(std::memory_order_relaxed);
+        });
+    }
+#endif
+
     w.nodes.store(w.local_nodes, std::memory_order_relaxed);
     w.tb_hits.store(w.local_tb_hits, std::memory_order_relaxed);
     return result;
@@ -1858,9 +1928,10 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
     tt_.new_search();
     if (!search_armed_.exchange(false, std::memory_order_acq_rel)) {
         stop_.store(false, std::memory_order_relaxed);
+        start_time_ms_.store(steady_now_ms(), std::memory_order_release);
+        pondering_.store(limits.ponder, std::memory_order_release);
     }
     max_nodes_ = limits.max_nodes;
-    start_time_ = std::chrono::steady_clock::now();
     tb_root_filter_.clear();
     tb_swindle_mode_ = false;
     tb_fighting_draw_mode_ = false;
@@ -1891,7 +1962,7 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
                     tb_fighting_draw_mode_ = true;
                 }
                 bool instant_tb = has_dtz && (ranked[0].dtz >= 0 || optimal.size() == 1);
-                if (!use_fighting_draw && limits.searchmoves.empty() && !limits.infinite && multipv_ == 1 && instant_tb) {
+                if (!use_fighting_draw && limits.searchmoves.empty() && !limits.infinite && !limits.ponder && multipv_ == 1 && instant_tb) {
                     SearchResult tb_res;
                     tb_res.best_move = ranked[0].move;
                     tb_res.score = ranked[0].score;

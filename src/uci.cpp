@@ -146,6 +146,8 @@ void UCIEngine::handle_go(const std::string& args) {
             iss >> limits.max_nodes;
         } else if (token == "infinite") {
             limits.infinite = true;
+        } else if (token == "ponder") {
+            limits.ponder = true;
         } else if (token == "searchmoves") {
             MoveList legal;
             generate_legal(board_, legal, false);
@@ -161,8 +163,8 @@ void UCIEngine::handle_go(const std::string& args) {
         }
     }
 
-    if (own_book_ && !depth_specified && limits.max_nodes == 0 && !limits.infinite && limits.searchmoves.empty() &&
-        board_.fullmove_number() <= book_depth_) {
+    if (own_book_ && !depth_specified && limits.max_nodes == 0 && !limits.infinite && !limits.ponder &&
+        limits.searchmoves.empty() && board_.fullmove_number() <= book_depth_) {
         Move bm = book_.probe(board_, book_best_move_);
         if (!bm.is_null()) {
             std::cout << "info string book move\n"
@@ -172,21 +174,36 @@ void UCIEngine::handle_go(const std::string& args) {
     }
 
     if (!depth_specified && limits.movetime_ms == 0 && limits.wtime_ms == 0 &&
-        limits.btime_ms == 0 && limits.max_nodes == 0 && !limits.infinite) {
+        limits.btime_ms == 0 && limits.max_nodes == 0 && !limits.infinite && !limits.ponder) {
         limits.max_depth = 6;
     }
 
+    auto format_bestmove = [&](Board& b, const SearchResult& res) -> std::string {
+        std::string out = "bestmove " + res.best_move.to_uci();
+        Move pm{};
+        if (res.pv.size() >= 2 && !res.pv[1].is_null()) {
+            pm = res.pv[1];
+        } else if (!res.best_move.is_null()) {
+            pm = searcher_.probe_ponder_move(b, res.best_move);
+        }
+        if (!pm.is_null()) {
+            out += " ponder " + pm.to_uci();
+        }
+        return out;
+    };
+
 #if !defined(__EMSCRIPTEN__)
-    searcher_.arm_search();
+    searcher_.arm_search(limits.ponder);
     Board search_board = board_;
-    search_thread_ = std::thread([this, search_board, limits]() mutable {
+    search_thread_ = std::thread([this, search_board, limits, format_bestmove]() mutable {
         SearchResult res = searcher_.search(search_board, limits);
+        std::string line = format_bestmove(search_board, res);
         std::lock_guard<std::mutex> io_lock(uci_io_mutex());
-        std::cout << "bestmove " << res.best_move.to_uci() << std::endl;
+        std::cout << line << std::endl;
     });
 #else
     SearchResult res = searcher_.search(board_, limits);
-    std::cout << "bestmove " << res.best_move.to_uci() << std::endl;
+    std::cout << format_bestmove(board_, res) << std::endl;
 #endif
 }
 
@@ -264,6 +281,8 @@ void UCIEngine::handle_setoption(const std::string& args) {
         searcher_.clear_tt();
     } else if ((name == "Move Overhead" || name == "MoveOverhead") && parse_int_safe(value, parsed)) {
         searcher_.set_move_overhead(std::clamp(parsed, 0, 5000));
+    } else if (name == "Ponder" && !value.empty()) {
+        ponder_ = (value == "true" || value == "True" || value == "1");
 #ifdef AEGIS_TUNE
     } else if (parse_int_safe(value, parsed) && params::set_tunable(name, parsed)) {
         if (name == "LMRBase" || name == "LMRDiv") {
@@ -364,7 +383,8 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name SyzygyProbeDepth type spin default 1 min 1 max 64\n"
                   << "option name SyzygyProbeLimit type spin default 7 min 0 max 7\n"
                   << "option name FiftyMoveRule type check default true\n"
-                  << "option name Move Overhead type spin default 25 min 0 max 5000\n";
+                  << "option name Move Overhead type spin default 25 min 0 max 5000\n"
+                  << "option name Ponder type check default true\n";
 #ifdef AEGIS_TUNE
         for (const auto& p : params::all_tunables()) {
             std::cout << "option name " << p.name << " type spin default " << p.default_val
@@ -384,6 +404,8 @@ void UCIEngine::handle_command(const std::string& line) {
         handle_position(rest);
     } else if (cmd == "go") {
         handle_go(rest);
+    } else if (cmd == "ponderhit") {
+        searcher_.ponderhit();
     } else if (cmd == "setoption") {
         stop_and_join();
         handle_setoption(rest);

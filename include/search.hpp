@@ -37,6 +37,7 @@ struct SearchLimits {
     int movestogo = 0;
     uint64_t max_nodes = 0;
     bool infinite = false;
+    bool ponder = false;
     bool silent = false;
     std::vector<Move> searchmoves;
 };
@@ -76,11 +77,10 @@ public:
     bool fifty_move_rule() const { return fifty_move_rule_; }
     void set_move_overhead(int64_t ms) { move_overhead_ms_ = (ms < 0 ? 0 : (ms > 5000 ? 5000 : ms)); }
     int64_t move_overhead() const { return move_overhead_ms_; }
-    void arm_search() {
-        stop_.store(false, std::memory_order_relaxed);
-        search_armed_.store(true, std::memory_order_release);
-    }
-    void stop() { stop_.store(true, std::memory_order_relaxed); }
+    void arm_search(bool ponder = false);
+    void ponderhit();
+    void stop();
+    Move probe_ponder_move(Board& board, Move best_move) const;
 
     SearchResult search(Board& board, const SearchLimits& limits);
 
@@ -143,6 +143,7 @@ private:
     TranspositionTable tt_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> search_armed_{false};
+    std::atomic<bool> pondering_{false};
     int num_threads_ = 1;
     int multipv_ = 1;
     int tb_probe_depth_ = 1;
@@ -161,6 +162,8 @@ private:
     std::mutex pool_mtx_;
     std::condition_variable pool_cv_;
     std::condition_variable pool_done_cv_;
+    std::mutex ponder_mtx_;
+    std::condition_variable ponder_cv_;
     uint64_t search_gen_ = 0;
     int active_helpers_ = 0;
     bool pool_exit_ = false;
@@ -170,7 +173,7 @@ private:
 #endif
 
     uint64_t max_nodes_ = 0;
-    std::chrono::steady_clock::time_point start_time_;
+    std::atomic<int64_t> start_time_ms_{0};
     int64_t hard_limit_ms_ = 0;
     int64_t soft_limit_ms_ = 0;
     bool time_managed_ = false;

@@ -1446,6 +1446,74 @@ void test_smp_and_uci() {
         uci.handle_command("stop");
         check(go_ms < 250, "UCI: go infinite returns immediately without blocking stdin (" + std::to_string(go_ms) + " ms)");
     }
+
+    // 3. UCI Ponder protocol: option advertisement, bestmove ... ponder ..., go ponder + ponderhit, go ponder + stop
+    {
+        UCIEngine uci;
+        uci.handle_command("setoption name OwnBook value false");
+
+        // 3a. uci advertises Ponder option
+        std::ostringstream cap_uci;
+        {
+            std::streambuf* old = std::cout.rdbuf(cap_uci.rdbuf());
+            uci.handle_command("uci");
+            std::cout.rdbuf(old);
+        }
+        check(cap_uci.str().find("option name Ponder type check default true") != std::string::npos,
+              "UCI: advertises Ponder check option");
+
+        // 3b. Normal search emits bestmove <m> ponder <p>
+        std::ostringstream cap_bm;
+        {
+            std::streambuf* old = std::cout.rdbuf(cap_bm.rdbuf());
+            uci.handle_command("position startpos moves e2e4 e7e5 g1f3");
+            uci.handle_command("go depth 5");
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            uci.handle_command("stop");
+            std::cout.rdbuf(old);
+        }
+        std::string bm_out = cap_bm.str();
+        check(bm_out.find("bestmove ") != std::string::npos && bm_out.find(" ponder ") != std::string::npos,
+              "UCI: normal search emits bestmove with ponder move");
+
+        // 3c. go ponder + ponderhit does not emit bestmove before ponderhit, then completes cleanly
+        std::ostringstream cap_ph;
+        bool early_bm = false;
+        {
+            std::streambuf* old = std::cout.rdbuf(cap_ph.rdbuf());
+            uci.handle_command("position startpos moves e2e4 e7e5 g1f3 b8c6");
+            uci.handle_command("go ponder movetime 80");
+            std::this_thread::sleep_for(std::chrono::milliseconds(120));
+            {
+                std::lock_guard<std::mutex> io_lock(uci_io_mutex());
+                early_bm = (cap_ph.str().find("bestmove ") != std::string::npos);
+            }
+            uci.handle_command("ponderhit");
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            uci.handle_command("stop");
+            std::cout.rdbuf(old);
+        }
+        check(!early_bm && cap_ph.str().find("bestmove ") != std::string::npos,
+              "UCI: go ponder waits past movetime until ponderhit, then emits bestmove");
+
+        // 3d. go ponder on forced mate-in-1 must NOT emit bestmove until stop arrives
+        std::ostringstream cap_mate;
+        bool mate_early = false;
+        {
+            std::streambuf* old = std::cout.rdbuf(cap_mate.rdbuf());
+            uci.handle_command("position fen 6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1");
+            uci.handle_command("go ponder wtime 5000 btime 5000");
+            std::this_thread::sleep_for(std::chrono::milliseconds(80));
+            {
+                std::lock_guard<std::mutex> io_lock(uci_io_mutex());
+                mate_early = (cap_mate.str().find("bestmove ") != std::string::npos);
+            }
+            uci.handle_command("stop");
+            std::cout.rdbuf(old);
+        }
+        check(!mate_early && cap_mate.str().find("bestmove e1e8") != std::string::npos,
+              "UCI: go ponder on mate-in-1 holds bestmove until stop arrives");
+    }
 }
 
 void test_regression_fixes() {
