@@ -295,7 +295,7 @@ int Searcher::raw_eval_unscaled(const Worker& w, const Board& board, int ply) co
     return w.use_nnue ? w.nnue_stack.evaluate(board, ply) : evaluate(board);
 }
 
-int Searcher::scale_eval(const Board& board, int ev) const {
+int Searcher::scale_eval(const Worker& w, const Board& board, int ev) const {
     Bitboard wn = board.piece_bb(WHITE, KNIGHT), bn = board.piece_bb(BLACK, KNIGHT);
     Bitboard wb = board.piece_bb(WHITE, BISHOP), bb = board.piece_bb(BLACK, BISHOP);
     Bitboard wr = board.piece_bb(WHITE, ROOK),   br = board.piece_bb(BLACK, ROOK);
@@ -305,7 +305,8 @@ int Searcher::scale_eval(const Board& board, int ev) const {
                  + 3 * popcount(wb | bb)
                  + 5 * popcount(wr | br)
                  + 9 * popcount(wq | bq);
-    ev = (ev * (768 + material * 5)) / 1024;
+    int opt = w.optimism[board.side()];
+    ev = (ev * (768 + material * 5) + opt * (128 + material * 8)) / 1024;
 
     // Opposite-colored bishop pure endgame scaling, aware of passed-pawn file span.
     if (ev != 0 && (wq | bq | wr | br | wn | bn) == 0ULL && popcount(wb) == 1 && popcount(bb) == 1) {
@@ -423,7 +424,7 @@ int Searcher::compute_corr(const Worker& w, const Board& board, int ply) const {
 }
 
 int Searcher::eval_node(const Worker& w, const Board& board, int ply) const {
-    return scale_eval(board, raw_eval_unscaled(w, board, ply));
+    return scale_eval(w, board, raw_eval_unscaled(w, board, ply));
 }
 
 void Searcher::update_stat(int16_t& entry, int bonus) {
@@ -587,7 +588,7 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
                            : raw_eval_unscaled(w, board, ply);
         Color side = board.side();
         int corr = compute_corr(w, board, ply);
-        stand_pat = std::clamp(scale_eval(board, raw_unscaled) + corr, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1);
+        stand_pat = std::clamp(scale_eval(w, board, raw_unscaled) + corr, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1);
         best_score = stand_pat;
         if (tt_hit) {
             int tt_sc = TranspositionTable::score_from_tt(tt_entry.score, ply);
@@ -866,7 +867,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         raw_unscaled = (tt_hit && tt_entry.eval != SCORE_NONE)
                            ? static_cast<int>(tt_entry.eval)
                            : raw_eval_unscaled(w, board, ply);
-        raw_eval = scale_eval(board, raw_unscaled);
+        raw_eval = scale_eval(w, board, raw_unscaled);
         int corr = compute_corr(w, board, ply);
         abs_corr = std::abs(corr);
         static_ev = std::clamp(raw_eval + corr, -SCORE_MATE_IN_MAX + 1, SCORE_MATE_IN_MAX - 1);
@@ -1604,7 +1605,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
         }
 
         if (!in_chk && std::abs(best_score) < SCORE_MATE_IN_MAX &&
-            (best_move.is_null() || (!best_move.is_capture() && !best_move.is_promotion())) &&
+            (flag == TT_UPPER || best_move.is_null() || (!best_move.is_capture() && !best_move.is_promotion())) &&
             (flag == TT_EXACT ||
              (flag == TT_LOWER && best_score > static_ev) ||
              (flag == TT_UPPER && best_score < static_ev))) {
@@ -1637,6 +1638,8 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
     if (w.use_nnue) {
         w.nnue_stack.refresh(board, 0);
     }
+    w.optimism[WHITE] = 0;
+    w.optimism[BLACK] = 0;
     w.local_nodes = 0;
     w.nodes.store(0, std::memory_order_relaxed);
     w.local_tb_hits = 0;
@@ -1673,6 +1676,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
     int mpv = is_main ? std::min<int>(multipv_, allowed_cnt) : 1;
     bool root_in_chk = board.in_check();
     int prev_score = 0;
+    int avg_score = SCORE_NONE;
     std::vector<int> prev_scores;
     Move prev_best{};
     int best_stability = 0;
@@ -1722,6 +1726,14 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
         }
         w.root_depth = search_depth;
         w.seldepth = 0;
+        if (avg_score != SCORE_NONE && std::abs(avg_score) < SCORE_MATE_IN_MAX) {
+            int opt = (100 * avg_score) / (std::abs(avg_score) + 120);
+            w.optimism[board.side()] = opt;
+            w.optimism[~board.side()] = -opt;
+        } else {
+            w.optimism[WHITE] = 0;
+            w.optimism[BLACK] = 0;
+        }
 
         int score = 0;
         if (mpv == 1) {
@@ -1875,7 +1887,12 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
         }
 
         int score_drop = prev_score - score;
+        int avg_drop = (avg_score != SCORE_NONE && std::abs(score) < SCORE_MATE_IN_MAX) ? (avg_score - score) : 0;
+        int falling = std::max(score_drop, avg_drop);
         prev_score = score;
+        if (std::abs(score) < SCORE_MATE_IN_MAX) {
+            avg_score = (avg_score == SCORE_NONE) ? score : (avg_score + score) / 2;
+        }
         if (result.best_move == prev_best) {
             ++best_stability;
         } else {
@@ -1896,7 +1913,7 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
                     double node_tm = std::clamp((1.52 - best_frac) * 1.35, 0.55, 1.85);
                     static constexpr double STAB_SCALE[7] = { 1.35, 1.15, 1.00, 0.92, 0.85, 0.80, 0.75 };
                     double stab_tm = STAB_SCALE[std::min(best_stability, 6)];
-                    double eval_tm = (score_drop >= 12) ? std::min(1.65, 1.08 + (score_drop - 12) * 0.012) : 1.0;
+                    double eval_tm = (falling >= 12) ? std::min(1.65, 1.08 + (falling - 12) * 0.012) : 1.0;
                     double factor = std::clamp(node_tm * stab_tm * eval_tm, 0.45, 2.20);
                     if (low_time_no_inc_ && factor > 1.0) {
                         factor = 1.0;

@@ -90,6 +90,7 @@ private:
         int root_depth = 0;
         int seldepth = 0;
         bool use_nnue = false;
+        int optimism[COLOR_NB]{};
         uint64_t local_nodes = 0;
         uint64_t local_tb_hits = 0;
         alignas(64) std::atomic<uint64_t> nodes{0};
@@ -186,7 +187,7 @@ private:
     int64_t elapsed_ms() const;
 
     int raw_eval_unscaled(const Worker& w, const Board& board, int ply) const;
-    int scale_eval(const Board& board, int ev) const;
+    int scale_eval(const Worker& w, const Board& board, int ev) const;
     int compute_corr(const Worker& w, const Board& board, int ply) const;
     int eval_node(const Worker& w, const Board& board, int ply) const;
     static void update_stat(int16_t& entry, int bonus);
