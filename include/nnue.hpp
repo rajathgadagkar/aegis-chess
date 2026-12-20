@@ -105,9 +105,12 @@ struct alignas(64) Network {
     int32_t out_bias[OUTPUT_BUCKETS]{};
     // 2-layer AEGISNN5/6 head: (H pairwise activations) -> L1 (16 or 32) SCReLU -> 1 + direct skip (+ PSQT)
     alignas(64) int8_t  l1_weights[OUTPUT_BUCKETS][MAX_L1_SIZE][HIDDEN_SIZE]{};
-    // Pre-transposed L1 weights in contiguous 16-byte strips for single-pass NEON matmul:
+    // Pre-transposed L1 weights in contiguous 16-byte strips for WASM SIMD matmul:
     // l1_weights_t[bucket][strip][j * 16 + k] == l1_weights[bucket][j][strip * 16 + k]
     alignas(64) int8_t  l1_weights_t[OUTPUT_BUCKETS][HIDDEN_SIZE / 16][MAX_L1_SIZE * 16]{};
+    // Pre-transposed L1 weights in 4-byte chunk blocks for sparse NNZ NEON/AVX2 matmul:
+    // l1_weights_4[bucket][chunk][j * 4 + k] == l1_weights[bucket][j][chunk * 4 + k]
+    alignas(64) int8_t  l1_weights_4[OUTPUT_BUCKETS][HIDDEN_SIZE / 4][MAX_L1_SIZE * 4]{};
     alignas(64) int32_t l1_biases[OUTPUT_BUCKETS][MAX_L1_SIZE]{};
     alignas(64) int16_t l2_weights[OUTPUT_BUCKETS][MAX_L1_SIZE]{};
     alignas(64) int16_t skip_weights[OUTPUT_BUCKETS][HIDDEN_SIZE]{};
