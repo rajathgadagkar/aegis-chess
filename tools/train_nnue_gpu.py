@@ -628,7 +628,11 @@ def train_gpu(args):
             if self.is_deep:
                 half = self.hid // 2
                 act = torch.cat([us[:, :half] * us[:, half:], th[:, :half] * th[:, half:]], dim=1)
-                z1 = torch.bmm(self.l1_w[buckets], act.unsqueeze(2)).squeeze(2) + self.l1_b[buckets]
+                z1 = torch.empty((act.shape[0], self.l1_sz), device=act.device, dtype=act.dtype)
+                for b_idx in range(OUT_BUCKETS):
+                    m = (buckets == b_idx)
+                    if m.any():
+                        z1[m] = nn.functional.linear(act[m], self.l1_w[b_idx], self.l1_b[b_idx])
                 h1 = torch.clamp(z1, 0.0, 1.0)
                 l2_out = ((h1 * h1) * self.l2_w[buckets]).sum(dim=1)
                 skip_out = (act * self.skip_w[buckets]).sum(dim=1)
