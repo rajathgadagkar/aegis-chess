@@ -135,7 +135,8 @@ Key Board::compute_hash() const {
 }
 
 bool Board::set_fen(const std::string& fen) {
-    clear();
+    Board tmp(*this);
+    tmp.clear();
     std::istringstream iss(fen);
     std::string board_part, side_part, castle_part, ep_part;
     if (!(iss >> board_part >> side_part >> castle_part >> ep_part)) {
@@ -146,48 +147,84 @@ bool Board::set_fen(const std::string& fen) {
     int file = 0;
     for (char c : board_part) {
         if (c == '/') {
-            if (file != 8) return false;
+            if (file != 8 || rank == 0) return false;
             --rank;
             file = 0;
         } else if (c >= '1' && c <= '8') {
             file += (c - '0');
+            if (file > 8) return false;
         } else {
             Piece p = char_to_piece(c);
             if (p == NO_PIECE || rank < 0 || file >= 8) return false;
-            put_piece(p, make_square(file, rank));
+            if ((p == W_PAWN || p == B_PAWN) && (rank == 0 || rank == 7)) return false;
+            tmp.put_piece(p, make_square(file, rank));
             ++file;
         }
     }
     if (rank != 0 || file != 8) return false;
 
-    if (side_part == "w") side_ = WHITE;
-    else if (side_part == "b") side_ = BLACK;
+    if (popcount(tmp.piece_bb(WHITE, KING)) != 1 || popcount(tmp.piece_bb(BLACK, KING)) != 1) {
+        return false;
+    }
+
+    if (side_part == "w") tmp.side_ = WHITE;
+    else if (side_part == "b") tmp.side_ = BLACK;
     else return false;
 
-    castling_ = NO_CASTLING;
+    tmp.castling_ = NO_CASTLING;
     if (castle_part != "-") {
         for (char c : castle_part) {
-            if (c == 'K') castling_ |= WHITE_OO;
-            else if (c == 'Q') castling_ |= WHITE_OOO;
-            else if (c == 'k') castling_ |= BLACK_OO;
-            else if (c == 'q') castling_ |= BLACK_OOO;
+            uint8_t bit = NO_CASTLING;
+            if (c == 'K') bit = WHITE_OO;
+            else if (c == 'Q') bit = WHITE_OOO;
+            else if (c == 'k') bit = BLACK_OO;
+            else if (c == 'q') bit = BLACK_OOO;
+            else return false;
+            if (tmp.castling_ & bit) return false;
+            tmp.castling_ |= bit;
         }
     }
 
-    if (ep_part != "-" && ep_part.size() == 2) {
+    if (ep_part != "-") {
+        if (ep_part.size() != 2) return false;
         int ef = ep_part[0] - 'a';
         int er = ep_part[1] - '1';
-        if (ef >= 0 && ef < 8 && er >= 0 && er < 8) {
-            ep_square_ = make_square(ef, er);
-        }
+        int expected_rank = (tmp.side_ == WHITE) ? 5 : 2;
+        if (ef < 0 || ef >= 8 || er != expected_rank) return false;
+        tmp.ep_square_ = make_square(ef, er);
     }
 
-    if (!(iss >> halfmove_clock_)) halfmove_clock_ = 0;
-    if (!(iss >> fullmove_number_)) fullmove_number_ = 1;
+    auto parse_nonneg_int = [](const std::string& s, int& out) -> bool {
+        if (s.empty()) return false;
+        int val = 0;
+        for (char c : s) {
+            if (c < '0' || c > '9') return false;
+            if (val > 1000000) return false;
+            val = val * 10 + (c - '0');
+        }
+        out = val;
+        return true;
+    };
 
-    hash_ = compute_hash();
-    history_[0] = hash_;
-    history_len_ = 1;
+    std::string half_str, full_str;
+    if (iss >> half_str) {
+        if (!parse_nonneg_int(half_str, tmp.halfmove_clock_)) return false;
+        if (iss >> full_str) {
+            if (!parse_nonneg_int(full_str, tmp.fullmove_number_) || tmp.fullmove_number_ < 1) {
+                return false;
+            }
+        } else {
+            tmp.fullmove_number_ = 1;
+        }
+    } else {
+        tmp.halfmove_clock_ = 0;
+        tmp.fullmove_number_ = 1;
+    }
+
+    tmp.hash_ = tmp.compute_hash();
+    tmp.history_[0] = tmp.hash_;
+    tmp.history_len_ = 1;
+    *this = tmp;
     return true;
 }
 

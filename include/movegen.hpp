@@ -3,6 +3,7 @@
 #include "board.hpp"
 #include "types.hpp"
 #include <array>
+#include <cassert>
 #include <cstdint>
 
 namespace chess {
@@ -11,7 +12,10 @@ struct MoveList {
     std::array<Move, 256> moves{};
     int count = 0;
 
-    void push(Move m) { moves[count++] = m; }
+    void push(Move m) {
+        assert(count < 256);
+        moves[count++] = m;
+    }
     Move& operator[](int i) { return moves[i]; }
     const Move& operator[](int i) const { return moves[i]; }
     int size() const { return count; }

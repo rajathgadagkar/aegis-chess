@@ -1715,6 +1715,30 @@ void test_regression_fixes() {
         check(res.best_move.to_uci() == "e7e8q" && res.score > tb::SCORE_TB_WIN - 500,
               "Endgame: Built-in KPK 7th-rank promotes to Queen (" + res.best_move.to_uci() + ")");
     }
+
+    // 12. Transactional FEN parsing & strict validation (invalid FEN leaves board untouched)
+    {
+        Board b;
+        b.set_fen(Board::STARTPOS_FEN);
+        const std::string orig_fen = b.to_fen();
+        const Key orig_hash = b.hash();
+
+        bool rejected_all =
+            !b.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQ1BNR w KQkq - 0 1") && // missing White king
+            !b.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBKKBNR w KQkq - 0 1") && // two White kings
+            !b.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkx - 0 1") && // invalid castling char
+            !b.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KK - 0 1") &&   // duplicate castling char
+            !b.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - e3 0 1") &&   // wrong EP rank for WTM
+            !b.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b - e6 0 1") &&   // wrong EP rank for BTM
+            !b.set_fen("Pnbqkbnr/pppppppp/8/8/8/8/1PPPPPPP/RNBQKBNR w - - 0 1") &&    // pawn on rank 8
+            !b.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - -1 1") &&   // negative halfmove
+            !b.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 0") &&    // fullmove < 1
+            !b.set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - abc 1");    // non-numeric halfmove
+
+        bool unchanged = (b.to_fen() == orig_fen) && (b.hash() == orig_hash);
+        check(rejected_all && unchanged,
+              "Board: Transactional set_fen rejects malformed FENs and preserves previous board state");
+    }
 }
 
 } // namespace

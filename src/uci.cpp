@@ -84,6 +84,7 @@ bool UCIEngine::apply_uci_move(const std::string& move_str) {
 }
 
 void UCIEngine::handle_position(const std::string& args) {
+    stop_and_join();
     std::istringstream iss(args);
     std::string token;
     if (!(iss >> token)) return;
@@ -97,13 +98,19 @@ void UCIEngine::handle_position(const std::string& args) {
             if (!fen.empty()) fen += ' ';
             fen += token;
         }
-        board_.set_fen(fen);
+        if (!board_.set_fen(fen)) {
+            return;
+        }
+    } else {
+        return;
     }
 
     if (token == "moves") {
         std::string mv;
         while (iss >> mv) {
-            apply_uci_move(mv);
+            if (!apply_uci_move(mv)) {
+                break;
+            }
         }
     }
 }
@@ -155,7 +162,10 @@ void UCIEngine::handle_go(const std::string& args) {
             while (iss >> mv_str) {
                 for (int i = 0; i < legal.size(); ++i) {
                     if (legal[i].to_uci() == mv_str) {
-                        limits.searchmoves.push_back(legal[i]);
+                        if (std::find(limits.searchmoves.begin(), limits.searchmoves.end(), legal[i]) ==
+                            limits.searchmoves.end()) {
+                            limits.searchmoves.push_back(legal[i]);
+                        }
                         break;
                     }
                 }
