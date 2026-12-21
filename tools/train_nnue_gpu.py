@@ -539,32 +539,65 @@ def train_gpu(args):
         print(f"  Shard: {p} ({int(ln):,} positions, fmt={data.fmt})", flush=True)
     print(f"Total mapped: {n_total:,} positions ({data.fmt} format)", flush=True)
 
-    # Use low-RAM block-streamed superbatch mode for large datasets (>300M) or when --positions-per-epoch is set
+    # Use sequential chunk-streamed superbatch mode for large datasets (>300M) or when --positions-per-epoch is set.
+    # Reads contiguous 65,536-position (~2 MB) chunks sequentially into a ~128 MB RAM window and shuffles in RAM,
+    # eliminating random 4 KB disk page faults across 32 GB of memmapped shards.
     BLOCK_SZ = 64
+    CHUNK_BLOCKS = 1024                  # 65,536 positions = 2.0 MiB sequential read per chunk (Bullet)
+    CHUNK_SZ = CHUNK_BLOCKS * BLOCK_SZ
     use_superbatch = (args.positions_per_epoch > 0) or (n_total > 300_000_000)
+    val_records_ram = None
+    seq_chunks = None
+    chunks_per_epoch = 0
     if use_superbatch:
-        n_blocks = n_total // BLOCK_SZ
-        b_ids = np.arange(n_blocks, dtype=np.uint64)
-        h = b_ids * np.uint64(0x9E3779B97F4A7C15)
-        h ^= (h >> np.uint64(30))
-        is_val_b = (h % np.uint64(10)) == 0
-        val_blocks = np.nonzero(is_val_b)[0].astype(np.int64)
-        train_blocks = np.nonzero(~is_val_b)[0].astype(np.int64)
-        del b_ids, h, is_val_b
+        seq_chunks = []
+        for sid, shard in enumerate(data.shards):
+            s_len = len(shard)
+            g_start = int(data.starts[sid])
+            for loc0 in range(0, s_len, CHUNK_SZ):
+                loc1 = min(s_len, loc0 + CHUNK_SZ)
+                n_blk = (loc1 - loc0) // BLOCK_SZ
+                if n_blk > 0:
+                    seq_chunks.append((sid, loc0, loc0 + n_blk * BLOCK_SZ, g_start + loc0))
+        seq_chunks = np.array(seq_chunks, dtype=np.int64)  # (N_chunks, 4)
 
+        def _chunk_val_mask(g_pos0: int, n_pos: int):
+            b0 = g_pos0 // BLOCK_SZ
+            nb = n_pos // BLOCK_SZ
+            b_ids = np.arange(b0, b0 + nb, dtype=np.uint64)
+            h = b_ids * np.uint64(0x9E3779B97F4A7C15)
+            h ^= (h >> np.uint64(30))
+            return np.repeat((h % np.uint64(10)) == 0, BLOCK_SZ)
+
+        # Preload validation set sequentially into RAM (~64 MB for 2M Bullet records)
         val_cap = args.val_positions if args.val_positions > 0 else 2_000_000
-        max_val_blocks = max(1, val_cap // BLOCK_SZ)
-        if len(val_blocks) > max_val_blocks:
-            step = max(1, len(val_blocks) // max_val_blocks)
-            val_blocks = val_blocks[::step][:max_val_blocks]
-        val_idx = (val_blocks[:, None] * BLOCK_SZ + np.arange(BLOCK_SZ, dtype=np.int64)[None, :]).reshape(-1)
+        val_parts = []
+        val_got = 0
+        stride_c = max(1, len(seq_chunks) // max(1, (val_cap // (CHUNK_SZ // 10)) + 4))
+        for cid in range(0, len(seq_chunks), stride_c):
+            sid, loc0, loc1, g0 = seq_chunks[cid]
+            buf = np.array(data.shards[sid][loc0:loc1], copy=True)
+            vmask = _chunk_val_mask(int(g0), len(buf))
+            vsub = buf[vmask]
+            if len(vsub) > 0:
+                need = val_cap - val_got
+                if len(vsub) > need:
+                    vsub = vsub[:need]
+                val_parts.append(vsub)
+                val_got += len(vsub)
+                if val_got >= val_cap:
+                    break
+        val_records_ram = np.concatenate(val_parts) if val_parts else np.empty(0, dtype=data.dtype)
+        val_idx = np.arange(len(val_records_ram), dtype=np.int64)
         train_idx = None
         pos_per_epoch = args.positions_per_epoch if args.positions_per_epoch > 0 else 100_000_000
-        blocks_per_epoch = max(1, min(len(train_blocks), pos_per_epoch // BLOCK_SZ))
-        eff_train_pos = blocks_per_epoch * BLOCK_SZ
+        approx_train_per_chunk = int(CHUNK_SZ * 0.9)
+        chunks_per_epoch = max(1, min(len(seq_chunks), (pos_per_epoch + approx_train_per_chunk - 1) // approx_train_per_chunk))
+        eff_train_pos = chunks_per_epoch * approx_train_per_chunk
         print(
-            f"Block-streamed superbatch split (low-RAM): {len(train_blocks) * BLOCK_SZ:,} train pool "
-            f"({eff_train_pos:,} pos/epoch) / {len(val_idx):,} val",
+            f"Sequential chunk-streamed superbatch: {len(seq_chunks):,} chunks ({CHUNK_SZ:,} pos/chunk) "
+            f"| {chunks_per_epoch:,} chunks/epoch (~{eff_train_pos:,} train pos) "
+            f"| {len(val_records_ram):,} val cached in RAM ({val_records_ram.nbytes / 1e6:.1f} MB)",
             flush=True,
         )
     else:
@@ -694,9 +727,12 @@ def train_gpu(args):
     pad_kb = args.kb * BASE_IN_SZ
     pin_mem = (device.type == "cuda")
 
-    def prepare_batch_cpu(indices: np.ndarray):
-        batch = data[indices]
-        B = len(indices)
+    def prepare_batch_cpu(batch_or_indices):
+        if isinstance(batch_or_indices, np.ndarray) and batch_or_indices.dtype == data.dtype:
+            batch = batch_or_indices
+        else:
+            batch = data[batch_or_indices]
+        B = len(batch)
         if data.fmt == "bullet":
             bits = np.unpackbits(batch["occ_bytes"], axis=1, bitorder="little")  # (B, 64)
             counts = bits.sum(axis=1, dtype=np.int32)
@@ -807,14 +843,43 @@ def train_gpu(args):
                 pos += batch_size
             yield bs, tuple(t.to(device, non_blocking=True) for t in tensors)
 
-    def iter_block_stream_batches(pool, block_ids: np.ndarray, batch_size: int, ep_rng):
-        # Expand blocks in ~4M-position windows and shuffle inside each window for low RAM (<64 MB)
-        win_blocks = max(1, (4_000_000 // BLOCK_SZ))
-        for w0 in range(0, len(block_ids), win_blocks):
-            wb = block_ids[w0:w0 + win_blocks]
-            win_idx = (wb[:, None] * BLOCK_SZ + np.arange(BLOCK_SZ, dtype=np.int64)[None, :]).reshape(-1)
-            ep_rng.shuffle(win_idx)
-            yield from iter_batches(pool, win_idx, batch_size)
+    def iter_ram_records(pool, records: np.ndarray, batch_size: int):
+        n = len(records)
+        if pool is None:
+            for i in range(0, n, batch_size):
+                bs, tensors = prepare_batch_cpu(records[i:i + batch_size])
+                yield bs, tuple(t.to(device, non_blocking=True) for t in tensors)
+            return
+        max_inflight = max(2, args.workers * 2)
+        q = deque()
+        pos = 0
+        while pos < n and len(q) < max_inflight:
+            q.append(pool.submit(prepare_batch_cpu, records[pos:pos + batch_size]))
+            pos += batch_size
+        while q:
+            bs, tensors = q.popleft().result()
+            if pos < n:
+                q.append(pool.submit(prepare_batch_cpu, records[pos:pos + batch_size]))
+                pos += batch_size
+            yield bs, tuple(t.to(device, non_blocking=True) for t in tensors)
+
+    def iter_seq_chunk_batches(pool, chunk_ids: np.ndarray, batch_size: int, ep_rng):
+        # Read 64 sequential ~2 MB chunks (~3.8M train records = ~120 MB RAM), shuffle in RAM, yield from RAM
+        win_chunks = 64
+        for w0 in range(0, len(chunk_ids), win_chunks):
+            cids = chunk_ids[w0:w0 + win_chunks]
+            parts = []
+            for cid in cids:
+                sid, loc0, loc1, g0 = seq_chunks[int(cid)]
+                buf = np.array(data.shards[int(sid)][int(loc0):int(loc1)], copy=True)
+                vmask = _chunk_val_mask(int(g0), len(buf))
+                parts.append(buf[~vmask])
+            win_rec = np.concatenate(parts)
+            del parts
+            perm = ep_rng.permutation(len(win_rec))
+            win_rec = win_rec[perm]
+            del perm
+            yield from iter_ram_records(pool, win_rec, batch_size)
 
     loss_power = float(args.loss_power)
 
@@ -844,7 +909,8 @@ def train_gpu(args):
         tot_p = 0.0
         tot_n = 0
         with torch.no_grad():
-            for bs, (ub, uk, tb, tk, bkt, tgt) in iter_batches(pool, val_idx, args.batch):
+            val_iter = iter_ram_records(pool, val_records_ram, args.batch) if val_records_ram is not None else iter_batches(pool, val_idx, args.batch)
+            for bs, (ub, uk, tb, tk, bkt, tgt) in val_iter:
                 out = model(ub, uk, tb, tk, bkt)
                 pred = torch.sigmoid(out * (SCALE / K_SCALE))
                 diff = torch.abs(pred - tgt)
@@ -865,10 +931,10 @@ def train_gpu(args):
     global_step = (start_epoch - 1) * steps_per_epoch
     swa_start_epoch = args.epochs - args.swa_epochs + 1 if args.swa_epochs > 0 else (args.epochs + 1)
 
-    shuffled_train_blocks = None
+    shuffled_chunks = None
     if use_superbatch:
         pass_rng = np.random.default_rng(args.seed + block_pass * 10007)
-        shuffled_train_blocks = pass_rng.permutation(train_blocks)
+        shuffled_chunks = pass_rng.permutation(len(seq_chunks))
 
     pool = ThreadPoolExecutor(max_workers=args.workers) if args.workers > 0 else None
     try:
@@ -880,22 +946,22 @@ def train_gpu(args):
             cur_lr = args.lr
 
             if use_superbatch:
-                need = blocks_per_epoch
+                need = chunks_per_epoch
                 picked = []
                 while need > 0:
-                    avail = len(shuffled_train_blocks) - block_cursor
+                    avail = len(shuffled_chunks) - block_cursor
                     if avail <= 0:
                         block_pass += 1
                         block_cursor = 0
                         pass_rng = np.random.default_rng(args.seed + block_pass * 10007)
-                        shuffled_train_blocks = pass_rng.permutation(train_blocks)
-                        avail = len(shuffled_train_blocks)
+                        shuffled_chunks = pass_rng.permutation(len(seq_chunks))
+                        avail = len(shuffled_chunks)
                     take = min(need, avail)
-                    picked.append(shuffled_train_blocks[block_cursor:block_cursor + take])
+                    picked.append(shuffled_chunks[block_cursor:block_cursor + take])
                     block_cursor += take
                     need -= take
-                ep_blocks = picked[0] if len(picked) == 1 else np.concatenate(picked)
-                batch_iter = iter_block_stream_batches(pool, ep_blocks, args.batch, rng)
+                ep_chunks = picked[0] if len(picked) == 1 else np.concatenate(picked)
+                batch_iter = iter_seq_chunk_batches(pool, ep_chunks, args.batch, rng)
             else:
                 perm = rng.permutation(train_idx)
                 batch_iter = iter_batches(pool, perm, args.batch)
