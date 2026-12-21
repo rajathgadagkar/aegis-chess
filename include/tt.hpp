@@ -43,6 +43,9 @@ static_assert(sizeof(TTBucket) == 64, "TTBucket must be 64 bytes");
 class TranspositionTable {
 public:
     explicit TranspositionTable(size_t mb = 32);
+    ~TranspositionTable();
+    TranspositionTable(const TranspositionTable&) = delete;
+    TranspositionTable& operator=(const TranspositionTable&) = delete;
 
     void resize(size_t mb);
     void clear();
@@ -68,7 +71,10 @@ public:
     int hashfull_permille() const;
 
 private:
-    std::unique_ptr<TTBucket[]> buckets_;
+    void free_buckets();
+
+    TTBucket* buckets_ = nullptr;
+    bool using_aligned_alloc_ = false;
     size_t size_ = 0;
     size_t mask_ = 0;
     uint8_t gen_ = 0;

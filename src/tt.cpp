@@ -1,7 +1,12 @@
 #include "tt.hpp"
 #include "tb.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
+#include <new>
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 namespace chess {
 
@@ -9,14 +14,51 @@ TranspositionTable::TranspositionTable(size_t mb) {
     resize(mb);
 }
 
+TranspositionTable::~TranspositionTable() {
+    free_buckets();
+}
+
+void TranspositionTable::free_buckets() {
+    if (!buckets_) return;
+    if (using_aligned_alloc_) {
+        std::free(buckets_);
+    } else {
+        delete[] buckets_;
+    }
+    buckets_ = nullptr;
+    using_aligned_alloc_ = false;
+    size_ = 0;
+    mask_ = 0;
+}
+
 void TranspositionTable::resize(size_t mb) {
+    free_buckets();
     size_t bytes = std::max<size_t>(1, mb) * 1024ULL * 1024ULL;
     size_t bucket_count = bytes / sizeof(TTBucket);
     size_t power_of_two = 1;
     while ((power_of_two << 1) <= bucket_count) {
         power_of_two <<= 1;
     }
-    buckets_ = std::make_unique<TTBucket[]>(power_of_two);
+    const size_t alloc_bytes = power_of_two * sizeof(TTBucket);
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+    constexpr size_t HUGE_PAGE_ALIGN = 2ULL * 1024ULL * 1024ULL;
+    void* raw = nullptr;
+    if (alloc_bytes >= HUGE_PAGE_ALIGN && posix_memalign(&raw, HUGE_PAGE_ALIGN, alloc_bytes) == 0 && raw) {
+        madvise(raw, alloc_bytes, MADV_HUGEPAGE);
+        buckets_ = static_cast<TTBucket*>(raw);
+        for (size_t i = 0; i < power_of_two; ++i) {
+            new (&buckets_[i]) TTBucket();
+        }
+        using_aligned_alloc_ = true;
+    } else {
+        buckets_ = new TTBucket[power_of_two];
+        using_aligned_alloc_ = false;
+    }
+#else
+    (void)alloc_bytes;
+    buckets_ = new TTBucket[power_of_two];
+    using_aligned_alloc_ = false;
+#endif
     size_ = power_of_two;
     mask_ = power_of_two - 1;
     clear();

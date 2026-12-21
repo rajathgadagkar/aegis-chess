@@ -1748,18 +1748,41 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
             }
 
             int asp_depth = search_depth;
+            bool failed_low = false;
+            Move partial_best{};
+            int partial_score = -SCORE_INF;
+            std::vector<Move> partial_pv;
             while (true) {
                 score = negamax(w, board, asp_depth, alpha, beta, 0, true, false, root_in_chk);
                 if (stop_.load(std::memory_order_relaxed) && depth > 1) {
+                    if (!partial_best.is_null()) {
+                        result.best_move = partial_best;
+                        result.score = partial_score;
+                        result.pv = partial_pv;
+                        result.multipv_lines.clear();
+                        result.multipv_lines.push_back({result.best_move, result.score, result.pv});
+                    } else if (!failed_low && w.pv_length[0] > 0 && !w.pv_table[0][0].is_null() &&
+                               w.pv_table[0][0] != result.best_move) {
+                        result.best_move = w.pv_table[0][0];
+                        result.pv.assign(w.pv_table[0], w.pv_table[0] + w.pv_length[0]);
+                        result.multipv_lines.clear();
+                        result.multipv_lines.push_back({result.best_move, result.score, result.pv});
+                    }
                     break;
                 }
                 if (score <= alpha) {
+                    failed_low = true;
                     beta = (alpha + beta) / 2;
                     alpha = std::max(-SCORE_INF, score - delta);
                     asp_depth = search_depth;
                     delta += delta / 2 + 5;
                     if (delta > 1000) alpha = -SCORE_INF;
                 } else if (score >= beta) {
+                    if (w.pv_length[0] > 0 && !w.pv_table[0][0].is_null()) {
+                        partial_best = w.pv_table[0][0];
+                        partial_score = score;
+                        partial_pv.assign(w.pv_table[0], w.pv_table[0] + w.pv_length[0]);
+                    }
                     beta = std::min(SCORE_INF, score + delta);
                     if (asp_depth > std::max(1, search_depth - 2) && std::abs(score) < SCORE_MATE_IN_MAX) --asp_depth;
                     delta += delta / 2 + 5;
