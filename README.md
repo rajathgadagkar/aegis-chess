@@ -6,11 +6,11 @@
 
 ### A strong, from-scratch C++17 chess engine &amp; in-browser Play/Analysis Studio
 
-`v5.3.0` &middot; `~3500 Elo` &middot; `Pure C++17` &middot; `GPLv3`
+`v5.4.0` &middot; `~3505+ Elo` &middot; `Pure C++17` &middot; `GPLv3`
 
 <br>
 
-**[▶ Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** &nbsp;&middot;&nbsp; **[Overview](#what-is-aegischess)** &nbsp;&middot;&nbsp; **[Highlights](#highlights-v530)** &nbsp;&middot;&nbsp; **[Quick Start](#quick-start)** &nbsp;&middot;&nbsp; **[Architecture](#engine-architecture)** &nbsp;&middot;&nbsp; **[UCI Options](#uci-options)** &nbsp;&middot;&nbsp; **[Progression](#development-progression)**
+**[▶ Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** &nbsp;&middot;&nbsp; **[Overview](#what-is-aegischess)** &nbsp;&middot;&nbsp; **[Highlights](#highlights-v540)** &nbsp;&middot;&nbsp; **[Quick Start](#quick-start)** &nbsp;&middot;&nbsp; **[Architecture](#engine-architecture)** &nbsp;&middot;&nbsp; **[UCI Options](#uci-options)** &nbsp;&middot;&nbsp; **[Progression](#development-progression)**
 
 </div>
 
@@ -40,12 +40,12 @@ Every new idea &mdash; from search tweaks to neural network generations &mdash; 
 
 ---
 
-## Highlights (`v5.3.0`)
+## Highlights (`v5.4.0`)
 
 | Area | Specification &amp; Verified Metrics |
 | :--- | :--- |
-| **Calibrated Strength** | **~3500 Elo** (**+79.5 ± 39.3 Elo** over `v5.2.0` / `aegis-v12.nnue` [`200g`, `61.3%`, `100.0%` LOS]; built on `v5.2.0` [`+21.7 Elo` vs `v5.1.1`] and `v5.1.0` calibrated vs **Stockfish 19**) |
-| **Throughput** | **`2.5&ndash;3.0M nps`** single-threaded (`3,212,227` bench nodes) and **`10M+ nps`** on 4 cores on Apple Silicon with ARM NEON, **branchless sparse NNZ AVX2** (**+9.1% NPS** on native x86-64 AVX2), and WASM SIMD128 inference, lockless XOR-verified atomic TT, and deferred NNUE accumulator updates |
+| **Calibrated Strength** | **~3505+ Elo** (`v5.4.0` correctness, interrupted-iteration root preservation **+7.0 ± 22.9 Elo** [`400g`, `72.5%` LOS] &amp; Linux Transparent Huge Pages TT on top of `v5.3.0`'s **+79.5 ± 39.3 Elo** `aegis-v13.nnue` jump) |
+| **Throughput** | **`2.5&ndash;3.0M nps`** single-threaded (`3,532,979` bench nodes) and **`10M+ nps`** on 4 cores on Apple Silicon with ARM NEON, **branchless sparse NNZ AVX2** (**+9.1% NPS** on native x86-64 AVX2), WASM SIMD128 inference, lockless XOR-verified atomic TT with **Linux 2 MB Transparent Huge Pages**, and deferred NNUE accumulator updates |
 | **Evaluation** | **16-Bucket Wide 2-Layer Pairwise NNUE Gen 13** (`AEGISNN5`, `(16x768 -> 512)x2 -> 32 -> 8`, `12.14 MB`, WSD + 4-epoch SWA trained on **`1B` unique Bullet S2 positions** (`2.0B` training presentations) with `0.45` calibrated output scale, Finny tables with network-generation invalidation, backward-compatible `AEGISNN4`&ndash;`AEGISNN1` loader) + **Search Optimism** &amp; automatic Texel-tuned tapered HCE fallback |
 | **Search &amp; Endgames** | **Search Optimism** (material-scaled root-score bias), full UCI **Ponder** (`ponder`/`ponderhit`/`bestmove ... ponder ...`, opt-in default `false`), cache-line-aligned Lazy SMP (`SKIP_SIZE`/`SKIP_PHASE` diversification + MultiPV-safe weighted thread voting), lockless XOR-verified 64-bit atomic 6-way TT, TT-first deferred movegen, dedicated check-evasion generator, 7th-rank pawn push &amp; negative-LMR extensions, exact ply-100 checkmate-over-rule-50 &amp; built-in KPK promotion/KBNvK mop-up endgame conversion, passed-pawn-span OCB &amp; late 50-move endgame dampening, complexity-aware LMR, Singular Extensions / Multi-Cut, ProbCut, 6-ply continuation history, 7-table gravity correction history (including `TT_UPPER` fail-lows), and continuous NodeTM + smoothed falling-eval time management |
 | **Books &amp; Tablebases** | **Zero-RAM on-disk Polyglot `.bin`** (`books/Cerebellum3Merge.bin`, `170 MB`, `11,123,374` entries via `make cerebellum`; falls back to bundled `books/aegis-book.bin` with `21,315` positions and `1,653`-pos built-in repertoire, `BookDepth=40`) + **full 3..7-piece Syzygy WDL/DTZ** memory-mapped probing with **TB Swindle** &amp; **TB Fighting Draw** modes, `go ... searchmoves`, and exact retrograde KPK bitbase |
@@ -180,9 +180,9 @@ make tuner
 
 ---
 
-## Web Playground &amp; Analysis Studio (`v5.3.0`)
+## Web Playground &amp; Analysis Studio (`v5.4.0`)
 
-The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[rajathgadagkar.github.io/aegis-chess](https://rajathgadagkar.github.io/aegis-chess/)**, powered directly by the real C++17 **AegisChess `v5.3.0` + `aegis-v13.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128` with native WASM SIMD128 NNUE kernels, with automatic JS fallback):
+The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[rajathgadagkar.github.io/aegis-chess](https://rajathgadagkar.github.io/aegis-chess/)**, powered directly by the real C++17 **AegisChess `v5.4.0` + `aegis-v13.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128` with native WASM SIMD128 NNUE kernels, with automatic JS fallback):
 
 | Feature | Details |
 | :--- | :--- |
@@ -197,11 +197,12 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[ra
 
 Every major search and evaluation milestone is tracked against its immediate predecessor via fixed-position benchmarks and head-to-head matches:
 
-### `v5.0.0` &ndash; `v5.3.0` &amp; `v4.0.0` &ndash; `v4.19.0` (16-Bucket 512&rarr;32 Leela S2 NNUE Gen 13, Search Optimism &amp; SPSA Scaling, UCI Ponder, AVX2 Sparse NNZ L1, 7-Piece Syzygy, Polyglot/Cerebellum)
+### `v5.0.0` &ndash; `v5.4.0` &amp; `v4.0.0` &ndash; `v4.19.0` (Correctness &amp; Timed Search Hardening, 16-Bucket 512&rarr;32 Leela S2 NNUE Gen 13, Search Optimism, UCI Ponder, AVX2 Sparse NNZ L1, 7-Piece Syzygy, Polyglot/Cerebellum)
 
 | Version | Key Additions | Bench | Measured Gain |
 | :--- | :--- | :---: | :---: |
-| **`v5.3.0`** | **16-Bucket Wide Pairwise NNUE Gen 13 (`networks/aegis-v13.nnue`, `AEGISNN5`, `12.14 MB`, `2.0B` Leela Bullet S2 positions)**: `(16x768 -> 512)x2 -> 32 -> 8` WSD+SWA net trained across 20 superbatches on Leela S2 (`wdl=0.25`) with `0.45` calibrated output scale + `--eval-scale` GPU export support (`103/103` tests) | `3,212,227` (40p d12, `2.51M nps`) | **+79.5 ± 39.3 Elo** (`200g` `40ms`, `61.3%`, `100.0%` LOS) |
+| **`v5.4.0`** | **Search/TT Hardening &amp; Timed-Play Fixes**: Binary-relative NNUE/book resolution + missing-NNUE stderr warning, conditional en-passant Zobrist hashing, ply-aware threefold repetition (`is_repetition(ply)`), `Clear Hash` UCI button + `64 GB` Hash cap, interrupted-iteration root best-move preservation, Linux 2 MB Transparent Huge Pages (`MADV_HUGEPAGE`) for TT, and cleaned official-only `notebooks/` (`103/103` tests) | `3,532,979` (40p d12, `2.54M nps`) | **+7.0 ± 22.9 Elo** (`400g` timed, `72.5%` LOS) + Linux THP TLB speedup |
+| `v5.3.0` | **16-Bucket Wide Pairwise NNUE Gen 13 (`networks/aegis-v13.nnue`, `AEGISNN5`, `12.14 MB`, `2.0B` Leela Bullet S2 positions)**: `(16x768 -> 512)x2 -> 32 -> 8` WSD+SWA net trained across 20 superbatches on Leela S2 (`wdl=0.25`) with `0.45` calibrated output scale + `--eval-scale` GPU export support (`103/103` tests) | `3,212,227` (40p d12, `2.51M nps`) | **+79.5 ± 39.3 Elo** (`200g` `40ms`, `61.3%`, `100.0%` LOS) |
 | `v5.2.0` | **Search Optimism, `TT_UPPER` Correction History Fix &amp; Smoothed Falling-Eval TM**: Per-side `Worker::optimism[2]` driven by smoothed root `avg_score` blended into `scale_eval` by remaining material, `TT_UPPER` fail-low correction-history updates even when `best_move` is a capture, and smoothed `max(score_drop, avg_drop)` time management (`102/102` tests) | `3,234,251` (40p d12, `2.86M nps`) | **+21.7 ± 23.1 Elo** (`400g` `50ms`, `96.8%` LOS) &middot; **+19.7 Elo** (`600g`, `98.1%` LOS) |
 | `v5.1.1` | **UCI Ponder &amp; Branchless AVX2 Sparse NNZ L1 Inference**: Full race-free UCI `ponder` / `ponderhit` / `bestmove ... ponder ...` (default `Ponder=false`, opt-in by GUI/client) and branchless 4-byte NNZ chunk scanning (`l1_weights_4`) for x86-64 AVX2 NNUE L1 inference (`102/102` tests) | `3,168,770` (40p d12, bit-exact) | **+9.1% NPS** native x86-64 AVX2 (`AMD EPYC`) &middot; **+4.8% NPS** Rosetta 2 AVX2 &middot; UCI Ponder support |
 | `v5.1.0` | **Search, Move Ordering &amp; Dual-Pass SPSA Retune for 512-L1 NNUE**: Capture-history-adjusted SEE in `STAGE_GOOD_CAPS`, `quiescence()` `tt_pv` preservation, post-legality TT prefetch, eval-diff prior-move quiet history, TT fail-high quiet history bonus, capture-history-adjusted main-loop FP, `!improving` capture LMR, and two local fixed-node SPSA retuning passes (2,400g @ 20k nodes + 1,920g @ 30k nodes) across all 21 search parameters (`98/98` tests) | `3,168,770` (40p d12, `-24.4%` nodes) | **+20.3 ± 33.4 Elo** vs `v5.0.0` (`120g` `100ms`, `88.4%` LOS) &middot; **60.0%** vs SF19 `3190` &middot; **20.0%** (`-241 Elo`) vs **full SF19** |
@@ -282,7 +283,8 @@ Every major search and evaluation milestone is tracked against its immediate pre
 - [x] `v5.1.1`: Full UCI `Ponder` (`ponder`/`ponderhit`/`bestmove ... ponder ...`, default `false`) &amp; branchless AVX2 Sparse NNZ L1 inference (`+9.1%` native x86-64 AVX2 NPS, `102/102` tests)
 - [x] `v5.2.0`: Search Optimism, `TT_UPPER` correction history fix &amp; smoothed falling-eval TM (`+21.7 ± 23.1 Elo` over `v5.1.1` in `400g`, `+19.7 Elo` / `98.1%` LOS across `600g`, `102/102` tests)
 - [x] `v5.3.0`: 16-Bucket Wide Pairwise NNUE Gen 13 (`(16x768 -> 512)x2 -> 32 -> 8`, `networks/aegis-v13.nnue`, `12.14 MB`, `2.0B` Leela Bullet S2 positions, `0.45` calibrated output scale, `+79.5 ± 39.3 Elo` / `100.0%` LOS over `v5.2.0`)
-- [ ] Deeper search &amp; NNUE refinements (threat-aware inputs, `768` FT / L2 scaling, SPSA retune for Gen 13) toward `3550+` Elo
+- [x] `v5.4.0`: Correctness, UCI &amp; timed-play hardening (binary-relative NNUE/book paths, conditional EP hashing, ply-aware threefold repetition, `Clear Hash`, `64 GB` Hash cap, interrupted-iteration root move preservation `+7.0 ± 22.9 Elo` over `400g`, Linux THP TT)
+- [ ] Next Elo jump: `aegis-v14.nnue` (`768` FT / `AEGISNN6` PSQT dual-head scaling + self-play data loop) toward `3550–3600+` Elo
 
 ---
 

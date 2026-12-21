@@ -22,7 +22,7 @@ public:
     static void set_exe_dir(const char* argv0);
 
     static constexpr const char* ENGINE_NAME = "AegisChess";
-    static constexpr const char* ENGINE_VERSION = "5.3.0";
+    static constexpr const char* ENGINE_VERSION = "5.4.0";
     static constexpr const char* ENGINE_AUTHOR = "Rajath Gadagkar";
 
 private:
