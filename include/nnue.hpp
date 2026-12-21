@@ -13,7 +13,7 @@ namespace nnue {
 constexpr int KING_BUCKETS    = 16;   // Up to 16 horizontally-mirrored king buckets (supports 4, 8, and 16)
 constexpr int BASE_INPUT_SIZE = 768;  // 2 perspectives * 6 piece types * 64 squares
 constexpr int INPUT_SIZE      = KING_BUCKETS * BASE_INPUT_SIZE; // 12288 max king-bucketed features
-constexpr int HIDDEN_SIZE     = 768;  // Max L0/FT size per perspective (supports up to 768)
+constexpr int HIDDEN_SIZE     = 1024; // Max L0/FT size per perspective (supports up to 1024)
 constexpr int OUTPUT_BUCKETS  = 8;    // Material-phase output heads by piece count
 constexpr int L1_SIZE         = 16;   // Default hidden layer width for 2-layer AEGISNN5 networks
 constexpr int MAX_L1_SIZE     = 32;   // Max hidden layer width for AEGISNN5/AEGISNN6 networks (16 or 32)

@@ -19,8 +19,9 @@ Two-step CPU-stream + GPU-train pipeline using `linrock/bullet-training-data` su
 | 04 | [`04_v11_8kb_256l1_138m_gpu_train.ipynb`](04_v11_8kb_256l1_138m_gpu_train.ipynb) | GPU | `aegis-v11.nnue` — `AEGISNN5` (`(8x768 -> 256)x2 -> 16 -> 8`, `137.8M` pos) | `v4.11.0` |
 | 05 | [`05_v12_lichess_full_cpu_stream.ipynb`](05_v12_lichess_full_cpu_stream.ipynb) | CPU | Full Lichess CC0 multi-shard C++ streamer (`50M`/shard) for `aegis-v12.nnue` | `v5.0.0` |
 | 06 | [`06_v12_8kb_512l1_full_gpu_train.ipynb`](06_v12_8kb_512l1_full_gpu_train.ipynb) | GPU | `aegis-v12.nnue` — `AEGISNN5` (`(8x768 -> 512)x2 -> 16 -> 8`, `264.2M` pos) | `v5.0.0` |
-| 07 | [`07_v13_bullet_s2_cpu_stream.ipynb`](07_v13_bullet_s2_cpu_stream.ipynb) | CPU | `linrock/bullet-training-data` S2 streamer (`1B` unique pos, 32B/rec) for `aegis-v13.nnue` | `v5.3.0` |
+| 07 | [`07_v13_bullet_s2_cpu_stream.ipynb`](07_v13_bullet_s2_cpu_stream.ipynb) | CPU | `linrock/bullet-training-data` S2 streamer (`1B` unique pos, 32B/rec) for `aegis-v13.nnue` / `v14` | `v5.3.0` |
 | 08 | [`08_v13_16kb_512l1_bullet_s2_gpu_train.ipynb`](08_v13_16kb_512l1_bullet_s2_gpu_train.ipynb) | GPU | `aegis-v13.nnue` — `AEGISNN5` (`(16x768 -> 512)x2 -> 32 -> 8`, `1B` unique / `2.0B` pres, `--eval-scale 0.45`) | `v5.3.0` |
+| 09 | [`09_v14_16kb_1024pw_bullet_t4_train.ipynb`](09_v14_16kb_1024pw_bullet_t4_train.ipynb) | T4/L4/A100 | `aegis-v14.nnue` (in progress) — Bullet CUDA `AEGISNN4` (`(16x768 -> 1024)x2 -> 8` Pairwise, `8B+` pos, T4 auto-resume) | `v5.5.0` (WIP) |
 
 ## Training Datasets
 
