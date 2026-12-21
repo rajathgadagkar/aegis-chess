@@ -6,11 +6,11 @@
 
 ### A strong, from-scratch C++17 chess engine &amp; in-browser Play/Analysis Studio
 
-`v5.2.0` &middot; `~3420 Elo` &middot; `Pure C++17` &middot; `GPLv3`
+`v5.3.0` &middot; `~3500 Elo` &middot; `Pure C++17` &middot; `GPLv3`
 
 <br>
 
-**[▶ Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** &nbsp;&middot;&nbsp; **[Overview](#what-is-aegischess)** &nbsp;&middot;&nbsp; **[Highlights](#highlights-v520)** &nbsp;&middot;&nbsp; **[Quick Start](#quick-start)** &nbsp;&middot;&nbsp; **[Architecture](#engine-architecture)** &nbsp;&middot;&nbsp; **[UCI Options](#uci-options)** &nbsp;&middot;&nbsp; **[Progression](#development-progression)**
+**[▶ Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** &nbsp;&middot;&nbsp; **[Overview](#what-is-aegischess)** &nbsp;&middot;&nbsp; **[Highlights](#highlights-v530)** &nbsp;&middot;&nbsp; **[Quick Start](#quick-start)** &nbsp;&middot;&nbsp; **[Architecture](#engine-architecture)** &nbsp;&middot;&nbsp; **[UCI Options](#uci-options)** &nbsp;&middot;&nbsp; **[Progression](#development-progression)**
 
 </div>
 
@@ -18,7 +18,7 @@
 
 ## What is AegisChess?
 
-**AegisChess** is an independent, open-source chess engine written completely from scratch in modern **C++17** &mdash; with zero external libraries or third-party engine code. Playing at **~3400 Elo** (well above human Grandmaster strength), it is designed to be fast, self-contained, and easy for anyone to try, study, or build on.
+**AegisChess** is an independent, open-source chess engine written completely from scratch in modern **C++17** &mdash; with zero external libraries or third-party engine code. Playing at **~3500 Elo** (well above human Grandmaster strength), it is designed to be fast, self-contained, and easy for anyone to try, study, or build on.
 
 Whether you are new to chess engines or an experienced developer, there are two easy ways to use it:
 
@@ -29,24 +29,24 @@ Whether you are new to chess engines or an experienced developer, there are two 
 
 Every modern chess engine has two halves &mdash; **Search** (looking ahead) and **Evaluation** (judging a position):
 
-1. **Deep, selective search:** AegisChess examines **2.8&ndash;3.4+ million positions per second** on a single CPU core with its 512-neuron Pairwise NNUE (**11M+ nps** on 4 cores), using modern pruning, extensions, and history heuristics to focus deeply on critical lines while ignoring hopeless moves.
-2. **Custom neural network evaluation (NNUE):** Rather than relying only on hand-written chess rules, AegisChess evaluates positions with a wide, SIMD-accelerated neural network (`aegis-v12.nnue`, `6.37 MB`) trained on **264.2M positions** using its own built-in C++17 &amp; PyTorch GPU training pipeline &mdash; with an automatic handcrafted fallback if no network file is present.
+1. **Deep, selective search:** AegisChess examines **2.5&ndash;3.0+ million positions per second** on a single CPU core with its 16-bucket 512&rarr;32 Pairwise NNUE (**10M+ nps** on 4 cores), using modern pruning, extensions, and history heuristics to focus deeply on critical lines while ignoring hopeless moves.
+2. **Custom neural network evaluation (NNUE):** Rather than relying only on hand-written chess rules, AegisChess evaluates positions with a wide, SIMD-accelerated neural network (`aegis-v13.nnue`, `12.14 MB`) trained on **2.0B Leela Bullet S2 positions** using its own built-in C++17 &amp; PyTorch GPU training pipeline &mdash; with an automatic handcrafted fallback if no network file is present.
 3. **Opening books &amp; perfect endgames:** Out of the box, it supports standard **Polyglot `.bin`** opening books (including the 11.1M-entry Cerebellum book with zero RAM overhead) and full **3&ndash;7-piece Syzygy endgame tablebases** for mathematically perfect endgame play.
 
-Every new idea &mdash; from search tweaks to neural network generations &mdash; is tested head-to-head in hundreds of games against the previous version before merging, and backed by an automated suite of **102 unit, move-generation, tactical, and search tests** across Linux, macOS, and Windows.
+Every new idea &mdash; from search tweaks to neural network generations &mdash; is tested head-to-head in hundreds of games against the previous version before merging, and backed by an automated suite of **103 unit, move-generation, tactical, and search tests** across Linux, macOS, and Windows.
 
 > [!TIP]
 > **New here?** Click **[Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** to play or analyze a game instantly in your browser, or jump to **[Quick Start](#quick-start)** to build the native binary in one command.
 
 ---
 
-## Highlights (`v5.2.0`)
+## Highlights (`v5.3.0`)
 
 | Area | Specification &amp; Verified Metrics |
 | :--- | :--- |
-| **Calibrated Strength** | **~3420 Elo** (**+21.7 ± 23.1 Elo** over `v5.1.1` [`400g`, `96.8%` LOS]; **`+19.7 Elo`** across `600g` [`98.1%` LOS]; `v5.1.0` directly calibrated vs **Stockfish 19**: **60.0%** [`+70.4 ± 75.3 Elo`] vs `UCI_Elo=3190` and **20.0%** [`-240.8 ± 75.1 Elo`] vs **full-strength SF19**) |
-| **Throughput** | **`2.8&ndash;3.4M nps`** single-threaded (`3,234,251` bench nodes) and **`11M+ nps`** on 4 cores on Apple Silicon with ARM NEON, **branchless sparse NNZ AVX2** (**+9.1% NPS** on native x86-64 AVX2), and WASM SIMD128 inference, lockless XOR-verified atomic TT, and deferred NNUE accumulator updates |
-| **Evaluation** | **Wide 2-Layer Pairwise NNUE Gen 12** (`AEGISNN5`, `(8x768 -> 512)x2 -> 16 -> 8`, `6.37 MB`, WSD + 4-epoch SWA trained on **`264.2M` positions**, Finny tables with network-generation invalidation, backward-compatible `AEGISNN4`&ndash;`AEGISNN1` loader) + **Search Optimism** &amp; automatic Texel-tuned tapered HCE fallback |
+| **Calibrated Strength** | **~3500 Elo** (**+79.5 ± 39.3 Elo** over `v5.2.0` / `aegis-v12.nnue` [`200g`, `61.3%`, `100.0%` LOS]; built on `v5.2.0` [`+21.7 Elo` vs `v5.1.1`] and `v5.1.0` calibrated vs **Stockfish 19**) |
+| **Throughput** | **`2.5&ndash;3.0M nps`** single-threaded (`3,212,227` bench nodes) and **`10M+ nps`** on 4 cores on Apple Silicon with ARM NEON, **branchless sparse NNZ AVX2** (**+9.1% NPS** on native x86-64 AVX2), and WASM SIMD128 inference, lockless XOR-verified atomic TT, and deferred NNUE accumulator updates |
+| **Evaluation** | **16-Bucket Wide 2-Layer Pairwise NNUE Gen 13** (`AEGISNN5`, `(16x768 -> 512)x2 -> 32 -> 8`, `12.14 MB`, WSD + 4-epoch SWA trained on **`2.0B` Leela Bullet S2 positions** with `0.45` calibrated output scale, Finny tables with network-generation invalidation, backward-compatible `AEGISNN4`&ndash;`AEGISNN1` loader) + **Search Optimism** &amp; automatic Texel-tuned tapered HCE fallback |
 | **Search &amp; Endgames** | **Search Optimism** (material-scaled root-score bias), full UCI **Ponder** (`ponder`/`ponderhit`/`bestmove ... ponder ...`, opt-in default `false`), cache-line-aligned Lazy SMP (`SKIP_SIZE`/`SKIP_PHASE` diversification + MultiPV-safe weighted thread voting), lockless XOR-verified 64-bit atomic 6-way TT, TT-first deferred movegen, dedicated check-evasion generator, 7th-rank pawn push &amp; negative-LMR extensions, exact ply-100 checkmate-over-rule-50 &amp; built-in KPK promotion/KBNvK mop-up endgame conversion, passed-pawn-span OCB &amp; late 50-move endgame dampening, complexity-aware LMR, Singular Extensions / Multi-Cut, ProbCut, 6-ply continuation history, 7-table gravity correction history (including `TT_UPPER` fail-lows), and continuous NodeTM + smoothed falling-eval time management |
 | **Books &amp; Tablebases** | **Zero-RAM on-disk Polyglot `.bin`** (`books/Cerebellum3Merge.bin`, `170 MB`, `11,123,374` entries via `make cerebellum`; falls back to bundled `books/aegis-book.bin` with `21,315` positions and `1,653`-pos built-in repertoire, `BookDepth=40`) + **full 3..7-piece Syzygy WDL/DTZ** memory-mapped probing with **TB Swindle** &amp; **TB Fighting Draw** modes, `go ... searchmoves`, and exact retrograde KPK bitbase |
 | **Zero Dependencies** | Pure C++17 engine, C++17 NNUE/Texel trainers (`aegis-tuner`, `aegis-nnue-trainer`, `aegis-datagen`), vanilla JS/WASM Web Studio (`docs/`), and Python testing scripts &mdash; compiles with zero warnings under `-Wall -Wextra -Wpedantic` (`102/102` automated tests passing, ASan/UBSan clean) |
@@ -106,8 +106,8 @@ make tune          # Run internal SPSA search tuning
 - **5-Stage MovePicker &amp; History:** TT move &rarr; Winning/Equal Captures (SEE + MVV-LVA + Capture History) &rarr; Promotions &rarr; Killers &rarr; Countermove &rarr; Single-pass cached Quiet History (From-To + Piece-To + Pawn-Structure + Threat-Indexed + 1/2/4/6-Ply Continuation History Gravity with capture-cutoff malus) &rarr; Losing Captures, plus 7-table gravity-updated Correction History.
 
 ### Evaluation
-- **SIMD King-Bucketed NNUE (Default when `networks/aegis-v12.nnue` is present):**
-  - Horizontally-mirrored **wide 2-layer `(8x768 -> 512)x2 -> 16 -> 8` Pairwise (`u0 * u1`)** quantized `int16`/`int32` (`QA=255, QB=64`) dual-perspective architecture (`AEGISNN5`, `6.37 MB`, WSD + 4-epoch SWA trained on `264.2M` positions) with 8 material-phase output buckets and backward-compatible loading of `AEGISNN4`, `AEGISNN3`, `AEGISNN2`, and `AEGISNN1`.
+- **SIMD King-Bucketed NNUE (Default when `networks/aegis-v13.nnue` is present):**
+  - Horizontally-mirrored **16-bucket wide 2-layer `(16x768 -> 512)x2 -> 32 -> 8` Pairwise (`u0 * u1`)** quantized `int16`/`int32` (`QA=255, QB=64`) dual-perspective architecture (`AEGISNN5`, `12.14 MB`, WSD + 4-epoch SWA trained on `2.0B` Leela Bullet S2 positions with `0.45` calibrated output scale) with 8 material-phase output buckets and backward-compatible loading of `AEGISNN4`, `AEGISNN3`, `AEGISNN2`, and `AEGISNN1`.
   - **Single-Pass Fused Inference:** Pre-transposed cache-line L1 weights, register-resident ARM64 NEON / x86 AVX2 SIMD kernels, lossless dead-neuron compaction &amp; L2-resident bucket layouts, per-worker Finny tables, and `O(1)` lazy dirty-flag accumulator stack.
   - **Training Pipeline:** Built-in multi-threaded factorized C++17 trainer (`tools/nnue_trainer.cpp`), C++17 self-play datagen (`aegis-datagen`), compact `AEGISDS1` shards, and Stockfish teacher relabeling (`tools/relabel_sf.py`).
 - **Handcrafted Evaluation (Automatic Fallback):** Tapered middlegame/endgame evaluation across 24 game-phase units with PeSTO material/PST anchors, Texel-tuned structural weights, thread-local Pawn Hash Table, concave safe-mobility tables, quadratic king-zone safety, unblocked passed pawns, rook batteries, and endgame mop-up / opposite-colored bishop scaling.
@@ -125,8 +125,8 @@ make tune          # Run internal SPSA search tuning
 | `Hash` | `spin` | `32` | `1 - 1024` | Transposition table size in MB |
 | `Threads` | `spin` | `1` | `1 - 64` | Number of Lazy SMP search threads |
 | `MultiPV` | `spin` | `1` | `1 - 256` | Number of ranked principal variation lines to compute and report |
-| `UseNNUE` | `check` | `true` | `true / false` | Enable `(8x768 -> 512)x2 -> 16 -> 8` Pairwise NNUE evaluation (auto-falls back to HCE if `EvalFile` is missing) |
-| `EvalFile` | `string` | `networks/aegis-v12.nnue` | file path | Path to an `AEGISNN5` / `AEGISNN4` / `AEGISNN3` (or legacy `AEGISNN2`/`AEGISNN1`) quantized NNUE network |
+| `UseNNUE` | `check` | `true` | `true / false` | Enable `(16x768 -> 512)x2 -> 32 -> 8` Pairwise NNUE evaluation (auto-falls back to HCE if `EvalFile` is missing) |
+| `EvalFile` | `string` | `networks/aegis-v13.nnue` | file path | Path to an `AEGISNN5` / `AEGISNN4` / `AEGISNN3` (or legacy `AEGISNN2`/`AEGISNN1`) quantized NNUE network |
 | `OwnBook` | `check` | `true` | `true / false` | Use opening book (external `BookFile` if loaded, else built-in book) |
 | `BookBestMove` | `check` | `false` | `true / false` | Always play the highest-weight book move |
 | `BookDepth` | `spin` | `40` | `1 - 100` | Maximum fullmove depth to probe the opening book |
@@ -179,15 +179,15 @@ make tuner
 
 ---
 
-## Web Playground &amp; Analysis Studio (`v5.2.0`)
+## Web Playground &amp; Analysis Studio (`v5.3.0`)
 
-The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[rajathgadagkar.github.io/aegis-chess](https://rajathgadagkar.github.io/aegis-chess/)**, powered directly by the real C++17 **AegisChess `v5.2.0` + `aegis-v12.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128` with native WASM SIMD128 NNUE kernels, with automatic JS fallback):
+The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[rajathgadagkar.github.io/aegis-chess](https://rajathgadagkar.github.io/aegis-chess/)**, powered directly by the real C++17 **AegisChess `v5.3.0` + `aegis-v13.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128` with native WASM SIMD128 NNUE kernels, with automatic JS fallback):
 
 | Feature | Details |
 | :--- | :--- |
-| **WASM + NNUE Engine** | Runs `docs/aegis-wasm.wasm` + `docs/aegis-v12.nnue` (`6.37 MB`) inside a dedicated Web Worker with 32 MB TT, real-time Multi-PV streaming, warm-worker analysis cancellation, 46-line opening book, and exact KPK/KBPK tablebases |
+| **WASM + NNUE Engine** | Runs `docs/aegis-wasm.wasm` + `docs/aegis-v13.nnue` (`12.14 MB`) inside a dedicated Web Worker with 32 MB TT, real-time Multi-PV streaming, warm-worker analysis cancellation, 46-line opening book, and exact KPK/KBPK tablebases |
 | **Time Controls** | UltraBullet (`0.5+0`), Bullet (`1+0`, `1+1`, `2+1`), Blitz (`3+0`, `3+2`, `5+0`, `5+3`), Rapid (`10+0`, `10+5`, `15+10`), Classical (`30+0`, `30+20`), persistent Custom Time Controls (`Minutes` + `Increment`), tenths-of-a-second precision under 10s, and Pause / Resume (`Space`) |
-| **Full-Game Review &amp; Analysis** | One-click **Review Game** analyzes every ply in the background with WASM + NNUE v12, populating White / Black Accuracy %, move badges (`★`, `?!`, `?`, `??`), color-coded error markers on the clickable SVG eval graph, **Multi-PV (`1` / `2` / `3` Lines)** with clickable ranked SAN variations and layered board arrows, continuous depth-64 Infinite Analysis with persistent TT, Auto-Replay, live `50-Move Rule` toggle, `.pgn` import/export, and Keyboard Shortcuts (`?`) |
+| **Full-Game Review &amp; Analysis** | One-click **Review Game** analyzes every ply in the background with WASM + NNUE v13, populating White / Black Accuracy %, move badges (`★`, `?!`, `?`, `??`), color-coded error markers on the clickable SVG eval graph, **Multi-PV (`1` / `2` / `3` Lines)** with clickable ranked SAN variations and layered board arrows, continuous depth-64 Infinite Analysis with persistent TT, Auto-Replay, live `50-Move Rule` toggle, `.pgn` import/export, and Keyboard Shortcuts (`?`) |
 | **Gameplay Ergonomics** | Chess.com-style click-or-drag Premoves, Resign, interactive 3-fold / 50-move Claim Draw banner, 4 persistent Board Themes, ECO Opening Detector, and right-click tactical arrows |
 
 ---
@@ -196,11 +196,12 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[ra
 
 Every major search and evaluation milestone is tracked against its immediate predecessor via fixed-position benchmarks and head-to-head matches:
 
-### `v5.0.0` &ndash; `v5.2.0` &amp; `v4.0.0` &ndash; `v4.19.0` (Wide 512-L1 NNUE Gen 12, Search Optimism &amp; SPSA Scaling, UCI Ponder, AVX2 Sparse NNZ L1, 7-Piece Syzygy, Polyglot/Cerebellum)
+### `v5.0.0` &ndash; `v5.3.0` &amp; `v4.0.0` &ndash; `v4.19.0` (16-Bucket 512&rarr;32 Leela S2 NNUE Gen 13, Search Optimism &amp; SPSA Scaling, UCI Ponder, AVX2 Sparse NNZ L1, 7-Piece Syzygy, Polyglot/Cerebellum)
 
 | Version | Key Additions | Bench | Measured Gain |
 | :--- | :--- | :---: | :---: |
-| **`v5.2.0`** | **Search Optimism, `TT_UPPER` Correction History Fix &amp; Smoothed Falling-Eval TM**: Per-side `Worker::optimism[2]` driven by smoothed root `avg_score` blended into `scale_eval` by remaining material, `TT_UPPER` fail-low correction-history updates even when `best_move` is a capture, and smoothed `max(score_drop, avg_drop)` time management (`102/102` tests) | `3,234,251` (40p d12, `2.86M nps`) | **+21.7 ± 23.1 Elo** (`400g` `50ms`, `96.8%` LOS) &middot; **+19.7 Elo** (`600g`, `98.1%` LOS) |
+| **`v5.3.0`** | **16-Bucket Wide Pairwise NNUE Gen 13 (`networks/aegis-v13.nnue`, `AEGISNN5`, `12.14 MB`, `2.0B` Leela Bullet S2 positions)**: `(16x768 -> 512)x2 -> 32 -> 8` WSD+SWA net trained across 20 superbatches on Leela S2 (`wdl=0.25`) with `0.45` calibrated output scale + `--eval-scale` GPU export support (`103/103` tests) | `3,212,227` (40p d12, `2.51M nps`) | **+79.5 ± 39.3 Elo** (`200g` `40ms`, `61.3%`, `100.0%` LOS) |
+| `v5.2.0` | **Search Optimism, `TT_UPPER` Correction History Fix &amp; Smoothed Falling-Eval TM**: Per-side `Worker::optimism[2]` driven by smoothed root `avg_score` blended into `scale_eval` by remaining material, `TT_UPPER` fail-low correction-history updates even when `best_move` is a capture, and smoothed `max(score_drop, avg_drop)` time management (`102/102` tests) | `3,234,251` (40p d12, `2.86M nps`) | **+21.7 ± 23.1 Elo** (`400g` `50ms`, `96.8%` LOS) &middot; **+19.7 Elo** (`600g`, `98.1%` LOS) |
 | `v5.1.1` | **UCI Ponder &amp; Branchless AVX2 Sparse NNZ L1 Inference**: Full race-free UCI `ponder` / `ponderhit` / `bestmove ... ponder ...` (default `Ponder=false`, opt-in by GUI/client) and branchless 4-byte NNZ chunk scanning (`l1_weights_4`) for x86-64 AVX2 NNUE L1 inference (`102/102` tests) | `3,168,770` (40p d12, bit-exact) | **+9.1% NPS** native x86-64 AVX2 (`AMD EPYC`) &middot; **+4.8% NPS** Rosetta 2 AVX2 &middot; UCI Ponder support |
 | `v5.1.0` | **Search, Move Ordering &amp; Dual-Pass SPSA Retune for 512-L1 NNUE**: Capture-history-adjusted SEE in `STAGE_GOOD_CAPS`, `quiescence()` `tt_pv` preservation, post-legality TT prefetch, eval-diff prior-move quiet history, TT fail-high quiet history bonus, capture-history-adjusted main-loop FP, `!improving` capture LMR, and two local fixed-node SPSA retuning passes (2,400g @ 20k nodes + 1,920g @ 30k nodes) across all 21 search parameters (`98/98` tests) | `3,168,770` (40p d12, `-24.4%` nodes) | **+20.3 ± 33.4 Elo** vs `v5.0.0` (`120g` `100ms`, `88.4%` LOS) &middot; **60.0%** vs SF19 `3190` &middot; **20.0%** (`-241 Elo`) vs **full SF19** |
 | `v5.0.0` | **Wide 512-L1 Pairwise NNUE Gen 12 (`networks/aegis-v12.nnue`, `AEGISNN5`, `6.37 MB`, `264.2M` positions) + Endgame Conversion Fixes**: `(8x768 -> 512)x2 -> 16 -> 8` WSD+SWA net trained on full Lichess `depth>=16` + SF19 + self-play shards; fixed built-in KPK 7th-rank promotion, ply-100 checkmate-over-rule-50 priority, cursed-win TB tiebreaker underflow, instant root TB mate UCI output, and KBNvK corner mop-up (`91/91` tests) | `4,190,277` (40p d12, `-15.9%` nodes) | **+38.4 ± 31.2 Elo** (`200g` `150ms`, `99.2%` LOS) &middot; **+20.9 ± 27.5 Elo** (`300g` `50ms`, `93.2%` LOS) |
@@ -279,7 +280,8 @@ Every major search and evaluation milestone is tracked against its immediate pre
 - [x] `v5.1.0`: Search, move-ordering &amp; dual-pass fixed-node SPSA retune for 512-L1 NNUE (`+20.3 ± 33.4 Elo` vs `v5.0.0` at `100ms/move`, `-24.4%` bench nodes, `20.0%` / `-241 Elo` vs full-strength Stockfish 19)
 - [x] `v5.1.1`: Full UCI `Ponder` (`ponder`/`ponderhit`/`bestmove ... ponder ...`, default `false`) &amp; branchless AVX2 Sparse NNZ L1 inference (`+9.1%` native x86-64 AVX2 NPS, `102/102` tests)
 - [x] `v5.2.0`: Search Optimism, `TT_UPPER` correction history fix &amp; smoothed falling-eval TM (`+21.7 ± 23.1 Elo` over `v5.1.1` in `400g`, `+19.7 Elo` / `98.1%` LOS across `600g`, `102/102` tests)
-- [ ] `16` king buckets / deeper search refinements (threat-aware NNUE/search, L2/L3 scaling) toward `3500+` Elo
+- [x] `v5.3.0`: 16-Bucket Wide Pairwise NNUE Gen 13 (`(16x768 -> 512)x2 -> 32 -> 8`, `networks/aegis-v13.nnue`, `12.14 MB`, `2.0B` Leela Bullet S2 positions, `0.45` calibrated output scale, `+79.5 ± 39.3 Elo` / `100.0%` LOS over `v5.2.0`)
+- [ ] Deeper search &amp; NNUE refinements (threat-aware inputs, `768` FT / L2 scaling, SPSA retune for Gen 13) toward `3550+` Elo
 
 ---
 

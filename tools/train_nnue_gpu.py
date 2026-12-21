@@ -444,7 +444,7 @@ class MultiMemmapDataset:
         return out
 
 
-def export_nnue(model, out_path: str, num_kb: int, hidden_sz: int, arch: str, l1_size: int = L1_SIZE):
+def export_nnue(model, out_path: str, num_kb: int, hidden_sz: int, arch: str, l1_size: int = L1_SIZE, eval_scale: float = 1.0):
     import torch
 
     is_deep = arch in ("pairwise_l1", "pairwise_l1_psqt")
@@ -477,9 +477,9 @@ def export_nnue(model, out_path: str, num_kb: int, hidden_sz: int, arch: str, l1
     if is_deep:
         q_l1_w = np.clip(np.rint(l1_w * QB), -127, 127).astype("<i1")
         q_l1_b = np.rint(l1_b * Q_ACT * QB).astype("<i4")
-        q_l2_w = np.clip(np.rint(l2_w * QB), -512, 512).astype("<i2")
-        q_skip_w = np.clip(np.rint(skip_w * QB), -512, 512).astype("<i2")
-        q_out_b = np.rint(out_b * Q_ACT * QB).astype("<i4")
+        q_l2_w = np.clip(np.rint(l2_w * eval_scale * QB), -512, 512).astype("<i2")
+        q_skip_w = np.clip(np.rint(skip_w * eval_scale * QB), -512, 512).astype("<i2")
+        q_out_b = np.rint(out_b * eval_scale * Q_ACT * QB).astype("<i4")
         magic = b"AEGISNN6" if has_psqt else b"AEGISNN5"
         with open(out_path, "wb") as f:
             f.write(magic)
@@ -491,7 +491,7 @@ def export_nnue(model, out_path: str, num_kb: int, hidden_sz: int, arch: str, l1
                 for kb in range(num_kb):
                     s = kb * BASE_IN_SZ
                     psqt_baked[s:s + BASE_IN_SZ] = psqt_shared + psqt_res[s:s + BASE_IN_SZ]
-                q_psqt_w = np.clip(np.rint(psqt_baked * Q_PSQT), -32000, 32000).astype("<i2")
+                q_psqt_w = np.clip(np.rint(psqt_baked * eval_scale * Q_PSQT), -32000, 32000).astype("<i2")
                 f.write(q_psqt_w.tobytes())
             f.write(q_l1_w.tobytes())
             f.write(q_l1_b.tobytes())
@@ -1009,7 +1009,7 @@ def train_gpu(args):
             if improved:
                 best_val = val_mse
                 best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
-                export_nnue(model, args.out, args.kb, hidden_sz, args.arch, l1_size)
+                export_nnue(model, args.out, args.kb, hidden_sz, args.arch, l1_size, eval_scale=args.eval_scale)
 
             if ep >= swa_start_epoch:
                 if swa_sum is None:
@@ -1053,7 +1053,7 @@ def train_gpu(args):
 
         if best_state is not None:
             model.load_state_dict(best_state)
-            export_nnue(model, args.out, args.kb, hidden_sz, args.arch, l1_size)
+            export_nnue(model, args.out, args.kb, hidden_sz, args.arch, l1_size, eval_scale=args.eval_scale)
     finally:
         if pool is not None:
             pool.shutdown(wait=True)
@@ -1095,6 +1095,7 @@ def main():
     t.add_argument("--swa-epochs", type=int, default=4, help="Average weights over final N epochs (0 to disable)")
     t.add_argument("--workers", type=int, default=4, help="Background CPU prefetch threads for batch prep")
     t.add_argument("--wdl", type=float, default=0.10)
+    t.add_argument("--eval-scale", type=float, default=1.0, help="Output head multiplier on export (e.g. 0.45 for Bullet S2 Leela cp calibration)")
     t.add_argument("--seed", type=int, default=2026)
     t.add_argument("--save-pt", default="", help="Optional PyTorch checkpoint path for resume")
     t.add_argument("--resume-pt", default="", help="Resume training from a saved .pt checkpoint")
