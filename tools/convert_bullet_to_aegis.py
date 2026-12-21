@@ -44,13 +44,15 @@ def convert_bullet_to_aegis(
     expected_bytes = expected_f32 * 4
 
     actual_bytes = os.path.getsize(in_path)
-    if actual_bytes != expected_bytes:
+    padded_bytes = ((expected_bytes + 63) // 64) * 64
+    if actual_bytes not in (expected_bytes, padded_bytes):
         raise ValueError(
             f"Size mismatch for {in_path}: got {actual_bytes:,} bytes, "
-            f"expected {expected_bytes:,} bytes ({expected_f32:,} f32 values for kb={kb}, hidden={hidden})."
+            f"expected {expected_bytes:,} (or 64B-padded {padded_bytes:,}) bytes "
+            f"({expected_f32:,} f32 values for kb={kb}, hidden={hidden})."
         )
 
-    raw = np.fromfile(in_path, dtype="<f4")
+    raw = np.fromfile(in_path, dtype="<f4", count=expected_f32)
     off = 0
     l0w = raw[off : off + n_ft_w].reshape(kb, 12, 64, hidden)
     off += n_ft_w
