@@ -47,7 +47,10 @@ public:
     bool in_check(Color c) const;
     bool in_check() const { return in_check(side_); }
 
-    bool is_repetition() const;
+    // ply = distance from the search root. A position repeated once *inside* the search tree
+    // (back < ply) is scored as a draw; a position that only repeats game history needs two
+    // earlier occurrences (true threefold). Default (no argument) keeps the legacy 'any repeat' rule.
+    bool is_repetition(int ply = 0x3fffffff) const;
     bool is_fifty_move_draw() const { return halfmove_clock_ >= 100; }
     bool is_insufficient_material() const;
     bool has_non_pawn_material(Color c) const;

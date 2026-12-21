@@ -17,6 +17,10 @@ public:
     void loop();
     void handle_command(const std::string& line);
 
+    // Directory of the running binary (from argv[0]); used to find networks/ and books/ when the
+    // GUI launches the engine with a different working directory.
+    static void set_exe_dir(const char* argv0);
+
     static constexpr const char* ENGINE_NAME = "AegisChess";
     static constexpr const char* ENGINE_VERSION = "5.3.0";
     static constexpr const char* ENGINE_AUTHOR = "Rajath Gadagkar";

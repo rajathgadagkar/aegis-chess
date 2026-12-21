@@ -30,7 +30,7 @@ Whether you are new to chess engines or an experienced developer, there are two 
 Every modern chess engine has two halves &mdash; **Search** (looking ahead) and **Evaluation** (judging a position):
 
 1. **Deep, selective search:** AegisChess examines **2.5&ndash;3.0+ million positions per second** on a single CPU core with its 16-bucket 512&rarr;32 Pairwise NNUE (**10M+ nps** on 4 cores), using modern pruning, extensions, and history heuristics to focus deeply on critical lines while ignoring hopeless moves.
-2. **Custom neural network evaluation (NNUE):** Rather than relying only on hand-written chess rules, AegisChess evaluates positions with a wide, SIMD-accelerated neural network (`aegis-v13.nnue`, `12.14 MB`) trained on **2.0B Leela Bullet S2 positions** using its own built-in C++17 &amp; PyTorch GPU training pipeline &mdash; with an automatic handcrafted fallback if no network file is present.
+2. **Custom neural network evaluation (NNUE):** Rather than relying only on hand-written chess rules, AegisChess evaluates positions with a wide, SIMD-accelerated neural network (`aegis-v13.nnue`, `12.14 MB`) trained on **1B unique Bullet S2 positions** (**2.0B training presentations**) using its own built-in C++17 &amp; PyTorch GPU training pipeline &mdash; with an automatic handcrafted fallback if no network file is present.
 3. **Opening books &amp; perfect endgames:** Out of the box, it supports standard **Polyglot `.bin`** opening books (including the 11.1M-entry Cerebellum book with zero RAM overhead) and full **3&ndash;7-piece Syzygy endgame tablebases** for mathematically perfect endgame play.
 
 Every new idea &mdash; from search tweaks to neural network generations &mdash; is tested head-to-head in hundreds of games against the previous version before merging, and backed by an automated suite of **103 unit, move-generation, tactical, and search tests** across Linux, macOS, and Windows.
@@ -46,10 +46,10 @@ Every new idea &mdash; from search tweaks to neural network generations &mdash; 
 | :--- | :--- |
 | **Calibrated Strength** | **~3500 Elo** (**+79.5 ± 39.3 Elo** over `v5.2.0` / `aegis-v12.nnue` [`200g`, `61.3%`, `100.0%` LOS]; built on `v5.2.0` [`+21.7 Elo` vs `v5.1.1`] and `v5.1.0` calibrated vs **Stockfish 19**) |
 | **Throughput** | **`2.5&ndash;3.0M nps`** single-threaded (`3,212,227` bench nodes) and **`10M+ nps`** on 4 cores on Apple Silicon with ARM NEON, **branchless sparse NNZ AVX2** (**+9.1% NPS** on native x86-64 AVX2), and WASM SIMD128 inference, lockless XOR-verified atomic TT, and deferred NNUE accumulator updates |
-| **Evaluation** | **16-Bucket Wide 2-Layer Pairwise NNUE Gen 13** (`AEGISNN5`, `(16x768 -> 512)x2 -> 32 -> 8`, `12.14 MB`, WSD + 4-epoch SWA trained on **`2.0B` Leela Bullet S2 positions** with `0.45` calibrated output scale, Finny tables with network-generation invalidation, backward-compatible `AEGISNN4`&ndash;`AEGISNN1` loader) + **Search Optimism** &amp; automatic Texel-tuned tapered HCE fallback |
+| **Evaluation** | **16-Bucket Wide 2-Layer Pairwise NNUE Gen 13** (`AEGISNN5`, `(16x768 -> 512)x2 -> 32 -> 8`, `12.14 MB`, WSD + 4-epoch SWA trained on **`1B` unique Bullet S2 positions** (`2.0B` training presentations) with `0.45` calibrated output scale, Finny tables with network-generation invalidation, backward-compatible `AEGISNN4`&ndash;`AEGISNN1` loader) + **Search Optimism** &amp; automatic Texel-tuned tapered HCE fallback |
 | **Search &amp; Endgames** | **Search Optimism** (material-scaled root-score bias), full UCI **Ponder** (`ponder`/`ponderhit`/`bestmove ... ponder ...`, opt-in default `false`), cache-line-aligned Lazy SMP (`SKIP_SIZE`/`SKIP_PHASE` diversification + MultiPV-safe weighted thread voting), lockless XOR-verified 64-bit atomic 6-way TT, TT-first deferred movegen, dedicated check-evasion generator, 7th-rank pawn push &amp; negative-LMR extensions, exact ply-100 checkmate-over-rule-50 &amp; built-in KPK promotion/KBNvK mop-up endgame conversion, passed-pawn-span OCB &amp; late 50-move endgame dampening, complexity-aware LMR, Singular Extensions / Multi-Cut, ProbCut, 6-ply continuation history, 7-table gravity correction history (including `TT_UPPER` fail-lows), and continuous NodeTM + smoothed falling-eval time management |
 | **Books &amp; Tablebases** | **Zero-RAM on-disk Polyglot `.bin`** (`books/Cerebellum3Merge.bin`, `170 MB`, `11,123,374` entries via `make cerebellum`; falls back to bundled `books/aegis-book.bin` with `21,315` positions and `1,653`-pos built-in repertoire, `BookDepth=40`) + **full 3..7-piece Syzygy WDL/DTZ** memory-mapped probing with **TB Swindle** &amp; **TB Fighting Draw** modes, `go ... searchmoves`, and exact retrograde KPK bitbase |
-| **Zero Dependencies** | Pure C++17 engine, C++17 NNUE/Texel trainers (`aegis-tuner`, `aegis-nnue-trainer`, `aegis-datagen`), vanilla JS/WASM Web Studio (`docs/`), and Python testing scripts &mdash; compiles with zero warnings under `-Wall -Wextra -Wpedantic` (`102/102` automated tests passing, ASan/UBSan clean) |
+| **Zero Dependencies** | Pure C++17 engine, C++17 NNUE/Texel trainers (`aegis-tuner`, `aegis-nnue-trainer`, `aegis-datagen`), vanilla JS/WASM Web Studio (`docs/`), and Python testing scripts &mdash; compiles with zero warnings under `-Wall -Wextra -Wpedantic` (`103/103` automated tests passing, ASan/UBSan clean) |
 
 ---
 
@@ -60,7 +60,7 @@ Every new idea &mdash; from search tweaks to neural network generations &mdash; 
 make              # Build native optimized binary (./aegis-chess)
 make pgo          # Profile-Guided Optimization build
 make cerebellum   # Download & install Cerebellum3Merge.bin opening book
-make test         # Run 102 unit, perft, tactical, and search tests
+make test         # Run 103 unit, perft, tactical, and search tests
 make bench        # Run 40-position depth-12 benchmark
 make wasm         # Build WebAssembly + NNUE bundle for docs/
 ```
@@ -122,7 +122,8 @@ make tune          # Run internal SPSA search tuning
 
 | Option | Type | Default | Range | Description |
 | :--- | :---: | :---: | :---: | :--- |
-| `Hash` | `spin` | `32` | `1 - 1024` | Transposition table size in MB |
+| `Hash` | `spin` | `32` | `1 - 65536` | Transposition table size in MB |
+| `Clear Hash` | `button` | &mdash; | &mdash; | Clear the transposition table |
 | `Threads` | `spin` | `1` | `1 - 64` | Number of Lazy SMP search threads |
 | `MultiPV` | `spin` | `1` | `1 - 256` | Number of ranked principal variation lines to compute and report |
 | `UseNNUE` | `check` | `true` | `true / false` | Enable `(16x768 -> 512)x2 -> 32 -> 8` Pairwise NNUE evaluation (auto-falls back to HCE if `EvalFile` is missing) |
@@ -143,7 +144,7 @@ make tune          # Run internal SPSA search tuning
 ## Verification, Testing &amp; Training
 
 ### Perft Suite
-Move generation is verified against standard Chess Programming Wiki perft counts on every CI run (Ubuntu, macOS &amp; Windows) alongside `102/102` automated unit, tactical, and search tests:
+Move generation is verified against standard Chess Programming Wiki perft counts on every CI run (Ubuntu, macOS &amp; Windows) alongside `103/103` automated unit, tactical, and search tests:
 
 | Position | Depth | Nodes | Status |
 | :--- | :---: | ---: | :---: |
@@ -287,7 +288,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 
 ## Acknowledgments &amp; Credits
 
-- **Stockfish (GPLv3) &amp; Lichess Open Database (CC0):** Starting with `aegis-v5.nnue` (`v3.3.0`), AegisChess's NNUE networks are trained using **Stockfish 19** as an external evaluation teacher (`tools/relabel_sf.py`) and quiet-filtered positions from the **Lichess CC0 Stockfish Evaluation Database** (`tools/train_nnue_gpu.py`), with Stockfish 19 used for Elo gauntlet calibration. AegisChess is an independent, from-scratch C++17 engine and contains no Stockfish source code.
+- **Stockfish (GPLv3), Lichess Open Database (CC0) &amp; Leela Chess Zero / `linrock/bullet-training-data`:** AegisChess is an independent, from-scratch C++17 engine containing no Stockfish or Leela source code. Its NNUE weights are trained on external datasets: **Stockfish 19** teacher evaluations (`tools/relabel_sf.py`), the **Lichess CC0 Stockfish Evaluation Database**, and **`linrock/bullet-training-data` (subset S2)** (`aegis-v13.nnue`, combining Stockfish CP evaluations with Leela Chess Zero game WDL outcomes). Stockfish 19 is also used for Elo gauntlet calibration.
 - **Chess Programming Wiki (CPW):** Invaluable reference for bitboard techniques, search heuristics, and standard perft verification positions.
 - **Ronald de Man &amp; Ronald Friederich:** Syzygy endgame tablebase format (`.rtbw` / `.rtbz`) and PeSTO piece-square evaluation anchors used in the HCE fallback.
 - **`fastchess`:** Fast multi-threaded SPRT match testing harness supported by `scripts/sprt.sh`.

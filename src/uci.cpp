@@ -7,6 +7,7 @@
 #include "zobrist.hpp"
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <iostream>
 #include <sstream>
 #include <vector>
@@ -27,7 +28,28 @@ bool parse_int_safe(const std::string& s, int& out) {
     }
 }
 
+std::string g_exe_dir;
+
+// Resolve a relative resource path: try the working directory first, then the binary's directory.
+std::string resolve_resource(const std::string& path) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (path.empty() || fs::path(path).is_absolute() || fs::exists(path, ec)) return path;
+    if (!g_exe_dir.empty()) {
+        fs::path alt = fs::path(g_exe_dir) / path;
+        if (fs::exists(alt, ec)) return alt.string();
+    }
+    return path;
+}
+
 } // namespace
+
+void UCIEngine::set_exe_dir(const char* argv0) {
+    if (!argv0 || !*argv0) return;
+    std::filesystem::path p(argv0);
+    if (!p.has_parent_path()) return;
+    g_exe_dir = p.parent_path().string();
+}
 
 UCIEngine::UCIEngine() {
     attacks::init();
@@ -35,22 +57,22 @@ UCIEngine::UCIEngine() {
     tb::init();
     board_.set_fen(Board::STARTPOS_FEN);
     book_.init();
-    if (!book_.load_file("books/Cerebellum3Merge.bin")) {
-        book_.load_file("books/aegis-book.bin");
+    if (!book_.load_file(resolve_resource("books/Cerebellum3Merge.bin"))) {
+        book_.load_file(resolve_resource("books/aegis-book.bin"));
     }
-    if (nnue::load_network("networks/aegis-v13.nnue") ||
-        nnue::load_network("networks/aegis-v12.nnue") ||
-        nnue::load_network("networks/aegis-v11.nnue") ||
-        nnue::load_network("networks/aegis-v10.nnue") ||
-        nnue::load_network("networks/aegis-v9.nnue") ||
-        nnue::load_network("networks/aegis-v8.nnue") ||
-        nnue::load_network("networks/aegis-v7.nnue") ||
-        nnue::load_network("networks/aegis-v6.nnue") ||
-        nnue::load_network("networks/aegis-v5.nnue") ||
-        nnue::load_network("networks/aegis-v4.nnue") ||
-        nnue::load_network("networks/aegis-v3.nnue") ||
-        nnue::load_network("networks/aegis-v1.nnue")) {
+    bool net_ok = false;
+    for (const char* name : {"aegis-v13", "aegis-v12", "aegis-v11", "aegis-v10", "aegis-v9", "aegis-v8",
+                             "aegis-v7", "aegis-v6", "aegis-v5", "aegis-v4", "aegis-v3", "aegis-v1"}) {
+        if (nnue::load_network(resolve_resource(std::string("networks/") + name + ".nnue"))) {
+            net_ok = true;
+            break;
+        }
+    }
+    if (net_ok) {
         nnue::set_enabled(true);
+    } else {
+        std::cerr << "WARNING: no NNUE network found (looked in ./networks and next to the binary); "
+                     "falling back to the much weaker handcrafted eval." << std::endl;
     }
 }
 
@@ -239,8 +261,10 @@ void UCIEngine::handle_setoption(const std::string& args) {
         }
     }
     int parsed = 0;
-    if (name == "Hash" && parse_int_safe(value, parsed)) {
-        size_t mb = static_cast<size_t>(std::clamp(parsed, 1, 1024));
+    if (name == "Clear Hash") {
+        searcher_.clear_tt();
+    } else if (name == "Hash" && parse_int_safe(value, parsed)) {
+        size_t mb = static_cast<size_t>(std::clamp(parsed, 1, 65536));
         searcher_.resize_tt(mb);
     } else if (name == "Threads" && parse_int_safe(value, parsed)) {
         int t = std::clamp(parsed, 1, 64);
@@ -253,7 +277,7 @@ void UCIEngine::handle_setoption(const std::string& args) {
         nnue::set_enabled(en);
         searcher_.clear_tt();
     } else if (name == "EvalFile" && !value.empty()) {
-        if (nnue::load_network(value)) {
+        if (nnue::load_network(resolve_resource(value))) {
             nnue::set_enabled(true);
             searcher_.clear_tt();
         } else {
@@ -268,7 +292,7 @@ void UCIEngine::handle_setoption(const std::string& args) {
     } else if (name == "BookFile") {
         if (value.empty() || value == "<empty>") {
             book_.clear_external();
-        } else if (book_.load_file(value)) {
+        } else if (book_.load_file(resolve_resource(value))) {
             std::cout << "info string Loaded opening book: " << value
                       << " (" << book_.external_entry_count() << " entries)" << std::endl;
         } else {
@@ -381,7 +405,8 @@ void UCIEngine::handle_command(const std::string& line) {
     if (cmd == "uci") {
         std::cout << "id name " << ENGINE_NAME << " " << ENGINE_VERSION << "\n"
                   << "id author " << ENGINE_AUTHOR << "\n"
-                  << "option name Hash type spin default 32 min 1 max 1024\n"
+                  << "option name Hash type spin default 32 min 1 max 65536\n"
+                  << "option name Clear Hash type button\n"
                   << "option name Threads type spin default 1 min 1 max 64\n"
                   << "option name MultiPV type spin default 1 min 1 max 256\n"
                   << "option name UseNNUE type check default true\n"
@@ -402,6 +427,9 @@ void UCIEngine::handle_command(const std::string& line) {
                       << " min " << p.min_val << " max " << p.max_val << "\n";
         }
 #endif
+        if (!nnue::is_enabled()) {
+            std::cout << "info string WARNING: NNUE network not loaded - using weak handcrafted eval" << std::endl;
+        }
         std::cout << "uciok" << std::endl;
     } else if (cmd == "isready") {
         std::lock_guard<std::mutex> io_lock(uci_io_mutex());

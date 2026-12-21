@@ -192,6 +192,11 @@ bool Board::set_fen(const std::string& fen) {
         int expected_rank = (tmp.side_ == WHITE) ? 5 : 2;
         if (ef < 0 || ef >= 8 || er != expected_rank) return false;
         tmp.ep_square_ = make_square(ef, er);
+        // Keep hashing consistent with make_move(): drop an ep square nobody can capture on.
+        const Color mover = ~tmp.side_;
+        if (!(attacks::PAWN_ATTACKS[mover][tmp.ep_square_] & tmp.piece_bb(tmp.side_, PAWN))) {
+            tmp.ep_square_ = NO_SQ;
+        }
     }
 
     auto parse_nonneg_int = [](const std::string& s, int& out) -> bool {
@@ -333,8 +338,11 @@ void Board::make_move(Move m, UndoState& undo) {
         }
 
         if (flag == DOUBLE_PAWN_PUSH) {
-            ep_square_ = (us == WHITE) ? (from + 8) : (from - 8);
-            hash_ ^= zobrist::EP_KEYS[file_of(ep_square_)];
+            const int ep = (us == WHITE) ? (from + 8) : (from - 8);
+            if (attacks::PAWN_ATTACKS[us][ep] & piece_bb(them, PAWN)) {
+                ep_square_ = ep;
+                hash_ ^= zobrist::EP_KEYS[file_of(ep_square_)];
+            }
         } else if (flag == KING_CASTLE) {
             if (us == WHITE) move_piece(W_ROOK, H1, F1);
             else             move_piece(B_ROOK, H8, F8);
@@ -601,10 +609,15 @@ bool Board::in_check(Color c) const {
     return is_square_attacked(king_sq(c), ~c);
 }
 
-bool Board::is_repetition() const {
-    int limit = std::max(0, history_len_ - 1 - halfmove_clock_);
-    for (int i = history_len_ - 3; i >= limit; i -= 2) {
-        if (i < MAX_HISTORY && history_[i] == hash_) return true;
+bool Board::is_repetition(int ply) const {
+    const int end = std::min(halfmove_clock_, history_len_ - 1);
+    int seen = 0;
+    for (int back = 4; back <= end; back += 2) {   // shortest real cycle is 4 plies
+        const int idx = history_len_ - 1 - back;
+        if (idx < MAX_HISTORY && history_[idx] == hash_) {
+            if (back < ply) return true;           // repeated inside the search tree
+            if (++seen >= 2) return true;          // third occurrence overall
+        }
     }
     return false;
 }

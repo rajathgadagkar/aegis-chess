@@ -754,7 +754,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
     };
 
     if (!is_root && excluded.is_null()) {
-        if (board.is_repetition() || board.is_insufficient_material()) {
+        if (board.is_repetition(ply) || board.is_insufficient_material()) {
             return 0;
         }
         if (fifty_move_rule_ && board.is_fifty_move_draw()) {

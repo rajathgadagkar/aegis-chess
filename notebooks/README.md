@@ -2,12 +2,12 @@
 
 Colab notebooks used to stream datasets and train AegisChess NNUE networks (`AEGISNN4`, `AEGISNN5`, and `AEGISNN6`).
 
-## Current Workflow (`aegis-v15` — 1B Leela/Stockfish Bullet S2 Dataset)
+## Current Workflow (`aegis-v13.nnue` in `v5.3.0` — 1B Unique Bullet S2 Dataset)
 
-Two-step CPU-stream + GPU-train pipeline using `linrock/bullet-training-data` subset S2 (32-byte `bulletformat::ChessBoard` records with both Stockfish CP eval and true Leela game WDL outcomes):
+Two-step CPU-stream + GPU-train pipeline using `linrock/bullet-training-data` subset S2 (32-byte `bulletformat::ChessBoard` records with both Stockfish CP eval and true Leela Chess Zero game WDL outcomes). The experimental `aegis-v15` run produced the calibrated production network shipped as **`networks/aegis-v13.nnue`** in **AegisChess `v5.3.0`** (`+79.5 ± 39.3 Elo` vs `aegis-v12.nnue`, `200g`, `40ms/move`, `OwnBook=false`):
 
-1. **Step 1 — Stream 1B positions (CPU runtime, 0 GPU credits — completed)**: [`16_v15_bullet_s2_cpu_stream.ipynb`](16_v15_bullet_s2_cpu_stream.ipynb) — Streams 20 × 50M shards (`32.00 GB`) into `MyDrive/AegisChess/aegis_v15_bullet_s2/s2_bullet_part00.data`..`part19.data`.
-2. **Step 2 — Train Gen 15 (A100/L4 GPU runtime, ready to run)**: [`17_v15_bullet_s2_gpu_train.ipynb`](17_v15_bullet_s2_gpu_train.ipynb) — Trains `AEGISNN5` (`16x768 -> 512x2 Pairwise -> L1(32) SCReLU -> 8 + skip`, configurable to `hidden=768` or `AEGISNN6`) using low-RAM 100M-position superbatches (`20` superbatches = `2.0B` seen positions, `batch=32768`, `lr=0.0010`, WSD + 4-superbatch SWA, `--wdl 0.25`) and exports `MyDrive/AegisChess/aegis_v15_bullet_s2/aegis-v15.nnue`.
+1. **Step 1 — Stream 1B unique positions (CPU runtime, 0 GPU credits — completed)**: [`16_v15_bullet_s2_cpu_stream.ipynb`](16_v15_bullet_s2_cpu_stream.ipynb) — Streams 20 × 50M shards (`32.00 GB`) into `MyDrive/AegisChess/aegis_v15_bullet_s2/s2_bullet_part00.data`..`part19.data`.
+2. **Step 2 — Train & export calibrated net (A100/L4 GPU runtime — completed)**: [`17_v15_bullet_s2_gpu_train.ipynb`](17_v15_bullet_s2_gpu_train.ipynb) — Trains `AEGISNN5` (`16x768 -> 512x2 Pairwise -> L1(32) SCReLU -> 8 + skip`, configurable to `hidden=768` or `AEGISNN6`) using low-RAM 100M-position superbatches (`20` superbatches = `2.0B` training presentations over `1B` unique records, `batch=32768`, `lr=0.0010`, WSD + 4-superbatch SWA, `--wdl 0.25`, `--eval-scale 0.45`). Note: 32-byte Bullet records lack game IDs, so validation is position-level rather than game-level.
 
 ## Notebook Index
 
@@ -29,7 +29,7 @@ Two-step CPU-stream + GPU-train pipeline using `linrock/bullet-training-data` su
 | 14 | [`14_v14b_8kb_512l1_32h_psqt_50m_ab_gpu_train.ipynb`](14_v14b_8kb_512l1_32h_psqt_50m_ab_gpu_train.ipynb) | GPU | `AEGISNN6` (`8x768 -> 512x2`, `L1=32` + material-init PSQT, 50M A/B) | `aegis-v14b.nnue` |
 | 15 | [`15_v14c_8kb_512l1_32h_50m_ab_gpu_train.ipynb`](15_v14c_8kb_512l1_32h_50m_ab_gpu_train.ipynb) | GPU | `AEGISNN5` (`8x768 -> 512x2`, `L1=32`, no PSQT, 50M A/B) | `aegis-v14c.nnue` |
 | 16 | [`16_v15_bullet_s2_cpu_stream.ipynb`](16_v15_bullet_s2_cpu_stream.ipynb) | CPU | `linrock/bullet-training-data` S2 streamer (1B pos, 32B/rec, CP+WDL) | `s2_bullet_partXX.data` |
-| 17 | [`17_v15_bullet_s2_gpu_train.ipynb`](17_v15_bullet_s2_gpu_train.ipynb) | GPU | `AEGISNN5` (`16x768 -> 512x2`, `L1=32`, 1B Bullet S2, WDL=0.25) | `aegis-v15.nnue` |
+| 17 | [`17_v15_bullet_s2_gpu_train.ipynb`](17_v15_bullet_s2_gpu_train.ipynb) | GPU | `AEGISNN5` (`16x768 -> 512x2`, `L1=32`, 1B unique Bullet S2 / 2.0B presentations, WDL=0.25, `--eval-scale 0.45`) | `aegis-v15.nnue` (shipped as `aegis-v13.nnue` in `v5.3.0`) |
 
 ## Training Datasets
 
