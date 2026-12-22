@@ -61,7 +61,7 @@ UCIEngine::UCIEngine() {
         book_.load_file(resolve_resource("books/aegis-book.bin"));
     }
     bool net_ok = false;
-    for (const char* name : {"aegis-v13", "aegis-v12", "aegis-v11", "aegis-v10", "aegis-v9", "aegis-v8",
+    for (const char* name : {"aegis-v14", "aegis-v13", "aegis-v12", "aegis-v11", "aegis-v10", "aegis-v9", "aegis-v8",
                              "aegis-v7", "aegis-v6", "aegis-v5", "aegis-v4", "aegis-v3", "aegis-v1"}) {
         if (nnue::load_network(resolve_resource(std::string("networks/") + name + ".nnue"))) {
             net_ok = true;
@@ -410,7 +410,7 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name Threads type spin default 1 min 1 max 64\n"
                   << "option name MultiPV type spin default 1 min 1 max 256\n"
                   << "option name UseNNUE type check default true\n"
-                  << "option name EvalFile type string default networks/aegis-v13.nnue\n"
+                  << "option name EvalFile type string default networks/aegis-v14.nnue\n"
                   << "option name OwnBook type check default true\n"
                   << "option name BookBestMove type check default false\n"
                   << "option name BookDepth type spin default 40 min 1 max 100\n"

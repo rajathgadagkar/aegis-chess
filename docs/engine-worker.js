@@ -763,15 +763,15 @@ function negamax(s, depth, alpha, beta, ply, pvOut, allowNull) {
 
 let activeSearchId = 0;
 
-// ---- AegisChess v5.4.0 WebAssembly + NNUE v13 Backend ----
-const WASM_NETWORK_FILE = "aegis-v13.nnue";
-const WASM_CACHE_VER = "5.4.0";
+// ---- AegisChess v5.5.0 WebAssembly + NNUE v14 Backend ----
+const WASM_NETWORK_FILE = "aegis-v14.nnue";
+const WASM_CACHE_VER = "5.5.0";
 
 let wasmMod = null;
 let wasmApi = null;
 let wasmReady = false;
 let wasmNnueActive = false;
-let wasmVersion = "5.4.0";
+let wasmVersion = "5.5.0";
 let wasmRule50State = true;
 let wasmMultiPvState = 1;
 let wasmStreamCtx = null;
@@ -1134,7 +1134,7 @@ self.onmessage = async (e) => {
     }
   }
 
-  // Prefer the real C++17 AegisChess v5.4.0 WASM + NNUE v13 engine
+  // Prefer the real C++17 AegisChess v5.5.0 WASM + NNUE v14 engine
   if (wasmReady && wasmApi) {
     runWasmSearch(id, fen, state, legal, rootTB, data);
     return;
