@@ -22,6 +22,7 @@ Two-step CPU-stream + Bullet CUDA GPU-train pipeline using `linrock/bullet-train
 | 07 | [`07_v13_bullet_s2_cpu_stream.ipynb`](07_v13_bullet_s2_cpu_stream.ipynb) | CPU | `linrock/bullet-training-data` S2 streamer (`1B` unique pos, 32B/rec) for `aegis-v13.nnue` / `v14` | `v5.3.0` |
 | 08 | [`08_v13_16kb_512l1_bullet_s2_gpu_train.ipynb`](08_v13_16kb_512l1_bullet_s2_gpu_train.ipynb) | GPU | `aegis-v13.nnue` — `AEGISNN5` (`(16x768 -> 512)x2 -> 32 -> 8`, `1B` unique / `2.0B` pres, `--eval-scale 0.45`) | `v5.3.0` |
 | 09 | [`09_v14_16kb_1024pw_bullet_t4_train.ipynb`](09_v14_16kb_1024pw_bullet_t4_train.ipynb) | T4/L4/A100 | `aegis-v14.nnue` — Bullet CUDA `AEGISNN4` (`(16x768 -> 1024)x2 -> 8` Pairwise, `24.0B` pos-passes, `--eval-scale 0.30`) | `v5.5.0` |
+| 10 | [`10_v15_16kb_1024pw_l1_bullet_t4_train.ipynb`](10_v15_16kb_1024pw_l1_bullet_t4_train.ipynb) | T4/L4/A100 | `aegis-v15` (in progress) — Bullet CUDA `AEGISNN6` (`(16x768 -> 1024)x2 Pairwise -> L1(16) SCReLU -> 8` + Skip + PSQT, 5-ckpt SWA) | `v5.6.0` (next) |
 
 ## Training Datasets
 
