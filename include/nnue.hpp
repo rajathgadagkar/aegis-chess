@@ -10,9 +10,9 @@
 namespace chess {
 namespace nnue {
 
-constexpr int KING_BUCKETS    = 16;   // Up to 16 horizontally-mirrored king buckets (supports 4, 8, and 16)
+constexpr int KING_BUCKETS    = 32;   // Up to 32 horizontally-mirrored king buckets (supports 4, 8, 16, and 32)
 constexpr int BASE_INPUT_SIZE = 768;  // 2 perspectives * 6 piece types * 64 squares
-constexpr int INPUT_SIZE      = KING_BUCKETS * BASE_INPUT_SIZE; // 12288 max king-bucketed features
+constexpr int INPUT_SIZE      = KING_BUCKETS * BASE_INPUT_SIZE; // 24576 max king-bucketed features
 constexpr int HIDDEN_SIZE     = 1024; // Max L0/FT size per perspective (supports up to 1024)
 constexpr int OUTPUT_BUCKETS  = 8;    // Material-phase output heads by piece count
 constexpr int L1_SIZE         = 16;   // Default hidden layer width for 2-layer AEGISNN5 networks
@@ -61,7 +61,18 @@ inline int king_bucket_16(Color persp, int king_sq) {
     return 14 + outer;                    // 14..15
 }
 
+// 32-bucket horizontally-mirrored king layout:
+// Every mirrored king square (e/f/g/h x ranks 1..8) gets its own dedicated bucket (0..31).
+inline int king_bucket_32(Color persp, int king_sq) {
+    const int rel_ksq = (persp == WHITE) ? king_sq : (king_sq ^ 56);
+    const int r  = rel_ksq >> 3;
+    const int f  = rel_ksq & 7;
+    const int mf = (f < 4) ? (f ^ 7) : f; // mirrored file in 4..7
+    return r * 4 + (mf - 4);              // 0..31
+}
+
 inline int king_bucket(Color persp, int king_sq, uint8_t num_kb = KING_BUCKETS) {
+    if (num_kb == 32) return king_bucket_32(persp, king_sq);
     if (num_kb == 16) return king_bucket_16(persp, king_sq);
     int b8 = king_bucket_8(persp, king_sq);
     return (num_kb == 4) ? (b8 >> 1) : b8;
@@ -72,7 +83,7 @@ inline int king_mirror_mask(int king_sq, bool mirrored) {
     return (mirrored && ((king_sq & 7) < 4)) ? 7 : 0;
 }
 
-// Combined bucket + mirror state index (0..31) for Finny table indexing and refresh detection.
+// Combined bucket + mirror state index (0..63) for Finny table indexing and refresh detection.
 inline int king_state(Color persp, int king_sq, bool mirrored, uint8_t num_kb = KING_BUCKETS) {
     return (king_bucket(persp, king_sq, num_kb) << 1) | (king_mirror_mask(king_sq, mirrored) ? 1 : 0);
 }
@@ -167,7 +178,7 @@ public:
 
     int evaluate(const Board& board, int ply, const Network& net) const {
         materialize(ply, board, net);
-        return evaluate_accumulator(stack_[ply], board.side(), popcount(board.all_occ()), net);
+        return evaluate_accumulator(stack_[acc_idx_[ply]], board.side(), popcount(board.all_occ()), net);
     }
     int evaluate(const Board& board, int ply) const {
         return evaluate(board, ply, global_network());
@@ -175,7 +186,7 @@ public:
 
     const Accumulator& at(const Board& board, int ply, const Network& net) const {
         materialize(ply, board, net);
-        return stack_[ply];
+        return stack_[acc_idx_[ply]];
     }
     const Accumulator& at(const Board& board, int ply) const {
         return at(board, ply, global_network());
@@ -214,6 +225,7 @@ private:
     void materialize(int ply, const Board& board, const Network& net) const;
 
     mutable std::array<Accumulator, MAX_PLY + 2> stack_{};
+    mutable std::array<int, MAX_PLY + 2> acc_idx_{};
     mutable std::array<DirtyMove, MAX_PLY + 2> dirty_{};
     mutable FinnyEntry finny_[2][KING_BUCKETS * 2]{};
     mutable const Network* finny_net_ = nullptr;

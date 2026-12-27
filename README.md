@@ -6,11 +6,11 @@
 
 ### A strong, from-scratch C++17 chess engine &amp; in-browser Play/Analysis Studio
 
-`v5.5.0` &middot; `~3540+ Elo` &middot; `Pure C++17` &middot; `GPLv3`
+`v5.5.1` &middot; `~3560+ Elo` &middot; `Pure C++17` &middot; `GPLv3`
 
 <br>
 
-**[▶ Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** &nbsp;&middot;&nbsp; **[Overview](#what-is-aegischess)** &nbsp;&middot;&nbsp; **[Highlights](#highlights-v550)** &nbsp;&middot;&nbsp; **[Quick Start](#quick-start)** &nbsp;&middot;&nbsp; **[Architecture](#engine-architecture)** &nbsp;&middot;&nbsp; **[UCI Options](#uci-options)** &nbsp;&middot;&nbsp; **[Progression](#development-progression)**
+**[▶ Launch Live Web Studio](https://rajathgadagkar.github.io/aegis-chess/)** &nbsp;&middot;&nbsp; **[Overview](#what-is-aegischess)** &nbsp;&middot;&nbsp; **[Highlights](#highlights-v551)** &nbsp;&middot;&nbsp; **[Quick Start](#quick-start)** &nbsp;&middot;&nbsp; **[Architecture](#engine-architecture)** &nbsp;&middot;&nbsp; **[UCI Options](#uci-options)** &nbsp;&middot;&nbsp; **[Progression](#development-progression)**
 
 </div>
 
@@ -18,7 +18,7 @@
 
 ## What is AegisChess?
 
-**AegisChess** is an independent, open-source chess engine written completely from scratch in modern **C++17** &mdash; with zero external libraries or third-party engine code. Playing at **~3540 Elo** (well above human Grandmaster strength), it is designed to be fast, self-contained, and easy for anyone to try, study, or build on.
+**AegisChess** is an independent, open-source chess engine written completely from scratch in modern **C++17** &mdash; with zero external libraries or third-party engine code. Playing at **~3560 Elo** (well above human Grandmaster strength), it is designed to be fast, self-contained, and easy for anyone to try, study, or build on.
 
 Whether you are new to chess engines or an experienced developer, there are two easy ways to use it:
 
@@ -40,12 +40,12 @@ Every new idea &mdash; from search tweaks to neural network generations &mdash; 
 
 ---
 
-## Highlights (`v5.5.0`)
+## Highlights (`v5.5.1`)
 
 | Area | Specification &amp; Verified Metrics |
 | :--- | :--- |
-| **Calibrated Strength** | **~3540+ Elo** (`v5.5.0` **`+33.1 ± 22.2 Elo`**, **LOS `99.8%`** over `v5.4.0` across `400g` [`+47.2 ± 35.4` @ `40ms` + `+19.1 ± 27.0` @ `100ms`], powered by Bullet CUDA `aegis-v14.nnue`) |
-| **Throughput** | **`2.3&ndash;2.5M nps`** single-threaded (`3,284,197` bench nodes, `-7.0%` nodes vs `v5.4.0`) and **`9M+ nps`** on 4 cores on Apple Silicon with ARM NEON, **branchless sparse NNZ AVX2** (**+9.1% NPS** on native x86-64 AVX2), WASM SIMD128 inference, lockless XOR-verified atomic TT with **Linux 2 MB Transparent Huge Pages**, and deferred NNUE accumulator updates |
+| **Calibrated Strength** | **~3560+ Elo** (`v5.5.1` **`+18.3 Elo`**, **LOS `95.6%`** over `v5.5.0` across `400g` [`+24.4 ± 32.7` @ `40ms` + `+12.2 ± 26.6` @ `100ms`]; `+51 Elo` over `v5.4.0`) |
+| **Throughput** | **`2.5M+ nps`** single-threaded with `make pgo` (`+7.2%` NPS, `3,270,062` bench nodes, `-0.43%` nodes vs `v5.5.0`) and **`9M+ nps`** on 4 cores on Apple Silicon with ARM NEON, **zero-copy `push_null` NNUE accumulator aliasing**, **early `skip_quiets` LMP gating**, **branchless sparse NNZ AVX2** (**+9.1% NPS** on native x86-64 AVX2), WASM SIMD128 inference, and lockless XOR-verified atomic TT with **Linux 2 MB Transparent Huge Pages** |
 | **Evaluation** | **16-Bucket 1024-Wide Pairwise NNUE Gen 14** (`AEGISNN4`, `(16x768 -> 1024)x2 -> 8`, `24.0 MB`, trained via Bullet CUDA across **`240` superbatches = `24.0B` position-passes** on **`1B` unique Bullet S2 positions** with `0.30` calibrated output scale, Finny tables with network-generation invalidation, backward-compatible `AEGISNN5`&ndash;`AEGISNN1` loader) + **Search Optimism** &amp; automatic Texel-tuned tapered HCE fallback |
 | **Search &amp; Endgames** | **Search Optimism** (material-scaled root-score bias), full UCI **Ponder** (`ponder`/`ponderhit`/`bestmove ... ponder ...`, opt-in default `false`), cache-line-aligned Lazy SMP (`SKIP_SIZE`/`SKIP_PHASE` diversification + MultiPV-safe weighted thread voting), lockless XOR-verified 64-bit atomic 6-way TT, TT-first deferred movegen, dedicated check-evasion generator, 7th-rank pawn push &amp; negative-LMR extensions, exact ply-100 checkmate-over-rule-50 &amp; built-in KPK promotion/KBNvK mop-up endgame conversion, passed-pawn-span OCB &amp; late 50-move endgame dampening, complexity-aware LMR, Singular Extensions / Multi-Cut, ProbCut, 6-ply continuation history, 7-table gravity correction history (including `TT_UPPER` fail-lows), and continuous NodeTM + smoothed falling-eval time management |
 | **Books &amp; Tablebases** | **Zero-RAM on-disk Polyglot `.bin`** (`books/Cerebellum3Merge.bin`, `170 MB`, `11,123,374` entries via `make cerebellum`; falls back to bundled `books/aegis-book.bin` with `21,315` positions and `1,653`-pos built-in repertoire, `BookDepth=40`) + **full 3..7-piece Syzygy WDL/DTZ** memory-mapped probing with **TB Swindle** &amp; **TB Fighting Draw** modes, `go ... searchmoves`, and exact retrograde KPK bitbase |
@@ -180,9 +180,9 @@ make tuner
 
 ---
 
-## Web Playground &amp; Analysis Studio (`v5.5.0`)
+## Web Playground &amp; Analysis Studio (`v5.5.1`)
 
-The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[rajathgadagkar.github.io/aegis-chess](https://rajathgadagkar.github.io/aegis-chess/)**, powered directly by the real C++17 **AegisChess `v5.5.0` + `aegis-v14.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128` with native WASM SIMD128 NNUE kernels, with automatic JS fallback):
+The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[rajathgadagkar.github.io/aegis-chess](https://rajathgadagkar.github.io/aegis-chess/)**, powered directly by the real C++17 **AegisChess `v5.5.1` + `aegis-v14.nnue`** engine compiled to WebAssembly (`make wasm`, `-O3 -msimd128` with native WASM SIMD128 NNUE kernels, with automatic JS fallback):
 
 | Feature | Details |
 | :--- | :--- |
@@ -197,11 +197,12 @@ The `docs/` directory hosts a zero-dependency GitHub Pages chess studio at **[ra
 
 Every major search and evaluation milestone is tracked against its immediate predecessor via fixed-position benchmarks and head-to-head matches:
 
-### `v5.0.0` &ndash; `v5.5.0` &amp; `v4.0.0` &ndash; `v4.19.0` (Bullet CUDA 16-Bucket 1024-Wide Pairwise NNUE Gen 14, Correctness &amp; Timed Search Hardening, Search Optimism, UCI Ponder, AVX2 Sparse NNZ L1, 7-Piece Syzygy, Polyglot/Cerebellum)
+### `v5.0.0` &ndash; `v5.5.1` &amp; `v4.0.0` &ndash; `v4.19.0` (Zero-Copy Null-Move NNUE &amp; Early LMP, Bullet CUDA 16-Bucket 1024-Wide Pairwise NNUE Gen 14, Correctness &amp; Timed Search Hardening, Search Optimism, UCI Ponder, AVX2 Sparse NNZ L1, 7-Piece Syzygy, Polyglot/Cerebellum)
 
 | Version | Key Additions | Bench | Measured Gain |
 | :--- | :--- | :---: | :---: |
-| **`v5.5.0`** | **16-Bucket 1024-Wide Pairwise NNUE Gen 14 (`networks/aegis-v14.nnue`, `AEGISNN4`, `24.0 MB`, `24.0B` Leela Bullet S2 position-passes)**: `(16x768 -> 1024)x2 -> 8` net trained natively in Rust/CUDA via `bullet_lib` (`240` superbatches, cosine LR `0.001 -> 0.00001`, `wdl=0.25`, `0.30` calibrated output scale), synced Web Studio (`docs/aegis-v14.nnue`) &amp; official `notebooks/` (`103/103` tests) | `3,284,197` (40p d12, `2.37M nps`, `-7.0%` nodes) | **+33.1 ± 22.2 Elo** (`400g` `OwnBook=false`, `99.8%` LOS: `+47.2` @ `40ms` + `+19.1` @ `100ms`) |
+| **`v5.5.1`** | **Zero-Copy Null-Move NNUE, Early `skip_quiets` LMP &amp; PGO**: Ply-indexed `AccumulatorStack::push_null` aliasing parent accumulators (eliminating 4 KB `memcpy` on null moves), early `skip_quiets` gate before `STAGE_KILLERS`/`STAGE_GEN_QUIETS` once `legal_moves >= lmp_limit`, and Clang PGO (`+7.2%` NPS, `103/103` tests) | `3,270,062` (40p d12, `+7.2%` PGO nps, `-0.43%` nodes) | **+18.3 Elo** (`400g` `OwnBook=false`, `95.6%` LOS: `+24.4 ± 32.7` @ `40ms` + `+12.2 ± 26.6` @ `100ms`) |
+| `v5.5.0` | **16-Bucket 1024-Wide Pairwise NNUE Gen 14 (`networks/aegis-v14.nnue`, `AEGISNN4`, `24.0 MB`, `24.0B` Leela Bullet S2 position-passes)**: `(16x768 -> 1024)x2 -> 8` net trained natively in Rust/CUDA via `bullet_lib` (`240` superbatches, cosine LR `0.001 -> 0.00001`, `wdl=0.25`, `0.30` calibrated output scale), synced Web Studio (`docs/aegis-v14.nnue`) &amp; official `notebooks/` (`103/103` tests) | `3,284,197` (40p d12, `2.37M nps`, `-7.0%` nodes) | **+33.1 ± 22.2 Elo** (`400g` `OwnBook=false`, `99.8%` LOS: `+47.2` @ `40ms` + `+19.1` @ `100ms`) |
 | `v5.4.0` | **Search/TT Hardening &amp; Timed-Play Fixes**: Binary-relative NNUE/book resolution + missing-NNUE stderr warning, conditional en-passant Zobrist hashing, ply-aware threefold repetition (`is_repetition(ply)`), `Clear Hash` UCI button + `64 GB` Hash cap, interrupted-iteration root best-move preservation, Linux 2 MB Transparent Huge Pages (`MADV_HUGEPAGE`) for TT, and cleaned official-only `notebooks/` (`103/103` tests) | `3,532,979` (40p d12, `2.54M nps`) | **+7.0 ± 22.9 Elo** (`400g` timed, `72.5%` LOS) + Linux THP TLB speedup |
 | `v5.3.0` | **16-Bucket Wide Pairwise NNUE Gen 13 (`networks/aegis-v13.nnue`, `AEGISNN5`, `12.14 MB`, `2.0B` Leela Bullet S2 positions)**: `(16x768 -> 512)x2 -> 32 -> 8` WSD+SWA net trained across 20 superbatches on Leela S2 (`wdl=0.25`) with `0.45` calibrated output scale + `--eval-scale` GPU export support (`103/103` tests) | `3,212,227` (40p d12, `2.51M nps`) | **+79.5 ± 39.3 Elo** (`200g` `40ms`, `61.3%`, `100.0%` LOS) |
 | `v5.2.0` | **Search Optimism, `TT_UPPER` Correction History Fix &amp; Smoothed Falling-Eval TM**: Per-side `Worker::optimism[2]` driven by smoothed root `avg_score` blended into `scale_eval` by remaining material, `TT_UPPER` fail-low correction-history updates even when `best_move` is a capture, and smoothed `max(score_drop, avg_drop)` time management (`102/102` tests) | `3,234,251` (40p d12, `2.86M nps`) | **+21.7 ± 23.1 Elo** (`400g` `50ms`, `96.8%` LOS) &middot; **+19.7 Elo** (`600g`, `98.1%` LOS) |
@@ -286,6 +287,7 @@ Every major search and evaluation milestone is tracked against its immediate pre
 - [x] `v5.3.0`: 16-Bucket Wide Pairwise NNUE Gen 13 (`(16x768 -> 512)x2 -> 32 -> 8`, `networks/aegis-v13.nnue`, `12.14 MB`, `2.0B` Leela Bullet S2 positions, `0.45` calibrated output scale, `+79.5 ± 39.3 Elo` / `100.0%` LOS over `v5.2.0`)
 - [x] `v5.4.0`: Correctness, UCI &amp; timed-play hardening (binary-relative NNUE/book paths, conditional EP hashing, ply-aware threefold repetition, `Clear Hash`, `64 GB` Hash cap, interrupted-iteration root move preservation `+7.0 ± 22.9 Elo` over `400g`, Linux THP TT)
 - [x] `v5.5.0`: Bullet CUDA 16-Bucket 1024-Wide Pairwise NNUE Gen 14 (`(16x768 -> 1024)x2 -> 8`, `networks/aegis-v14.nnue`, `24.0 MB`, `240` superbatches = `24.0B` Leela Bullet S2 position-passes, `0.30` calibrated output scale, `+33.1 ± 22.2 Elo` / `99.8%` LOS over `v5.4.0` across `400g`)
+- [x] `v5.5.1`: Zero-copy `push_null` NNUE accumulator aliasing, early `skip_quiets` LMP gate &amp; Clang PGO (`+18.3 Elo` / `95.6%` LOS over `v5.5.0` across `400g`, `+7.2%` PGO NPS, `103/103` tests)
 - [ ] Next Elo jump: `aegis-v15.nnue` (1024+ FT with multi-layer `AEGISNN5`/`AEGISNN6` PSQT dual-head scaling + SPSA retune) toward `3600+` Elo
 
 ---

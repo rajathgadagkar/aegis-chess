@@ -1188,6 +1188,10 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                 killer_idx = 0;
                 stage = STAGE_KILLERS;
             } else if (stage == STAGE_KILLERS) {
+                if (!skip_quiets && !is_root && !is_pv && !in_chk && !mate_threat && excluded.is_null() &&
+                    best_score > -SCORE_MATE_IN_MAX && depth <= 8 && legal_moves >= lmp_limit) {
+                    skip_quiets = true;
+                }
                 if (skip_quiets) {
                     bad_cap_idx = 0;
                     stage = STAGE_BAD_CAPS;
@@ -1211,6 +1215,10 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                 }
                 stage = STAGE_GEN_QUIETS;
             } else if (stage == STAGE_GEN_QUIETS) {
+                if (!skip_quiets && !is_root && !is_pv && !in_chk && !mate_threat && excluded.is_null() &&
+                    best_score > -SCORE_MATE_IN_MAX && depth <= 8 && legal_moves >= lmp_limit) {
+                    skip_quiets = true;
+                }
                 if (skip_quiets) {
                     bad_cap_idx = 0;
                     stage = STAGE_BAD_CAPS;

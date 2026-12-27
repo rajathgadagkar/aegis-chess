@@ -456,7 +456,7 @@ bool load_network(const std::string& path, bool compact) {
         in.read(reinterpret_cast<char*>(&hid_sz), sizeof(hid_sz));
         in.read(reinterpret_cast<char*>(&l1_sz), sizeof(l1_sz));
         in.read(reinterpret_cast<char*>(&buckets), sizeof(buckets));
-        if (!in || (kb != 4 && kb != 8 && kb != 16) || base_in != BASE_INPUT_SIZE ||
+        if (!in || (kb != 4 && kb != 8 && kb != 16 && kb != 32) || base_in != BASE_INPUT_SIZE ||
             hid_sz == 0 || hid_sz > HIDDEN_SIZE || (hid_sz % 64) != 0 ||
             (l1_sz != 16 && l1_sz != 32) || buckets != OUTPUT_BUCKETS) {
             return false;
@@ -506,7 +506,7 @@ bool load_network(const std::string& path, bool compact) {
         in.read(reinterpret_cast<char*>(&base_in), sizeof(base_in));
         in.read(reinterpret_cast<char*>(&hid_sz), sizeof(hid_sz));
         in.read(reinterpret_cast<char*>(&buckets), sizeof(buckets));
-        if (!in || (kb != 4 && kb != 8 && kb != 16) || base_in != BASE_INPUT_SIZE ||
+        if (!in || (kb != 4 && kb != 8 && kb != 16 && kb != 32) || base_in != BASE_INPUT_SIZE ||
             hid_sz == 0 || hid_sz > HIDDEN_SIZE || (hid_sz % 64) != 0 || buckets != OUTPUT_BUCKETS) {
             return false;
         }
@@ -534,7 +534,7 @@ bool load_network(const std::string& path, bool compact) {
         in.read(reinterpret_cast<char*>(&base_in), sizeof(base_in));
         in.read(reinterpret_cast<char*>(&hid_sz), sizeof(hid_sz));
         in.read(reinterpret_cast<char*>(&buckets), sizeof(buckets));
-        if (!in || (kb != 4 && kb != 8 && kb != 16) || base_in != BASE_INPUT_SIZE ||
+        if (!in || (kb != 4 && kb != 8 && kb != 16 && kb != 32) || base_in != BASE_INPUT_SIZE ||
             hid_sz == 0 || hid_sz > HIDDEN_SIZE || buckets != OUTPUT_BUCKETS) {
             return false;
         }
@@ -1516,6 +1516,7 @@ void AccumulatorStack::refresh_perspective(Color persp, int ks, const Board& boa
 }
 
 void AccumulatorStack::refresh(const Board& board, int ply, const Network& net) {
+    acc_idx_[ply] = ply;
     Accumulator& acc = stack_[ply];
     const int w_ks = king_state(WHITE, board.king_sq(WHITE), net.mirrored, net.num_king_buckets);
     const int b_ks = king_state(BLACK, board.king_sq(BLACK), net.mirrored, net.num_king_buckets);
@@ -1530,17 +1531,26 @@ void AccumulatorStack::refresh(const Board& board, int ply, const Network& net) 
 
 void AccumulatorStack::push_null(int ply) {
     DirtyMove& dm = dirty_[ply + 1];
-    dm.dirty = true;
     dm.is_null = true;
     dm.has_sub2 = false;
     dm.has_add2 = false;
     dm.refresh_w = false;
     dm.refresh_b = false;
-    dm.white_ks = dirty_[ply].dirty ? dirty_[ply].white_ks : stack_[ply].white_ks;
-    dm.black_ks = dirty_[ply].dirty ? dirty_[ply].black_ks : stack_[ply].black_ks;
+    if (!dirty_[ply].dirty) {
+        acc_idx_[ply + 1] = acc_idx_[ply];
+        dm.dirty = false;
+        dm.white_ks = stack_[acc_idx_[ply]].white_ks;
+        dm.black_ks = stack_[acc_idx_[ply]].black_ks;
+    } else {
+        acc_idx_[ply + 1] = ply + 1;
+        dm.dirty = true;
+        dm.white_ks = dirty_[ply].white_ks;
+        dm.black_ks = dirty_[ply].black_ks;
+    }
 }
 
 void AccumulatorStack::push_move(Color us, Piece moving, Piece captured, Move m, int ply, const Network& net) {
+    acc_idx_[ply + 1] = ply + 1;
     DirtyMove& dm = dirty_[ply + 1];
     dm.dirty = true;
     dm.is_null = false;
@@ -1641,20 +1651,19 @@ void AccumulatorStack::materialize(int ply, const Board& board, const Network& n
     if (!any_refresh_w && !any_refresh_b) {
         for (int j = clean + 1; j <= ply; ++j) {
             const DirtyMove& dm = dirty_[j];
-            const Accumulator& src = stack_[j - 1];
+            if (dm.is_null) {
+                acc_idx_[j] = acc_idx_[j - 1];
+                dirty_[j].dirty = false;
+                continue;
+            }
+            const Accumulator& src = stack_[acc_idx_[j - 1]];
             Accumulator& dst = stack_[j];
+            acc_idx_[j] = j;
             const int w_kb = dm.white_ks >> 1, w_m = (dm.white_ks & 1) ? 7 : 0;
             const int b_kb = dm.black_ks >> 1, b_m = (dm.black_ks & 1) ? 7 : 0;
             dst.white_ks = dm.white_ks;
             dst.black_ks = dm.black_ks;
-            if (dm.is_null) {
-                std::memcpy(dst.white, src.white, acc_bytes);
-                std::memcpy(dst.black, src.black, acc_bytes);
-                if (net.has_psqt) {
-                    std::memcpy(dst.psqt_white, src.psqt_white, sizeof(dst.psqt_white));
-                    std::memcpy(dst.psqt_black, src.psqt_black, sizeof(dst.psqt_black));
-                }
-            } else if (dm.has_sub2 && !dm.has_add2) {
+            if (dm.has_sub2 && !dm.has_add2) {
                 capture_feature(src, dst, w_kb, w_m, b_kb, b_m,
                                 dm.sub1_p, dm.sub1_sq, dm.sub2_p, dm.sub2_sq, dm.add1_p, dm.add1_sq, net);
             } else if (dm.has_sub2 && dm.has_add2) {
@@ -1699,6 +1708,7 @@ void AccumulatorStack::materialize(int ply, const Board& board, const Network& n
     const int cur_b_ks = king_state(BLACK, board.king_sq(BLACK), net.mirrored, net.num_king_buckets);
     const int cur_w_kb = cur_w_ks >> 1, cur_w_m = (cur_w_ks & 1) ? 7 : 0;
     const int cur_b_kb = cur_b_ks >> 1, cur_b_m = (cur_b_ks & 1) ? 7 : 0;
+    acc_idx_[ply] = ply;
     Accumulator& target = stack_[ply];
     target.white_ks = static_cast<uint8_t>(cur_w_ks);
     target.black_ks = static_cast<uint8_t>(cur_b_ks);
@@ -1708,9 +1718,10 @@ void AccumulatorStack::materialize(int ply, const Board& board, const Network& n
     } else {
         for (int j = clean + 1; j <= ply; ++j) {
             const DirtyMove& dm = dirty_[j];
-            const int16_t* sw = stack_[j - 1].white;
+            const int src_i = (j == clean + 1) ? acc_idx_[clean] : (j - 1);
+            const int16_t* sw = stack_[src_i].white;
             int16_t* dw = stack_[j].white;
-            const int32_t* sp = stack_[j - 1].psqt_white;
+            const int32_t* sp = stack_[src_i].psqt_white;
             int32_t* dp = stack_[j].psqt_white;
             if (dm.is_null) {
                 std::memcpy(dw, sw, acc_bytes);
@@ -1750,9 +1761,10 @@ void AccumulatorStack::materialize(int ply, const Board& board, const Network& n
     } else {
         for (int j = clean + 1; j <= ply; ++j) {
             const DirtyMove& dm = dirty_[j];
-            const int16_t* sb = stack_[j - 1].black;
+            const int src_i = (j == clean + 1) ? acc_idx_[clean] : (j - 1);
+            const int16_t* sb = stack_[src_i].black;
             int16_t* db = stack_[j].black;
-            const int32_t* sp = stack_[j - 1].psqt_black;
+            const int32_t* sp = stack_[src_i].psqt_black;
             int32_t* dp = stack_[j].psqt_black;
             if (dm.is_null) {
                 std::memcpy(db, sb, acc_bytes);
