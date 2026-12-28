@@ -386,6 +386,8 @@ void UCIEngine::handle_bench(int depth) {
     int bench_depth = std::clamp(depth, 1, 32);
     searcher_.clear_tt();
     uint64_t total_nodes = 0;
+    uint64_t total_small_evals = 0;
+    uint64_t total_big_evals = 0;
     auto t0 = std::chrono::steady_clock::now();
 
     for (const auto& fen : BENCH_FENS) {
@@ -397,13 +399,21 @@ void UCIEngine::handle_bench(int depth) {
         lim.silent = true;
         SearchResult r = searcher_.search(b, lim);
         total_nodes += r.nodes;
+        total_small_evals += r.small_evals;
+        total_big_evals += r.big_evals;
     }
 
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                   std::chrono::steady_clock::now() - t0)
                   .count();
     uint64_t nps = (total_nodes * 1000ULL) / static_cast<uint64_t>(std::max<int64_t>(1, ms));
-    std::cout << total_nodes << " nodes " << nps << " nps (" << ms << " ms)" << std::endl;
+    std::cout << total_nodes << " nodes " << nps << " nps (" << ms << " ms)";
+    if (nnue::is_small_loaded() && (total_small_evals + total_big_evals) > 0) {
+        uint64_t tot = total_small_evals + total_big_evals;
+        double pct = (100.0 * static_cast<double>(total_small_evals)) / static_cast<double>(tot);
+        std::cout << " [SmallNet: " << total_small_evals << "/" << tot << " (" << pct << "%)]";
+    }
+    std::cout << std::endl;
 }
 
 void UCIEngine::handle_command(const std::string& line) {

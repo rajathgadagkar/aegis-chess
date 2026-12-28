@@ -298,9 +298,11 @@ int Searcher::raw_eval_unscaled(const Worker& w, const Board& board, int ply) co
         if (std::abs(simple) >= small_net_threshold_) {
             int small_ev = w.small_nnue_stack.evaluate(board, ply, nnue::global_small_network());
             if (std::abs(small_ev) >= 250) {
+                ++w.local_small_evals;
                 return small_ev;
             }
         }
+        ++w.local_big_evals;
     }
     return w.nnue_stack.evaluate(board, ply);
 }
@@ -1679,6 +1681,8 @@ SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& li
     w.nodes.store(0, std::memory_order_relaxed);
     w.local_tb_hits = 0;
     w.tb_hits.store(0, std::memory_order_relaxed);
+    w.local_small_evals = 0;
+    w.local_big_evals = 0;
     w.root_excluded.clear();
     w.root_allowed = tb_root_filter_;
     for (int p = 0; p < Worker::LOW_PLY_SIZE; ++p) {
@@ -2176,6 +2180,13 @@ SearchResult Searcher::search(Board& board, const SearchLimits& limits) {
     SearchResult result = std::move(results[best_idx]);
     result.nodes = total_nodes();
     result.tb_hits = total_tb_hits();
+    uint64_t se = 0, be = 0;
+    for (const auto& wk : workers_) {
+        se += wk->local_small_evals;
+        be += wk->local_big_evals;
+    }
+    result.small_evals = se;
+    result.big_evals = be;
     result.elapsed_ms = elapsed_ms();
     return result;
 }

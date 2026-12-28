@@ -54,6 +54,8 @@ struct SearchResult {
     int depth = 0;
     uint64_t nodes = 0;
     uint64_t tb_hits = 0;
+    uint64_t small_evals = 0;
+    uint64_t big_evals = 0;
     int64_t elapsed_ms = 0;
     std::vector<Move> pv;
     std::vector<PvLine> multipv_lines;
@@ -96,6 +98,8 @@ private:
         int optimism[COLOR_NB]{};
         uint64_t local_nodes = 0;
         uint64_t local_tb_hits = 0;
+        mutable uint64_t local_small_evals = 0;
+        mutable uint64_t local_big_evals = 0;
         alignas(64) std::atomic<uint64_t> nodes{0};
         alignas(64) std::atomic<uint64_t> tb_hits{0};
         Move killers[MAX_PLY][2]{};

@@ -15,8 +15,8 @@ namespace nnue {
 constexpr int KING_BUCKETS      = 32;   // Up to 32 horizontally-mirrored king buckets (supports 4, 8, 16, and 32)
 constexpr int BASE_INPUT_SIZE   = 768;  // 2 perspectives * 6 piece types * 64 squares
 constexpr int INPUT_SIZE        = KING_BUCKETS * BASE_INPUT_SIZE; // 24576 max king-bucketed features
-constexpr int HIDDEN_SIZE       = 1536; // Max L0/FT size per perspective (supports up to 1536)
-constexpr int SMALL_HIDDEN_SIZE = 512;  // Max L0/FT size for Dual-Net SmallNet (256 or 512)
+constexpr int HIDDEN_SIZE       = 2048; // Max L0/FT size per perspective (supports up to 2048)
+constexpr int SMALL_HIDDEN_SIZE = 512;  // Max L0/FT size for Dual-Net SmallNet (128, 256, or 512)
 constexpr int OUTPUT_BUCKETS    = 8;    // Material-phase output heads by piece count
 constexpr int L1_SIZE           = 16;   // Default hidden layer width for 2-layer AEGISNN5 networks
 constexpr int MAX_L1_SIZE       = 32;   // Max hidden layer width for AEGISNN5/AEGISNN6 networks (16 or 32)
@@ -134,7 +134,7 @@ using SmallAccumulator = AccumulatorT<SMALL_HIDDEN_SIZE>;
 
 struct alignas(64) Network {
     // Dynamically allocated to exact (num_king_buckets * BASE_INPUT_SIZE * active_hidden)
-    // so Dual-Net (1536 BigNet + 256 SmallNet) stays lean in RAM (~44 MB total, 0 B when unloaded).
+    // so Dual-Net (2048 BigNet + 128 SmallNet) stays lean in RAM (~51 MB total, 0 B when unloaded).
     std::vector<int16_t> ft_weights;
     alignas(64) int16_t ft_biases[HIDDEN_SIZE]{};
     alignas(64) int16_t out_weights[OUTPUT_BUCKETS][2 * HIDDEN_SIZE]{};
