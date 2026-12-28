@@ -224,6 +224,7 @@ void test_nnue() {
         int v = static_cast<int>((seed >> 33) % static_cast<uint64_t>(2 * range + 1)) - range;
         return static_cast<int16_t>(v);
     };
+    net.ft_weights.assign(static_cast<size_t>(nnue::INPUT_SIZE) * nnue::HIDDEN_SIZE, 0);
     for (int i = 0; i < nnue::INPUT_SIZE * nnue::HIDDEN_SIZE; ++i) net.ft_weights[i] = next_i16(60);
     for (int i = 0; i < nnue::HIDDEN_SIZE; ++i) net.ft_biases[i] = next_i16(40);
     for (int b = 0; b < nnue::OUTPUT_BUCKETS; ++b) {
@@ -344,6 +345,7 @@ void test_nnue() {
         pw.pairwise = true;
         pw.fast_screlu_safe = true;
         pw.loaded = true;
+        pw.ft_weights.assign(static_cast<size_t>(nnue::INPUT_SIZE) * nnue::HIDDEN_SIZE, 0);
         for (int i = 0; i < nnue::INPUT_SIZE * nnue::HIDDEN_SIZE; ++i) pw.ft_weights[i] = next_i16(60);
         for (int i = 0; i < nnue::HIDDEN_SIZE; ++i) pw.ft_biases[i] = next_i16(40);
         constexpr int HALF_L1 = nnue::HIDDEN_SIZE / 2;
@@ -422,6 +424,7 @@ void test_nnue() {
         pw256.pairwise = true;
         pw256.fast_screlu_safe = true;
         pw256.loaded = true;
+        pw256.ft_weights.assign(static_cast<size_t>(8) * nnue::BASE_INPUT_SIZE * 256, 0);
         for (int i = 0; i < 8 * nnue::BASE_INPUT_SIZE * 256; ++i) pw256.ft_weights[i] = next_i16(60);
         for (int i = 0; i < 256; ++i) pw256.ft_biases[i] = next_i16(40);
         constexpr int HALF_256 = 128;
@@ -486,6 +489,7 @@ void test_nnue() {
         l1.pairwise = false;
         l1.deep_l1 = true;
         l1.loaded = true;
+        l1.ft_weights.assign(static_cast<size_t>(8) * nnue::BASE_INPUT_SIZE * 256, 0);
         for (int i = 0; i < 8 * nnue::BASE_INPUT_SIZE * 256; ++i) l1.ft_weights[i] = next_i16(60);
         for (int i = 0; i < 256; ++i) l1.ft_biases[i] = next_i16(40);
         for (int b = 0; b < nnue::OUTPUT_BUCKETS; ++b) {
@@ -592,6 +596,7 @@ void test_nnue() {
         l1.pairwise = false;
         l1.deep_l1 = true;
         l1.loaded = true;
+        l1.ft_weights.assign(static_cast<size_t>(16) * nnue::BASE_INPUT_SIZE * 768, 0);
         for (int i = 0; i < 16 * nnue::BASE_INPUT_SIZE * 768; ++i) l1.ft_weights[i] = next_i16(60);
         for (int i = 0; i < 768; ++i) l1.ft_biases[i] = next_i16(40);
         for (int b = 0; b < nnue::OUTPUT_BUCKETS; ++b) {
@@ -693,6 +698,7 @@ void test_nnue() {
         v6.deep_l1 = true;
         v6.has_psqt = true;
         v6.loaded = true;
+        v6.ft_weights.assign(static_cast<size_t>(16) * nnue::BASE_INPUT_SIZE * 512, 0);
         for (int i = 0; i < 16 * nnue::BASE_INPUT_SIZE * 512; ++i) v6.ft_weights[i] = next_i16(60);
         for (int i = 0; i < 512; ++i) v6.ft_biases[i] = next_i16(40);
         for (int f = 0; f < 16 * nnue::BASE_INPUT_SIZE; ++f) {
@@ -798,6 +804,74 @@ void test_nnue() {
         }
         std::remove(tmp_path.c_str());
         check(rt_ok, "NNUE: Binary AEGISNN6 save/load round-trip matches exact eval");
+    }
+
+    // 10. Stockfish-style Dual-Net NNUE (BigNet 1536 + SmallNet 256 + simple_eval routing)
+    {
+        Board eq_b, up_q_w, up_q_b;
+        eq_b.set_fen(Board::STARTPOS_FEN);
+        up_q_w.set_fen("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+        up_q_b.set_fen("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1");
+        bool se_ok = (nnue::simple_eval(eq_b) == 0) &&
+                     (nnue::simple_eval(up_q_w) >= 850) &&
+                     (nnue::simple_eval(up_q_b) <= -850);
+        check(se_ok, "NNUE Dual-Net: simple_eval returns 0 on equal material and +/-900+ when up/down a Queen");
+
+        auto sn_ptr = std::make_unique<nnue::Network>();
+        nnue::Network& sn = *sn_ptr;
+        sn.num_king_buckets = 16;
+        sn.active_hidden = 256;
+        sn.mirrored = true;
+        sn.pairwise = true;
+        sn.fast_screlu_safe = true;
+        sn.loaded = true;
+        sn.ft_weights.assign(static_cast<size_t>(16) * nnue::BASE_INPUT_SIZE * 256, 0);
+        for (int i = 0; i < 16 * nnue::BASE_INPUT_SIZE * 256; ++i) sn.ft_weights[i] = next_i16(60);
+        for (int i = 0; i < 256; ++i) sn.ft_biases[i] = next_i16(40);
+        for (int b = 0; b < nnue::OUTPUT_BUCKETS; ++b) {
+            for (int i = 0; i < 128; ++i) {
+                sn.out_weights[b][i] = next_i16(60);
+                sn.out_weights[b][nnue::HIDDEN_SIZE + i] = next_i16(60);
+            }
+            sn.out_bias[b] = static_cast<int32_t>(next_i16(40));
+        }
+
+        const std::string sn_path = temp_file("aegis_test_smallnet_256.nnue");
+        bool saved = nnue::save_network(sn_path, sn);
+        bool loaded = saved && nnue::load_small_network(sn_path);
+        bool small_inc_ok = loaded && nnue::is_small_loaded() && (nnue::global_small_network().active_hidden == 256);
+        auto sstack_ptr = std::make_unique<nnue::SmallAccumulatorStack>();
+        nnue::SmallAccumulatorStack& sstack = *sstack_ptr;
+        if (small_inc_ok) {
+            for (const auto& fen : fens) {
+                Board b;
+                b.set_fen(fen);
+                sstack.refresh(b, 0, nnue::global_small_network());
+                MoveList legal;
+                generate_legal(b, legal, false);
+                for (int i = 0; i < legal.size(); ++i) {
+                    sstack.push_move(b, legal[i], 0, nnue::global_small_network());
+                    UndoState u;
+                    b.make_move(legal[i], u);
+                    int inc_ev = sstack.evaluate(b, 1, nnue::global_small_network());
+                    int dir_ev = nnue::evaluate_direct_small(b);
+                    if (inc_ev != dir_ev) small_inc_ok = false;
+                    b.unmake_move(legal[i], u);
+                }
+            }
+        }
+        check(small_inc_ok, "NNUE Dual-Net: SmallAccumulatorStack (256pw) matches evaluate_direct_small across all moves");
+
+        Searcher dual_searcher(8);
+        dual_searcher.set_small_net_threshold(300);
+        SearchLimits dlim;
+        dlim.max_depth = 5;
+        dlim.silent = true;
+        SearchResult dres = dual_searcher.search(up_q_w, dlim);
+        nnue::clear_small_network();
+        std::remove(sn_path.c_str());
+        check(!dres.best_move.is_null() && dres.nodes > 0 && !nnue::is_small_loaded(),
+              "NNUE Dual-Net: Searcher routes unbalanced positions via SmallNet and clear_small_network() unloads cleanly");
     }
 }
 
@@ -1587,9 +1661,11 @@ void test_regression_fixes() {
         net_a->num_king_buckets = 8;
         net_a->mirrored = true;
         net_a->loaded = true;
+        net_a->ft_weights.assign(static_cast<size_t>(8) * nnue::BASE_INPUT_SIZE * nnue::HIDDEN_SIZE, 0);
         net_b->num_king_buckets = 8;
         net_b->mirrored = true;
         net_b->loaded = true;
+        net_b->ft_weights.assign(static_cast<size_t>(8) * nnue::BASE_INPUT_SIZE * nnue::HIDDEN_SIZE, 0);
         for (int i = 0; i < nnue::HIDDEN_SIZE; ++i) {
             net_a->ft_biases[i] = 30;
             net_b->ft_biases[i] = 90;

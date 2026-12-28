@@ -77,6 +77,8 @@ public:
     bool fifty_move_rule() const { return fifty_move_rule_; }
     void set_move_overhead(int64_t ms) { move_overhead_ms_ = (ms < 0 ? 0 : (ms > 5000 ? 5000 : ms)); }
     int64_t move_overhead() const { return move_overhead_ms_; }
+    void set_small_net_threshold(int cp) { small_net_threshold_ = (cp < 0 ? 0 : (cp > 3000 ? 3000 : cp)); }
+    int small_net_threshold() const { return small_net_threshold_; }
     void arm_search(bool ponder = false);
     void ponderhit();
     void stop();
@@ -90,6 +92,7 @@ private:
         int root_depth = 0;
         int seldepth = 0;
         bool use_nnue = false;
+        bool use_small_nnue = false;
         int optimism[COLOR_NB]{};
         uint64_t local_nodes = 0;
         uint64_t local_tb_hits = 0;
@@ -127,6 +130,7 @@ private:
         std::vector<Move> root_excluded;
         std::vector<Move> root_allowed;
         nnue::AccumulatorStack nnue_stack;
+        nnue::SmallAccumulatorStack small_nnue_stack;
         struct PlyScratch {
             Move quiet_tried[256];
             Move cap_tried[256];
@@ -151,6 +155,7 @@ private:
     int tb_probe_limit_ = 7;
     bool fifty_move_rule_ = true;
     int64_t move_overhead_ms_ = 25;
+    int small_net_threshold_ = 650;
     std::vector<std::unique_ptr<Worker>> workers_;
     std::vector<Move> tb_root_filter_;
     bool tb_swindle_mode_ = false;

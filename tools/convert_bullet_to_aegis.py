@@ -51,7 +51,7 @@ def convert_bullet_to_aegis_v4(
     eval_scale: float = 1.0,
     clip_fast_simd: bool = True,
 ) -> None:
-    if kb not in (4, 8, 16):
+    if kb not in (4, 8, 16, 32):
         raise ValueError(f"Unsupported king buckets: {kb}")
     if hidden <= 0 or hidden % 64 != 0:
         raise ValueError(f"Hidden size must be a positive multiple of 64, got {hidden}")
@@ -123,7 +123,7 @@ def convert_bullet_to_aegis_v6(
     l1_size: int = 16,
     eval_scale: float = 1.0,
 ) -> None:
-    if kb not in (4, 8, 16):
+    if kb not in (4, 8, 16, 32):
         raise ValueError(f"Unsupported king buckets: {kb}")
     if hidden <= 0 or hidden % 64 != 0:
         raise ValueError(f"Hidden size must be a positive multiple of 64, got {hidden}")

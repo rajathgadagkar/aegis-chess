@@ -1,31 +1,50 @@
 #pragma once
 
+#include "bitboard.hpp"
 #include "board.hpp"
 #include "types.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace chess {
 namespace nnue {
 
-constexpr int KING_BUCKETS    = 32;   // Up to 32 horizontally-mirrored king buckets (supports 4, 8, 16, and 32)
-constexpr int BASE_INPUT_SIZE = 768;  // 2 perspectives * 6 piece types * 64 squares
-constexpr int INPUT_SIZE      = KING_BUCKETS * BASE_INPUT_SIZE; // 24576 max king-bucketed features
-constexpr int HIDDEN_SIZE     = 1024; // Max L0/FT size per perspective (supports up to 1024)
-constexpr int OUTPUT_BUCKETS  = 8;    // Material-phase output heads by piece count
-constexpr int L1_SIZE         = 16;   // Default hidden layer width for 2-layer AEGISNN5 networks
-constexpr int MAX_L1_SIZE     = 32;   // Max hidden layer width for AEGISNN5/AEGISNN6 networks (16 or 32)
-constexpr int QA              = 255;  // Feature transformer quantization
-constexpr int QB              = 64;   // Output / hidden layer weight quantization
-constexpr int Q_ACT           = 127;  // Pairwise & L1 activation quantization ((255*255)>>9 = 127)
-constexpr int Q_PSQT          = 1024; // PSQT weight quantization for AEGISNN6 dual-head nets
-constexpr int SCALE           = 400;  // Centipawn output scale
+constexpr int KING_BUCKETS      = 32;   // Up to 32 horizontally-mirrored king buckets (supports 4, 8, 16, and 32)
+constexpr int BASE_INPUT_SIZE   = 768;  // 2 perspectives * 6 piece types * 64 squares
+constexpr int INPUT_SIZE        = KING_BUCKETS * BASE_INPUT_SIZE; // 24576 max king-bucketed features
+constexpr int HIDDEN_SIZE       = 1536; // Max L0/FT size per perspective (supports up to 1536)
+constexpr int SMALL_HIDDEN_SIZE = 512;  // Max L0/FT size for Dual-Net SmallNet (256 or 512)
+constexpr int OUTPUT_BUCKETS    = 8;    // Material-phase output heads by piece count
+constexpr int L1_SIZE           = 16;   // Default hidden layer width for 2-layer AEGISNN5 networks
+constexpr int MAX_L1_SIZE       = 32;   // Max hidden layer width for AEGISNN5/AEGISNN6 networks (16 or 32)
+constexpr int QA                = 255;  // Feature transformer quantization
+constexpr int QB                = 64;   // Output / hidden layer weight quantization
+constexpr int Q_ACT             = 127;  // Pairwise & L1 activation quantization ((255*255)>>9 = 127)
+constexpr int Q_PSQT            = 1024; // PSQT weight quantization for AEGISNN6 dual-head nets
+constexpr int SCALE             = 400;  // Centipawn output scale
 
 // Map total piece count (2..32) to output bucket (0..OUTPUT_BUCKETS-1).
 inline int output_bucket(int piece_count) {
     return std::clamp((piece_count - 2) / 4, 0, OUTPUT_BUCKETS - 1);
+}
+
+// Fast (~5 ns) material-difference pre-gate for Stockfish-style Dual-Net routing (STM perspective, cp).
+inline int simple_eval(const Board& board) {
+    int white_mat = 100 * popcount(board.piece_bb(WHITE, PAWN))
+                  + 320 * popcount(board.piece_bb(WHITE, KNIGHT))
+                  + 330 * popcount(board.piece_bb(WHITE, BISHOP))
+                  + 500 * popcount(board.piece_bb(WHITE, ROOK))
+                  + 950 * popcount(board.piece_bb(WHITE, QUEEN));
+    int black_mat = 100 * popcount(board.piece_bb(BLACK, PAWN))
+                  + 320 * popcount(board.piece_bb(BLACK, KNIGHT))
+                  + 330 * popcount(board.piece_bb(BLACK, BISHOP))
+                  + 500 * popcount(board.piece_bb(BLACK, ROOK))
+                  + 950 * popcount(board.piece_bb(BLACK, QUEEN));
+    int diff = white_mat - black_mat;
+    return (board.side() == WHITE) ? diff : -diff;
 }
 
 // 8-bucket horizontally-mirrored king layout (used by legacy 4- and 8-bucket AEGISNN3 nets).
@@ -100,19 +119,25 @@ inline int feature_index(Color persp, int kb, int mirror_mask, Piece p, int sq) 
     return kb * BASE_INPUT_SIZE + base_feature_index(persp, mirror_mask, p, sq);
 }
 
-struct alignas(64) Accumulator {
-    int16_t white[HIDDEN_SIZE];
-    int16_t black[HIDDEN_SIZE];
+template <int MaxHidden>
+struct alignas(64) AccumulatorT {
+    int16_t white[MaxHidden];
+    int16_t black[MaxHidden];
     alignas(32) int32_t psqt_white[OUTPUT_BUCKETS]{};
     alignas(32) int32_t psqt_black[OUTPUT_BUCKETS]{};
     uint8_t white_ks = 0; // (kb << 1) | mirror_bit
     uint8_t black_ks = 0;
 };
 
+using Accumulator      = AccumulatorT<HIDDEN_SIZE>;
+using SmallAccumulator = AccumulatorT<SMALL_HIDDEN_SIZE>;
+
 struct alignas(64) Network {
-    int16_t ft_weights[INPUT_SIZE * HIDDEN_SIZE]{};
-    int16_t ft_biases[HIDDEN_SIZE]{};
-    int16_t out_weights[OUTPUT_BUCKETS][2 * HIDDEN_SIZE]{};
+    // Dynamically allocated to exact (num_king_buckets * BASE_INPUT_SIZE * active_hidden)
+    // so Dual-Net (1536 BigNet + 256 SmallNet) stays lean in RAM (~44 MB total, 0 B when unloaded).
+    std::vector<int16_t> ft_weights;
+    alignas(64) int16_t ft_biases[HIDDEN_SIZE]{};
+    alignas(64) int16_t out_weights[OUTPUT_BUCKETS][2 * HIDDEN_SIZE]{};
     int32_t out_bias[OUTPUT_BUCKETS]{};
     // 2-layer AEGISNN5/6 head: (H pairwise activations) -> L1 (16 or 32) SCReLU -> 1 + direct skip (+ PSQT)
     alignas(64) int8_t  l1_weights[OUTPUT_BUCKETS][MAX_L1_SIZE][HIDDEN_SIZE]{};
@@ -128,20 +153,20 @@ struct alignas(64) Network {
     alignas(64) int16_t psqt_weights[INPUT_SIZE][OUTPUT_BUCKETS]{};
     int active_hidden = HIDDEN_SIZE; // Compacted active L0 width (multiple of 32, <= HIDDEN_SIZE)
     int active_l1 = L1_SIZE;         // Active L1 hidden width (16 or 32) for AEGISNN5/6
-    uint8_t num_king_buckets = 8;    // Active king buckets (4, 8, or 16)
+    uint8_t num_king_buckets = 8;    // Active king buckets (4, 8, 16, or 32)
     bool mirrored = true;            // true for AEGISNN3/4/5/6 (horizontally mirrored), false for legacy AEGISNN1/2
     bool pairwise = false;           // true for AEGISNN4 pairwise (u0 * u1) single-layer output
     bool deep_l1 = false;            // true for AEGISNN5/6 2-layer pairwise + L1 SCReLU + skip
     bool has_psqt = false;           // true for AEGISNN6 dual-head (with 8-bucket PSQT accumulator)
     bool fast_screlu_safe = false;   // true when max |out_weights| <= 127 (exact int16->int32 NEON fast path)
     bool loaded = false;
-    uint64_t generation = 0;         // Monotonic counter incremented on load_network() to invalidate Finny caches
+    uint64_t generation = 0;         // Monotonic counter incremented on load to invalidate Finny caches
 };
 
 // Pre-transpose AEGISNN5/6 L1 weights into 16-byte strips for NEON/WASM matmul inference.
 void prepare_l1_weights(Network& net);
 
-// Global active network and UCI toggle state.
+// Global active BigNet and UCI toggle state.
 bool load_network(const std::string& path, bool compact = true);
 bool save_network(const std::string& path, const Network& net);
 bool is_loaded();
@@ -150,16 +175,34 @@ void set_enabled(bool enabled);
 const std::string& loaded_path();
 const Network& global_network();
 
+// Global Dual-Net SmallNet state (optional fast evaluation path for decided positions).
+bool load_small_network(const std::string& path, bool compact = true);
+void clear_small_network();
+bool is_small_loaded();
+const std::string& loaded_small_path();
+const Network& global_small_network();
+
 // Direct non-incremental evaluation (for tests, 'd' command, or standalone eval).
 int evaluate_direct(const Board& board, const Network& net);
 int evaluate_direct(const Board& board);
+int evaluate_direct_small(const Board& board);
 
-// Evaluate from an already-updated accumulator and total piece count.
-int evaluate_accumulator(const Accumulator& acc, Color stm, int piece_count, const Network& net);
+// Evaluate from raw accumulator buffers and total piece count.
+int evaluate_accumulator_raw(const int16_t* white, const int16_t* black,
+                             const int32_t* psqt_white, const int32_t* psqt_black,
+                             Color stm, int piece_count, const Network& net);
+
+template <int MaxHidden>
+inline int evaluate_accumulator(const AccumulatorT<MaxHidden>& acc, Color stm, int piece_count, const Network& net) {
+    return evaluate_accumulator_raw(acc.white, acc.black, acc.psqt_white, acc.psqt_black, stm, piece_count, net);
+}
 
 // Per-worker lazy incremental accumulator stack with per-bucket Finny tables (zero lock contention).
-class AccumulatorStack {
+template <int MaxHidden>
+class AccumulatorStackT {
 public:
+    using AccType = AccumulatorT<MaxHidden>;
+
     void refresh(const Board& board, int ply, const Network& net);
     void refresh(const Board& board, int ply = 0) { refresh(board, ply, global_network()); }
 
@@ -184,17 +227,17 @@ public:
         return evaluate(board, ply, global_network());
     }
 
-    const Accumulator& at(const Board& board, int ply, const Network& net) const {
+    const AccType& at(const Board& board, int ply, const Network& net) const {
         materialize(ply, board, net);
         return stack_[acc_idx_[ply]];
     }
-    const Accumulator& at(const Board& board, int ply) const {
+    const AccType& at(const Board& board, int ply) const {
         return at(board, ply, global_network());
     }
 
 private:
     struct alignas(64) FinnyEntry {
-        int16_t acc[HIDDEN_SIZE]{};
+        int16_t acc[MaxHidden]{};
         alignas(32) int32_t psqt[OUTPUT_BUCKETS]{};
         Bitboard pieces[12]{};
         bool valid = false;
@@ -224,13 +267,16 @@ private:
                              int16_t* dst, int32_t* psqt_dst, const Network& net) const;
     void materialize(int ply, const Board& board, const Network& net) const;
 
-    mutable std::array<Accumulator, MAX_PLY + 2> stack_{};
+    mutable std::array<AccType, MAX_PLY + 2> stack_{};
     mutable std::array<int, MAX_PLY + 2> acc_idx_{};
     mutable std::array<DirtyMove, MAX_PLY + 2> dirty_{};
     mutable FinnyEntry finny_[2][KING_BUCKETS * 2]{};
     mutable const Network* finny_net_ = nullptr;
     mutable uint64_t finny_gen_ = 0;
 };
+
+using AccumulatorStack      = AccumulatorStackT<HIDDEN_SIZE>;
+using SmallAccumulatorStack = AccumulatorStackT<SMALL_HIDDEN_SIZE>;
 
 } // namespace nnue
 } // namespace chess

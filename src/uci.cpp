@@ -283,6 +283,18 @@ void UCIEngine::handle_setoption(const std::string& args) {
         } else {
             std::cout << "info string Failed to load NNUE file: " << value << std::endl;
         }
+    } else if (name == "EvalFileSmall") {
+        if (value.empty() || value == "<empty>") {
+            nnue::clear_small_network();
+            searcher_.clear_tt();
+        } else if (nnue::load_small_network(resolve_resource(value))) {
+            searcher_.clear_tt();
+        } else {
+            std::cout << "info string Failed to load small NNUE file: " << value << std::endl;
+        }
+    } else if (name == "SmallNetThreshold" && parse_int_safe(value, parsed)) {
+        searcher_.set_small_net_threshold(std::clamp(parsed, 0, 3000));
+        searcher_.clear_tt();
     } else if (name == "OwnBook" && !value.empty()) {
         own_book_ = (value == "true" || value == "True" || value == "1");
     } else if (name == "BookBestMove" && !value.empty()) {
@@ -411,6 +423,8 @@ void UCIEngine::handle_command(const std::string& line) {
                   << "option name MultiPV type spin default 1 min 1 max 256\n"
                   << "option name UseNNUE type check default true\n"
                   << "option name EvalFile type string default networks/aegis-v14.nnue\n"
+                  << "option name EvalFileSmall type string default <empty>\n"
+                  << "option name SmallNetThreshold type spin default 650 min 0 max 3000\n"
                   << "option name OwnBook type check default true\n"
                   << "option name BookBestMove type check default false\n"
                   << "option name BookDepth type spin default 40 min 1 max 100\n"
@@ -456,6 +470,9 @@ void UCIEngine::handle_command(const std::string& line) {
         if (nnue::is_loaded()) {
             std::cout << " | NNUE: " << nnue::evaluate_direct(board_) << " cp"
                       << (nnue::is_enabled() ? " [active]" : " [loaded]");
+        }
+        if (nnue::is_small_loaded()) {
+            std::cout << " | SmallNNUE: " << nnue::evaluate_direct_small(board_) << " cp";
         }
         tb::WDL wdl = tb::probe_wdl(board_);
         if (wdl != tb::WDL_NONE) {

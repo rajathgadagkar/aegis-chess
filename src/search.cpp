@@ -292,7 +292,17 @@ void Searcher::check_time(Worker& w) {
 }
 
 int Searcher::raw_eval_unscaled(const Worker& w, const Board& board, int ply) const {
-    return w.use_nnue ? w.nnue_stack.evaluate(board, ply) : evaluate(board);
+    if (!w.use_nnue) return evaluate(board);
+    if (w.use_small_nnue) {
+        int simple = nnue::simple_eval(board);
+        if (std::abs(simple) >= small_net_threshold_) {
+            int small_ev = w.small_nnue_stack.evaluate(board, ply, nnue::global_small_network());
+            if (std::abs(small_ev) >= 250) {
+                return small_ev;
+            }
+        }
+    }
+    return w.nnue_stack.evaluate(board, ply);
 }
 
 int Searcher::scale_eval(const Worker& w, const Board& board, int ev) const {
@@ -364,33 +374,34 @@ int Searcher::scale_eval(const Worker& w, const Board& board, int ev) const {
                 has_mating_mat = false;
             }
         }
-        bool strong_has_piece_mate = (board.piece_bb(strong, QUEEN) | board.piece_bb(strong, ROOK)) != 0ULL ||
-                                     (popcount(board.piece_bb(strong, BISHOP)) >= 2) ||
-                                     (popcount(board.piece_bb(strong, BISHOP)) >= 1 && popcount(board.piece_bb(strong, KNIGHT)) >= 1);
-        int mopup_thresh = strong_has_piece_mate ? 120 : 300;
-        if (has_mating_mat && std::abs(ev) >= mopup_thresh &&
-            board.color_bb(weak) == board.piece_bb(weak, KING)) {
-            int wksq = board.king_sq(strong);
-            int lksq = board.king_sq(weak);
-            int lf = file_of(lksq), lr = rank_of(lksq);
-            int wf = file_of(wksq), wr = rank_of(wksq);
-            int center_md = std::max(3 - lf, lf - 4) + std::max(3 - lr, lr - 4);
-            int k_dist = std::abs(wf - lf) + std::abs(wr - lr);
-            int mopup = center_md * 12 + (14 - k_dist) * 5;
-            if (board.piece_bb(strong, PAWN) == 0ULL &&
-                board.piece_bb(strong, QUEEN) == 0ULL &&
-                board.piece_bb(strong, ROOK) == 0ULL &&
-                popcount(board.piece_bb(strong, BISHOP)) == 1 &&
-                popcount(board.piece_bb(strong, KNIGHT)) == 1) {
-                constexpr Bitboard LIGHT_SQ = 0x55AA55AA55AA55AAULL;
-                bool light_b = (board.piece_bb(strong, BISHOP) & LIGHT_SQ) != 0ULL;
-                int c1 = light_b ? A8 : A1;
-                int c2 = light_b ? H1 : H8;
-                int d1 = std::abs(lf - file_of(c1)) + std::abs(lr - rank_of(c1));
-                int d2 = std::abs(lf - file_of(c2)) + std::abs(lr - rank_of(c2));
-                mopup += (14 - std::min(d1, d2)) * 20;
+        if (has_mating_mat && board.color_bb(weak) == board.piece_bb(weak, KING)) {
+            bool strong_has_piece_mate = (board.piece_bb(strong, QUEEN) | board.piece_bb(strong, ROOK)) != 0ULL ||
+                                         (popcount(board.piece_bb(strong, BISHOP)) >= 2) ||
+                                         (popcount(board.piece_bb(strong, BISHOP)) >= 1 && popcount(board.piece_bb(strong, KNIGHT)) >= 1);
+            int mopup_thresh = strong_has_piece_mate ? 120 : 300;
+            if (std::abs(ev) >= mopup_thresh) {
+                int wksq = board.king_sq(strong);
+                int lksq = board.king_sq(weak);
+                int lf = file_of(lksq), lr = rank_of(lksq);
+                int wf = file_of(wksq), wr = rank_of(wksq);
+                int center_md = std::max(3 - lf, lf - 4) + std::max(3 - lr, lr - 4);
+                int k_dist = std::abs(wf - lf) + std::abs(wr - lr);
+                int mopup = center_md * 12 + (14 - k_dist) * 5;
+                if (board.piece_bb(strong, PAWN) == 0ULL &&
+                    board.piece_bb(strong, QUEEN) == 0ULL &&
+                    board.piece_bb(strong, ROOK) == 0ULL &&
+                    popcount(board.piece_bb(strong, BISHOP)) == 1 &&
+                    popcount(board.piece_bb(strong, KNIGHT)) == 1) {
+                    constexpr Bitboard LIGHT_SQ = 0x55AA55AA55AA55AAULL;
+                    bool light_b = (board.piece_bb(strong, BISHOP) & LIGHT_SQ) != 0ULL;
+                    int c1 = light_b ? A8 : A1;
+                    int c2 = light_b ? H1 : H8;
+                    int d1 = std::abs(lf - file_of(c1)) + std::abs(lr - rank_of(c1));
+                    int d2 = std::abs(lf - file_of(c2)) + std::abs(lr - rank_of(c2));
+                    mopup += (14 - std::min(d1, d2)) * 20;
+                }
+                ev += (strong == board.side()) ? mopup : -mopup;
             }
-            ev += (strong == board.side()) ? mopup : -mopup;
         }
     }
 
@@ -659,7 +670,8 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
     }
 
     Color us = board.side();
-    Bitboard pinned = in_chk ? ~0ULL : board.pinned_pieces(us);
+    Bitboard pinned = 0ULL;
+    bool pinned_ready = in_chk;
     Move best_move{};
     int legal_moves = 0;
 
@@ -682,7 +694,14 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
         }
 
         Piece moved_piece = board.piece_on(m.from());
-        bool need_chk = in_chk || (type_of(moved_piece) == KING) || m.is_ep() || ((pinned & sq_bb(m.from())) != 0);
+        bool need_chk = in_chk || (type_of(moved_piece) == KING) || m.is_ep();
+        if (!need_chk) {
+            if (!pinned_ready) {
+                pinned = board.pinned_pieces(us);
+                pinned_ready = true;
+            }
+            need_chk = (pinned & sq_bb(m.from())) != 0;
+        }
 
         UndoState undo;
         board.make_move(m, undo);
@@ -692,6 +711,7 @@ int Searcher::quiescence(Worker& w, Board& board, int alpha, int beta, int ply, 
         }
         tt_.prefetch(board.hash());
         if (w.use_nnue) w.nnue_stack.push_move(us, moved_piece, undo.captured, m, ply);
+        if (w.use_small_nnue) w.small_nnue_stack.push_move(us, moved_piece, undo.captured, m, ply, nnue::global_small_network());
         ++legal_moves;
 
         w.prev_move[ply] = m;
@@ -949,6 +969,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
             w.prev_piece[ply] = NO_PIECE;
             if (ply + 1 < MAX_PLY) w.prior_reduction[ply + 1] = 0;
             if (w.use_nnue) w.nnue_stack.push_null(ply);
+            if (w.use_small_nnue) w.small_nnue_stack.push_null(ply);
             board.make_null_move(undo);
             int score = -negamax(w, board, depth - 1 - R, -beta, -beta + 1, ply + 1, false, !cut_node, false);
             board.unmake_null_move(undo);
@@ -1010,6 +1031,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
                         continue;
                     }
                     if (w.use_nnue) w.nnue_stack.push_move(pc_us, pc_moved, undo.captured, cm, ply);
+                    if (w.use_small_nnue) w.small_nnue_stack.push_move(pc_us, pc_moved, undo.captured, cm, ply, nnue::global_small_network());
 
                     w.prev_move[ply] = cm;
                     w.prev_piece[ply] = pc_moved;
@@ -1426,6 +1448,7 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
         tt_.prefetch(board.hash());
         if (w.use_nnue) w.nnue_stack.push_move(us, moved_piece, undo.captured, m, ply);
+        if (w.use_small_nnue) w.small_nnue_stack.push_move(us, moved_piece, undo.captured, m, ply, nnue::global_small_network());
 
         w.prev_move[ply] = m;
         w.prev_piece[ply] = moved_piece;
@@ -1643,8 +1666,12 @@ int Searcher::negamax(Worker& w, Board& board, int depth, int alpha, int beta, i
 
 SearchResult Searcher::run_worker(Worker& w, Board board, const SearchLimits& limits, bool is_main) {
     w.use_nnue = nnue::is_enabled();
+    w.use_small_nnue = w.use_nnue && nnue::is_small_loaded();
     if (w.use_nnue) {
         w.nnue_stack.refresh(board, 0);
+    }
+    if (w.use_small_nnue) {
+        w.small_nnue_stack.refresh(board, 0, nnue::global_small_network());
     }
     w.optimism[WHITE] = 0;
     w.optimism[BLACK] = 0;

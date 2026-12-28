@@ -411,6 +411,8 @@ struct FloatNet {
 
     std::unique_ptr<nnue::Network> quantize() const {
         auto q = std::make_unique<nnue::Network>();
+        q->num_king_buckets = KING_BKTS;
+        q->ft_weights.assign(static_cast<size_t>(KING_BKTS) * BASE_IN_SZ * HID_SZ, 0);
         for (int kb = 0; kb < KING_BKTS; ++kb) {
             const int kb_off = kb * BASE_IN_SZ * HID_SZ;
             for (int f = 0; f < BASE_IN_SZ * HID_SZ; ++f) {
