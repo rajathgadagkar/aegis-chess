@@ -36,6 +36,7 @@ Two-step CPU-stream + Bullet CUDA GPU-train pipeline using `linrock/bullet-train
 | 21 | [`21_v22_small_16kb_256pw_sf_master_gpu_train.ipynb`](21_v22_small_16kb_256pw_sf_master_gpu_train.ipynb) | L4/T4/A100 | `aegis-v22-small` (held back) — Dual-Net SmallNet `AEGISNN4` (`16x768 -> 256` Pairwise, `6.0 MB`, `sb=200`); paired with `v22-big` (`s042`, `T=650`) scored `-3.5 ± 29.4` Elo (`200g @ 100ms`) vs `v14` | Held back |
 | 22 | [`22_v23_big_16kb_2048pw_sf_master_gpu_train.ipynb`](22_v23_big_16kb_2048pw_sf_master_gpu_train.ipynb) | A100/L4 | `aegis-v23-big` (held back) — Dual-Net BigNet `AEGISNN4` (`16x768 -> 2048` Pairwise, `48.0 MB`) on `~33.4 GB` SF17 master binpacks (`sb=500`, `+70.4 ± 53.6` Elo/node @ 20k nodes, `-34.9 ± 53.5` @ 100ms alone due to `-34.6%` NPS) | Held back |
 | 23 | [`23_v23_small_16kb_128pw_sf_master_gpu_train.ipynb`](23_v23_small_16kb_128pw_sf_master_gpu_train.ipynb) | L4/T4/A100 | `aegis-v23-small` (held back) — Dual-Net SmallNet `AEGISNN4` (`16x768 -> 128` Pairwise, `3.0 MB`, `sb=200`); paired with `v23-big` (`s040`) scored `-70.4 ± 52.8` @ `T=300` (60g @ 100ms; `-52.5` @ 20k nodes) and `-17.4 ± 59.5` @ `T=850` (60g @ 100ms) vs `v14` | Held back |
+| 24 | [`24_v24_selfplay_v23big_cpu_datagen.ipynb`](24_v24_selfplay_v23big_cpu_datagen.ipynb) | CPU | `v24` self-play datagen (`aegis-datagen --format bullet`) using `v23-big` (`2048` Pairwise, `+70.4` Elo/node) at `5000` nodes/move -> 32-byte `.data` shards in `MyDrive/AegisChess/aegis_v24_selfplay_data/` | Planned |
 
 ## Training Datasets
 

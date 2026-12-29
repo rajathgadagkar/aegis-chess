@@ -36,13 +36,24 @@ struct Record {
     uint8_t wdl_code;
     uint8_t pad;
 };
+struct BulletRecord {
+    uint64_t occ;
+    uint8_t pcs[16];
+    int16_t score;
+    uint8_t result;
+    uint8_t ksq;
+    uint8_t opp_ksq;
+    uint8_t extra[3];
+};
 #pragma pack(pop)
 static_assert(sizeof(Record) == 70, "Record must be exactly 70 bytes");
+static_assert(sizeof(BulletRecord) == 32, "BulletRecord must be exactly 32 bytes");
 
 struct Config {
-    std::string out_path = "data/aegis_selfplay.bin";
+    std::string out_path = "data/aegis_selfplay.data";
     std::string book_path = "books/UHO_Lichess_4852_v1.epd";
-    std::string net_path = "networks/aegis-v10.nnue";
+    std::string net_path = "networks/aegis-v14.nnue";
+    std::string format = "bullet"; // "bullet" (32-byte bulletformat::ChessBoard) or "aegis" (70-byte)
     uint64_t target_positions = 1000000;
     int threads = 0;
     uint64_t nodes_per_move = 5000;
@@ -70,6 +81,48 @@ Record encode_position(const Board& board, int score_white) {
     rec.score_white = static_cast<int16_t>(clamped);
     rec.wdl_code = 1;
     rec.pad = 0;
+    return rec;
+}
+
+BulletRecord encode_bullet_position(const Board& board, int score_stm) {
+    BulletRecord rec{};
+    const Color stm = board.side();
+    const int flip = (stm == BLACK) ? 56 : 0;
+
+    // Build STM-perspective occupancy bitboard and piece list in LSB order
+    uint64_t occ_stm = 0ULL;
+    uint8_t sq_piece[64]{};
+    Bitboard occ = board.all_occ();
+    while (occ) {
+        int sq = pop_lsb(occ);
+        Piece p = board.piece_on(sq);
+        if (p == NO_PIECE) continue;
+        int fsq = sq ^ flip;
+        occ_stm |= (1ULL << fsq);
+        uint8_t color_bit = (color_of(p) == stm) ? 0u : 8u;
+        uint8_t pt = static_cast<uint8_t>(type_of(p)); // 0=P,1=N,2=B,3=R,4=Q,5=K
+        sq_piece[fsq] = static_cast<uint8_t>(color_bit | pt);
+    }
+
+    rec.occ = occ_stm;
+    uint64_t tmp = occ_stm;
+    int idx = 0;
+    while (tmp && idx < 32) {
+        int fsq = pop_lsb(tmp);
+        uint8_t nibble = sq_piece[fsq] & 0x0Fu;
+        if ((idx & 1) == 0) {
+            rec.pcs[idx >> 1] = nibble;
+        } else {
+            rec.pcs[idx >> 1] |= static_cast<uint8_t>(nibble << 4);
+        }
+        ++idx;
+    }
+
+    rec.score = static_cast<int16_t>(std::clamp(score_stm, -3000, 3000));
+    rec.result = 1; // filled at game end from STM perspective (0=loss, 1=draw, 2=win)
+    rec.ksq = static_cast<uint8_t>(board.king_sq(stm) ^ flip);
+    rec.opp_ksq = static_cast<uint8_t>(board.king_sq(~stm) ^ (stm == WHITE ? 56 : 0));
+    rec.extra[0] = rec.extra[1] = rec.extra[2] = 0;
     return rec;
 }
 
@@ -109,9 +162,10 @@ void play_random_plies(Board& board, int plies, std::mt19937_64& rng) {
 
 void print_usage(const char* prog) {
     std::cout << "Usage: " << prog << " [options]\n"
-              << "  --out <path>        Output .bin path (default: data/aegis_selfplay.bin)\n"
+              << "  --out <path>        Output file path (default: data/aegis_selfplay.data)\n"
               << "  --book <path>       Opening EPD/FEN book (default: books/UHO_Lichess_4852_v1.epd)\n"
-              << "  --net <path>        NNUE file (default: networks/aegis-v10.nnue)\n"
+              << "  --net <path>        NNUE file (default: networks/aegis-v14.nnue)\n"
+              << "  --format <fmt>      Output format: bullet (32B, default) or aegis (70B)\n"
               << "  --positions <N>     Target positions to generate (default: 1000000)\n"
               << "  --threads <T>       Worker threads (default: hardware_concurrency - 1)\n"
               << "  --nodes <N>         Fixed nodes per move (default: 5000)\n"
@@ -130,6 +184,7 @@ int main(int argc, char* argv[]) {
         if (arg == "--out" && i + 1 < argc) cfg.out_path = argv[++i];
         else if (arg == "--book" && i + 1 < argc) cfg.book_path = argv[++i];
         else if (arg == "--net" && i + 1 < argc) cfg.net_path = argv[++i];
+        else if (arg == "--format" && i + 1 < argc) cfg.format = argv[++i];
         else if (arg == "--positions" && i + 1 < argc) cfg.target_positions = std::stoull(argv[++i]);
         else if (arg == "--threads" && i + 1 < argc) cfg.threads = std::stoi(argv[++i]);
         else if (arg == "--nodes" && i + 1 < argc) cfg.nodes_per_move = std::stoull(argv[++i]);
@@ -145,6 +200,12 @@ int main(int argc, char* argv[]) {
             print_usage(argv[0]);
             return 1;
         }
+    }
+
+    const bool bullet_fmt = (cfg.format == "bullet");
+    if (!bullet_fmt && cfg.format != "aegis") {
+        std::cerr << "Unsupported --format '" << cfg.format << "' (use 'bullet' or 'aegis')\n";
+        return 1;
     }
 
     if (cfg.threads <= 0) {
@@ -185,6 +246,7 @@ int main(int argc, char* argv[]) {
     }
 
     std::cout << "AegisChess Self-Play Datagen | net=" << cfg.net_path
+              << " | format=" << cfg.format
               << " | threads=" << cfg.threads
               << " | " << (cfg.max_depth > 0 ? ("depth=" + std::to_string(cfg.max_depth))
                                              : ("nodes=" + std::to_string(cfg.nodes_per_move)))
@@ -216,25 +278,42 @@ int main(int argc, char* argv[]) {
         game_buf.reserve(256);
         std::vector<Record> flush_buf;
         flush_buf.reserve(4096);
+
+        struct PendingBullet {
+            BulletRecord rec;
+            bool white_stm;
+        };
+        std::vector<PendingBullet> b_game_buf;
+        b_game_buf.reserve(256);
+        std::vector<BulletRecord> b_flush_buf;
+        b_flush_buf.reserve(4096);
         MoveList legal;
 
         auto flush_records = [&]() {
-            if (flush_buf.empty()) return;
-            uint64_t prev = total_positions.fetch_add(flush_buf.size(), std::memory_order_relaxed);
-            uint64_t allowed = flush_buf.size();
+            const size_t n = bullet_fmt ? b_flush_buf.size() : flush_buf.size();
+            if (n == 0) return;
+            uint64_t prev = total_positions.fetch_add(n, std::memory_order_relaxed);
+            uint64_t allowed = n;
             if (prev >= cfg.target_positions) {
-                total_positions.fetch_sub(flush_buf.size(), std::memory_order_relaxed);
+                total_positions.fetch_sub(n, std::memory_order_relaxed);
                 flush_buf.clear();
+                b_flush_buf.clear();
                 return;
             }
             if (prev + allowed > cfg.target_positions) {
                 allowed = cfg.target_positions - prev;
-                total_positions.fetch_sub(flush_buf.size() - allowed, std::memory_order_relaxed);
+                total_positions.fetch_sub(n - allowed, std::memory_order_relaxed);
             }
             std::lock_guard<std::mutex> lock(io_mtx);
-            fout.write(reinterpret_cast<const char*>(flush_buf.data()),
-                       static_cast<std::streamsize>(allowed * sizeof(Record)));
-            flush_buf.clear();
+            if (bullet_fmt) {
+                fout.write(reinterpret_cast<const char*>(b_flush_buf.data()),
+                           static_cast<std::streamsize>(allowed * sizeof(BulletRecord)));
+                b_flush_buf.clear();
+            } else {
+                fout.write(reinterpret_cast<const char*>(flush_buf.data()),
+                           static_cast<std::streamsize>(allowed * sizeof(Record)));
+                flush_buf.clear();
+            }
         };
 
         while (total_positions.load(std::memory_order_relaxed) < cfg.target_positions) {
@@ -250,11 +329,12 @@ int main(int argc, char* argv[]) {
                 }
             } else {
                 board.set_fen(Board::STARTPOS_FEN);
-                play_random_plies(board, 6 + static_cast<int>(rng() % 3), rng);
+                play_random_plies(board, 8 + static_cast<int>(rng() % 3), rng);
             }
 
             searcher.clear_tt();
             game_buf.clear();
+            b_game_buf.clear();
 
             int win_streak = 0;
             int win_side = 0; // +1 white, -1 black
@@ -288,9 +368,14 @@ int main(int argc, char* argv[]) {
                 int score_stm = res.score;
                 int score_w = (board.side() == WHITE) ? score_stm : -score_stm;
 
+                const int score_cap = bullet_fmt ? 3000 : 2000;
                 if (!in_chk && !best.is_capture() && !best.is_promotion() &&
-                    std::abs(score_stm) <= 2000 && popcount(board.all_occ()) >= 4) {
-                    game_buf.push_back(encode_position(board, score_w));
+                    std::abs(score_stm) <= score_cap && popcount(board.all_occ()) >= 4) {
+                    if (bullet_fmt) {
+                        b_game_buf.push_back({encode_bullet_position(board, score_stm), board.side() == WHITE});
+                    } else {
+                        game_buf.push_back(encode_position(board, score_w));
+                    }
                 }
 
                 // Adjudication
@@ -330,12 +415,20 @@ int main(int argc, char* argv[]) {
             else draws.fetch_add(1, std::memory_order_relaxed);
             total_games.fetch_add(1, std::memory_order_relaxed);
 
-            for (auto& rec : game_buf) {
-                rec.wdl_code = wdl_code;
-                flush_buf.push_back(rec);
+            if (bullet_fmt) {
+                for (auto& p : b_game_buf) {
+                    p.rec.result = p.white_stm ? wdl_code : static_cast<uint8_t>(2 - wdl_code);
+                    b_flush_buf.push_back(p.rec);
+                }
+            } else {
+                for (auto& rec : game_buf) {
+                    rec.wdl_code = wdl_code;
+                    flush_buf.push_back(rec);
+                }
             }
-            if (flush_buf.size() >= 2048 ||
-                total_positions.load(std::memory_order_relaxed) + flush_buf.size() >= cfg.target_positions) {
+            const size_t buffered = bullet_fmt ? b_flush_buf.size() : flush_buf.size();
+            if (buffered >= 2048 ||
+                total_positions.load(std::memory_order_relaxed) + buffered >= cfg.target_positions) {
                 flush_records();
             }
         }
